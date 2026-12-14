@@ -21,13 +21,14 @@ jobs:
           python-version: "3.12"
       - name: Install doc tools
         run: |
-          sudo apt-get update && sudo apt-get install -y doxygen
+          sudo apt-get update && sudo apt-get install -y doxygen capnproto emacs-nox
           pip install -r docs/requirements.txt
       - name: Build Doxygen + Rustdoc + Sphinx
         run: |
-          doxygen docs/Doxyfile
+          (cd docs && mkdir -p _build/doxygen && doxygen Doxyfile)
           cargo doc --workspace --no-deps
-          sphinx-build -b html docs/orgmode docs/_build/html
+          emacs --batch -l docs/export.el
+          sphinx-build -b html -c docs docs/source docs/_build/html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs/_build/html

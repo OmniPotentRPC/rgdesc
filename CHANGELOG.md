@@ -2,6 +2,13 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
+## [0.1.1] - 2026-12-14
+
+### Fixed
+
+- Resolve `rgconf` (`0.3.0`, `capnp-wire`) directly from crates.io rather than a sibling checkout path so standalone CI, docs, and `cargo publish` succeed everywhere.
+- Install `capnproto` in GitHub Actions CI/docs workflows and run Doxygen/Sphinx from the `docs/` directory layout.
+
 ## [0.1.0] - 2026-12-14
 
 ### Added
