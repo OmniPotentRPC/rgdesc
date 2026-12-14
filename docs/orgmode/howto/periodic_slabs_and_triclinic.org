@@ -1,0 +1,118 @@
+#+TITLE: Periodic slabs, wires, and triclinic cells
+#+OPTIONS: toc:nil num:nil
+
+~rgdesc-core~ handles open clusters, orthorhombic boxes, general triclinic cells,
+and mixed periodic/open slab or wire boundaries through a single ~CellSpec~ enum
+backed by [[https://lode-org.github.io/minimage][minimage]] and [[https://docs.rs/linkcell][linkcell]]. Every descriptor (SOAP, ACE, inverse
+distance, Morse, pair-angular-chiral, and Steinhardt) respects the exact same
+boundary rules and produces consistent analytic Jacobians across periodic images,
+including periodic self-images when \(r_c > L / 2\).
+
+* Choosing a ~CellSpec~
+
+~CellSpec~ uses ASE's row-vector lattice convention: the three lattice vectors
+are rows ~[a, b, c]~ of ~vectors: [[f64; 3]; 3]~, so an integer lattice shift
+~[s0, s1, s2]~ displaces atom \(j\) by \(s_0 \mathbf{a} + s_1 \mathbf{b} + s_2 \mathbf{c}\).
+
+| Geometry                 | ~CellSpec~ variant                                                          | Neighbour backend                        |
+|--------------------------+-----------------------------------------------------------------------------+------------------------------------------|
+| Free cluster / molecule  | ~CellSpec::Free~                                                            | ~linkcell::pairs_open~                   |
+| Fully periodic cubic/box | ~CellSpec::Orthorhombic { lengths, periodic: [true, true, true] }~          | ~linkcell::pairs_within~ (multi-image)   |
+| General 3D crystal       | ~CellSpec::Triclinic { vectors, periodic: [true, true, true] }~             | ~linkcell::pairs_within~ (multi-image)   |
+| 2D slab (open \(z\))     | ~CellSpec::Orthorhombic~ or ~Triclinic~ with ~periodic: [true, true, false]~ | Padded open axis + shift filter          |
+| 1D wire / nanotube       | ~CellSpec::Orthorhombic~ or ~Triclinic~ with ~periodic: [false, false, true]~ | Padded open axes + shift filter        |
+
+* Example: 2D catalytic slab with frozen substrate layers
+
+For a surface slab periodic in \(x\) and \(y\) and open in \(z\), set
+~periodic: [true, true, false]~. Atoms near \(z = 0\) and \(z = L_z\) will never
+wrap across the vacuum gap, even if \(L_z\) is smaller than \(2 r_c\).
+
+#+begin_src rust
+use rgdesc_core::{
+    Aggregation, CellSpec, Descriptor, SoapConfig, SoapDescriptor, SystemView,
+};
+
+let positions = [
+    [0.2, 0.2, 0.0],   // bottom substrate atom (frozen)
+    [9.8, 0.2, 0.5],   // wraps across x=0/10 boundary to atom 0 (dx = -0.4)
+    [0.2, 0.2, 12.0],  // adsorbate / top atom along open z-axis (no z-wrap)
+];
+let moving_mask = [false, true, true];
+
+let slab = CellSpec::Orthorhombic {
+    lengths: [10.0, 10.0, 15.0],
+    periodic: [true, true, false],
+};
+
+let sys = SystemView::new(&positions, None, slab, Some(&moving_mask))?;
+let soap = SoapDescriptor::new(SoapConfig {
+    cutoff: 3.5,
+    max_radial: 4,
+    max_angular: 3,
+    aggregation: Aggregation::PerAtom,
+    ..Default::default()
+})?;
+
+let (vals, jac) = soap.compute_with_jacobian(&sys)?;
+assert_eq!(jac.ncols(), 3 * sys.n_moving()); // 6 columns for the 2 mobile atoms
+#+end_src
+
+* Example: General triclinic cell (hexagonal / monoclinic)
+
+Pass the three row lattice vectors in Angstrom. Both ~mic_displacement~ (via
+~minimage::PartialCell::from_ase~) and ~build_neighbor_list~ (via
+~linkcell::Cell::from_vectors~) handle skewed angles and short cells where
+multiple periodic images of the same neighbour fall inside \(r_c\).
+
+#+begin_src rust
+use rgdesc_core::{build_neighbor_list, mic_displacement, CellSpec, SystemView};
+
+// Hexagonal 120-degree lattice with open c-axis (2D hexagonal slab)
+let a = 5.0;
+let vectors = [
+    [a, 0.0, 0.0],
+    [-0.5 * a, 0.5 * 3.0_f64.sqrt() * a, 0.0],
+    [0.0, 0.0, 18.0],
+];
+let cell = CellSpec::Triclinic {
+    vectors,
+    periodic: [true, true, false],
+};
+
+let positions = [[0.0, 0.0, 2.0], [0.5 * a, 0.288675 * a, 2.0]];
+let sys = SystemView::new(&positions, None, cell, None)?;
+
+// Exact minimum-image displacement via minimage::PartialCell
+let dv = mic_displacement(&cell, positions[0], positions[1])?;
+// CSR directed neighbour list via linkcell
+let nl = build_neighbor_list(&sys, 4.0)?;
+println!("mic={dv:?}, total directed pairs={}", nl.pairs.len());
+#+end_src
+
+* How mixed periodic/open neighbour search works
+
+When one or two axes are non-periodic (~periodic[ax] == false~),
+~build_neighbor_list~ constructs a temporary padded cell whose open-axis vector
+is orthogonal to the periodic subspace (cross product of the two periodic lattice
+vectors for 2D slabs) with length \(\mathrm{span}_{\mathrm{ax}} + 3 r_c + 10.0\),
+delegates the multi-image stencil scan to ~linkcell::pairs_within~, and drops any
+pair carrying a non-zero integer shift along an open axis. This avoids \(O(N^2)\)
+scans while guaranteeing zero spurious wraps across vacuum gaps.
+
+* Supplying an external CSR neighbour list
+
+If your host engine (such as ~d-SEAMS~ / ~seams-core~ or a custom Verlet list)
+already maintains directed neighbour pairs, build a ~NeighborList~ directly with
+~NeighborList::from_directed_pairs~ and pass it to
+~SoapDescriptor::eval_per_atom_with_nl~ to skip rebuilding the cell list.
+
+* Caveats for periodic pair descriptors
+
+- ~InverseDistanceDescriptor~ and ~MorsePairDescriptor~ evaluate one minimum-image
+  displacement per atom pair via ~mic_displacement~ rather than summing over
+  multiple periodic images. Keep \(r_{ij} < L / 2\) along periodic axes when
+  using pairwise charts so minimum-image distances remain smooth.
+- ~SoapDescriptor~, ~AceDescriptor~, ~PairAngularChiralDescriptor~, and
+  ~SteinhardtDescriptor~ use the full multi-image CSR ~NeighborList~, so they
+  remain exact even when \(r_c > L / 2\) (small unit cells).

@@ -1,0 +1,25 @@
+[package]
+name = "rgdesc-python"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+authors = ["Rohit Goswami <rgoswami@ieee.org>"]
+repository = "https://github.com/OmniPotentRPC/rgdesc"
+description = "Python bindings (PyO3 + NumPy + DLPack + ASE) for rgdesc."
+
+[lib]
+name = "_rgdesc"
+crate-type = ["cdylib"]
+
+[features]
+default = []
+enzyme = ["rgdesc-core/enzyme"]
+
+[dependencies]
+rgdesc-core = { path = "../rgdesc-core", features = ["faer", "par", "dlpack"] }
+rgdesc-conf = { path = "../rgdesc-conf" }
+ndarray = "0.17"
+pyo3 = { version = "0.24", features = ["extension-module", "abi3-py310"] }
+numpy = "0.24"
+serde_json = "1"

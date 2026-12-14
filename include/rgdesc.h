@@ -1,0 +1,533 @@
+/**
+ * @file rgdesc.h
+ * @brief Stable C99/C11 ABI for `rgdesc` differentiable atomistic structural descriptors.
+ *
+ * Layout discipline follows DLPack and `rgsaddle.h`: every wire struct opens
+ * with an `rgdesc_version_t` and a 64-bit `flags` word, readers reject unknown
+ * major versions with `RGDESC_ERR_ABI_MISMATCH`, and all cross-boundary integer
+ * fields use fixed-width types (`stdint.h`).
+ *
+ * All functions are panic-safe across the FFI boundary. On any non-zero status,
+ * `rgdesc_last_error()` returns a thread-local NUL-terminated diagnostic string
+ * valid until the next `rgdesc_*` call on the calling thread.
+ */
+#ifndef RGDESC_H
+#define RGDESC_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "rgdesc_version.h"
+#include "dlpack/dlpack.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Version header carried by every wire struct. */
+typedef struct rgdesc_version_t {
+  uint32_t major;
+  uint32_t minor;
+} rgdesc_version_t;
+
+/** Initializer for the current ABI version header. */
+#define RGDESC_VERSION_INIT { RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR }
+
+/** Status codes returned by `rgdesc` C ABI entry points. */
+typedef enum rgdesc_status_t {
+  /** Operation succeeded. */
+  RGDESC_OK = 0,
+  /** Required pointer argument was NULL. */
+  RGDESC_ERR_NULL = -1,
+  /** Invalid descriptor configuration, flag, or text specification. */
+  RGDESC_ERR_INVALID_CONFIG = -2,
+  /** Invalid atomic coordinates, species, or simulation cell geometry. */
+  RGDESC_ERR_INVALID_GEOMETRY = -3,
+  /** Caller-provided buffer length did not match descriptor or DOF dimensions. */
+  RGDESC_ERR_DIM_MISMATCH = -4,
+  /** Wire struct major ABI version does not match `RGDESC_ABI_MAJOR`. */
+  RGDESC_ERR_ABI_MISMATCH = -5,
+  /** Linear algebra or pullback solver failure. */
+  RGDESC_ERR_SOLVER = -6,
+  /** Internal Rust panic caught at the FFI boundary. */
+  RGDESC_ERR_PANIC = -7
+} rgdesc_status_t;
+
+/** Simulation cell boundary condition kind. */
+typedef enum rgdesc_cell_kind_t {
+  /** Non-periodic open cluster in free space. */
+  RGDESC_CELL_FREE = 0,
+  /** Orthorhombic box with side lengths along the diagonal of `cell`. */
+  RGDESC_CELL_ORTHO = 1,
+  /** General triclinic cell with row lattice vectors `[a; b; c]` in `cell`. */
+  RGDESC_CELL_TRICLINIC = 2
+} rgdesc_cell_kind_t;
+
+/** Smooth cutoff switching function kind. */
+typedef enum rgdesc_smoothing_t {
+  /** Shifted cosine switching over `[cutoff - width, cutoff]`. */
+  RGDESC_SMOOTHING_SHIFTED_COSINE = 0,
+  /** C2 quintic polynomial switching over `[cutoff - width, cutoff]`. */
+  RGDESC_SMOOTHING_POLYNOMIAL_C2 = 1,
+  /** Hard step cutoff (no smooth envelope). */
+  RGDESC_SMOOTHING_NONE = 2
+} rgdesc_smoothing_t;
+
+/** Radial basis family for spherical expansions (SOAP / ACE). */
+typedef enum rgdesc_radial_basis_t {
+  /** Orthonormalized Gaussian-Type Orbitals. */
+  RGDESC_RADIAL_GTO = 0,
+  /** Shifted Chebyshev polynomials of the first kind on `[0, cutoff]`. */
+  RGDESC_RADIAL_CHEBYSHEV = 1,
+  /** Normalized spherical Bessel basis. */
+  RGDESC_RADIAL_SPHERICAL_BESSEL = 2
+} rgdesc_radial_basis_t;
+
+/** Aggregation mode mapping per-atom features to the output vector. */
+typedef enum rgdesc_aggregation_t {
+  /** Concatenated per-atom features `[n_atoms * d_atom]`. */
+  RGDESC_AGG_PER_ATOM = 0,
+  /** Mean across all atoms `[d_atom]`. */
+  RGDESC_AGG_SYSTEM_MEAN = 1,
+  /** Sum across all atoms `[d_atom]`. */
+  RGDESC_AGG_SYSTEM_SUM = 2,
+  /** Mean within each species channel `[n_species * d_atom]`. */
+  RGDESC_AGG_SPECIES_MEAN = 3,
+  /** Per-atom residual relative to its species mean `[n_atoms * d_atom]`. */
+  RGDESC_AGG_SPECIES_LEFTOVER = 4
+} rgdesc_aggregation_t;
+
+/** Normalization applied to descriptor vectors. */
+typedef enum rgdesc_normalization_t {
+  /** No normalization. */
+  RGDESC_NORM_NONE = 0,
+  /** Unit Euclidean norm `x / ||x||_2`. */
+  RGDESC_NORM_L2_UNIT = 1,
+  /** Smooth contractive norm `x / sqrt(1 + ||x||_2^2)`. */
+  RGDESC_NORM_CONTRACTIVE_L2 = 2
+} rgdesc_normalization_t;
+
+/**
+ * Borrowed view of an atomistic configuration.
+ *
+ * Positions are stored as `3 * n_atoms` contiguous Cartesian coordinates
+ * `[x0, y0, z0, x1, y1, z1, ...]`.
+ *
+ * For `RGDESC_CELL_ORTHO`, box lengths are taken from the 3x3 diagonal
+ * `(cell[0], cell[4], cell[8])` (if `cell[4] == 0 && cell[8] == 0` with
+ * positive `cell[1], cell[2]`, falls back to `(cell[0], cell[1], cell[2])`).
+ * For `RGDESC_CELL_TRICLINIC`, `cell` holds the 3x3 row-major lattice matrix
+ * `[a_x, a_y, a_z, b_x, b_y, b_z, c_x, c_y, c_z]`.
+ */
+typedef struct rgdesc_system_t {
+  /** Wire ABI version header (must have `major == RGDESC_ABI_MAJOR`). */
+  rgdesc_version_t version;
+  /** Reserved bitmask flags (must be 0 in ABI 1.0). */
+  uint64_t flags;
+  /** Number of atoms in the configuration. */
+  size_t n_atoms;
+  /** Contiguous array of `3 * n_atoms` Cartesian coordinates. */
+  const double *positions;
+  /** Optional array of `n_atoms` atomic numbers (`NULL` for species-agnostic). */
+  const uint32_t *atomic_numbers;
+  /** Optional array of `n_atoms` mobile-atom flags (`0` = frozen, non-zero = mobile; `NULL` = all mobile). */
+  const uint8_t *moving_mask;
+  /** Periodic boundary condition kind. */
+  rgdesc_cell_kind_t cell_kind;
+  /** Row-major 3x3 simulation cell matrix. */
+  double cell[9];
+  /** Per-axis periodicity flags (`0` = open, non-zero = periodic). */
+  uint8_t periodic[3];
+} rgdesc_system_t;
+
+/** Configuration for SOAP (\f$\nu = 2\f$) power-spectrum descriptors. */
+typedef struct rgdesc_soap_config_t {
+  rgdesc_version_t version;
+  uint64_t flags;
+  double cutoff;
+  uint32_t smoothing_kind;
+  uint32_t radial_basis;
+  double smoothing_width;
+  double gaussian_width;
+  uint32_t max_radial;
+  uint32_t max_angular;
+  uint8_t include_l0;
+  uint8_t off_diagonal_sqrt2;
+  uint8_t auto_scale_enabled;
+  uint8_t _pad0[5];
+  double center_atom_weight;
+  double auto_cutoff_factor;
+  double auto_gaussian_factor;
+  double auto_smoothing_factor;
+  uint32_t aggregation;
+  uint32_t normalization;
+  const uint32_t *species_vocab;
+  size_t n_species;
+} rgdesc_soap_config_t;
+
+/** Configuration for ACE (\f$\nu = 3\f$) scalar bispectrum descriptors. */
+typedef struct rgdesc_ace_config_t {
+  rgdesc_version_t version;
+  uint64_t flags;
+  double cutoff;
+  uint32_t smoothing_kind;
+  uint32_t radial_basis;
+  double smoothing_width;
+  double gaussian_width;
+  uint32_t max_radial;
+  uint32_t max_angular;
+  uint32_t aggregation;
+  uint32_t normalization;
+  const uint32_t *species_vocab;
+  size_t n_species;
+} rgdesc_ace_config_t;
+
+/** Configuration for inverse-distance and Morse pairwise coordinate descriptors. */
+typedef struct rgdesc_pair_config_t {
+  rgdesc_version_t version;
+  uint64_t flags;
+  /** Regularization \f$\epsilon\f$ for inverse-distance \f$1 / \sqrt{r^2 + \epsilon}\f$. */
+  double eps;
+  /** Exponential decay parameter \f$\alpha\f$ for Morse pair coordinates. */
+  double alpha;
+  /** Short-range \f$1/r\f$ repulsion weight \f$\beta\f$ for Morse pair coordinates. */
+  double beta;
+  /** Reference equilibrium distance \f$r_e\f$ for Morse pair coordinates. */
+  double r_eq;
+  /** Non-zero to include moving-frozen pairs in inverse-distance descriptors. */
+  uint8_t include_moving_frozen;
+  uint8_t _pad0[7];
+} rgdesc_pair_config_t;
+
+/** Configuration for smooth Steinhardt bond-orientational order parameters. */
+typedef struct rgdesc_steinhardt_config_t {
+  rgdesc_version_t version;
+  uint64_t flags;
+  double cutoff;
+  uint32_t smoothing_kind;
+  uint32_t aggregation;
+  double smoothing_width;
+  double norm_eps;
+  uint32_t normalization;
+  /** `0` for local \f$q_l\f$, non-zero for Lechner-Dellago averaged \f$\bar{q}_l\f$. */
+  uint8_t averaged_qbar;
+  uint8_t _pad0[3];
+  /** Array of `n_l_values` angular momentum degrees \f$l\f$. */
+  const uint32_t *l_values;
+  size_t n_l_values;
+} rgdesc_steinhardt_config_t;
+
+/** Configuration for constrained weighted Tikhonov Jacobian pullback. */
+typedef struct rgdesc_pullback_config_t {
+  rgdesc_version_t version;
+  uint64_t flags;
+  /** Positive Tikhonov damping parameter \f$\lambda\f$. */
+  double damping;
+  /** Maximum dimensionless step norm `||dx|| / length_scale`. */
+  double trust_radius;
+  /** Positive canonical length scale (e.g. `1.0`). */
+  double length_scale;
+} rgdesc_pullback_config_t;
+
+/** Opaque precomputed descriptor evaluation plan. */
+typedef struct rgdesc_plan_t rgdesc_plan_t;
+
+/** Return default-initialized SOAP configuration matching `rgdesc-core`. */
+static inline rgdesc_soap_config_t rgdesc_soap_config_default(void) {
+  rgdesc_soap_config_t cfg;
+  cfg.version.major = RGDESC_ABI_MAJOR;
+  cfg.version.minor = RGDESC_ABI_MINOR;
+  cfg.flags = 0u;
+  cfg.cutoff = 4.0;
+  cfg.smoothing_kind = RGDESC_SMOOTHING_SHIFTED_COSINE;
+  cfg.radial_basis = RGDESC_RADIAL_GTO;
+  cfg.smoothing_width = 0.5;
+  cfg.gaussian_width = 0.3;
+  cfg.max_radial = 6u;
+  cfg.max_angular = 4u;
+  cfg.include_l0 = 1u;
+  cfg.off_diagonal_sqrt2 = 1u;
+  cfg.auto_scale_enabled = 0u;
+  cfg._pad0[0] = 0u;
+  cfg._pad0[1] = 0u;
+  cfg._pad0[2] = 0u;
+  cfg._pad0[3] = 0u;
+  cfg._pad0[4] = 0u;
+  cfg.center_atom_weight = 1.0;
+  cfg.auto_cutoff_factor = 1.35;
+  cfg.auto_gaussian_factor = 0.12;
+  cfg.auto_smoothing_factor = 0.15;
+  cfg.aggregation = RGDESC_AGG_SYSTEM_MEAN;
+  cfg.normalization = RGDESC_NORM_NONE;
+  cfg.species_vocab = NULL;
+  cfg.n_species = 0u;
+  return cfg;
+}
+
+/** Return default-initialized ACE configuration matching `rgdesc-core`. */
+static inline rgdesc_ace_config_t rgdesc_ace_config_default(void) {
+  rgdesc_ace_config_t cfg;
+  cfg.version.major = RGDESC_ABI_MAJOR;
+  cfg.version.minor = RGDESC_ABI_MINOR;
+  cfg.flags = 0u;
+  cfg.cutoff = 4.0;
+  cfg.smoothing_kind = RGDESC_SMOOTHING_SHIFTED_COSINE;
+  cfg.radial_basis = RGDESC_RADIAL_GTO;
+  cfg.smoothing_width = 0.5;
+  cfg.gaussian_width = 0.35;
+  cfg.max_radial = 4u;
+  cfg.max_angular = 4u;
+  cfg.aggregation = RGDESC_AGG_SYSTEM_MEAN;
+  cfg.normalization = RGDESC_NORM_NONE;
+  cfg.species_vocab = NULL;
+  cfg.n_species = 0u;
+  return cfg;
+}
+
+/** Return default-initialized pair (inverse-distance / Morse) configuration. */
+static inline rgdesc_pair_config_t rgdesc_pair_config_default(void) {
+  rgdesc_pair_config_t cfg;
+  cfg.version.major = RGDESC_ABI_MAJOR;
+  cfg.version.minor = RGDESC_ABI_MINOR;
+  cfg.flags = 0u;
+  cfg.eps = 1e-18;
+  cfg.alpha = 1.7;
+  cfg.beta = 0.01;
+  cfg.r_eq = 1.5;
+  cfg.include_moving_frozen = 1u;
+  cfg._pad0[0] = 0u;
+  cfg._pad0[1] = 0u;
+  cfg._pad0[2] = 0u;
+  cfg._pad0[3] = 0u;
+  cfg._pad0[4] = 0u;
+  cfg._pad0[5] = 0u;
+  cfg._pad0[6] = 0u;
+  return cfg;
+}
+
+/** Return default-initialized Steinhardt configuration (`l_values` must be set by caller). */
+static inline rgdesc_steinhardt_config_t rgdesc_steinhardt_config_default(void) {
+  rgdesc_steinhardt_config_t cfg;
+  cfg.version.major = RGDESC_ABI_MAJOR;
+  cfg.version.minor = RGDESC_ABI_MINOR;
+  cfg.flags = 0u;
+  cfg.cutoff = 3.5;
+  cfg.smoothing_kind = RGDESC_SMOOTHING_SHIFTED_COSINE;
+  cfg.aggregation = RGDESC_AGG_PER_ATOM;
+  cfg.smoothing_width = 0.4;
+  cfg.norm_eps = 1e-16;
+  cfg.normalization = RGDESC_NORM_NONE;
+  cfg.averaged_qbar = 0u;
+  cfg._pad0[0] = 0u;
+  cfg._pad0[1] = 0u;
+  cfg._pad0[2] = 0u;
+  cfg.l_values = NULL;
+  cfg.n_l_values = 0u;
+  return cfg;
+}
+
+/** Return default-initialized pullback configuration matching `rgdesc-core`. */
+static inline rgdesc_pullback_config_t rgdesc_pullback_config_default(void) {
+  rgdesc_pullback_config_t cfg;
+  cfg.version.major = RGDESC_ABI_MAJOR;
+  cfg.version.minor = RGDESC_ABI_MINOR;
+  cfg.flags = 0u;
+  cfg.damping = 1e-2;
+  cfg.trust_radius = 0.05;
+  cfg.length_scale = 1.0;
+  return cfg;
+}
+
+/** Return default-initialized free-space system view (caller sets `n_atoms` and `positions`). */
+static inline rgdesc_system_t rgdesc_system_default(void) {
+  rgdesc_system_t sys;
+  size_t i;
+  sys.version.major = RGDESC_ABI_MAJOR;
+  sys.version.minor = RGDESC_ABI_MINOR;
+  sys.flags = 0u;
+  sys.n_atoms = 0u;
+  sys.positions = NULL;
+  sys.atomic_numbers = NULL;
+  sys.moving_mask = NULL;
+  sys.cell_kind = RGDESC_CELL_FREE;
+  for (i = 0u; i < 9u; ++i) {
+    sys.cell[i] = 0.0;
+  }
+  sys.periodic[0] = 0u;
+  sys.periodic[1] = 0u;
+  sys.periodic[2] = 0u;
+  return sys;
+}
+
+/** Query the library's compiled ABI version. */
+rgdesc_version_t rgdesc_abi_version(void);
+
+/**
+ * Return the thread-local error message from the last `rgdesc_*` call.
+ *
+ * Always returns a valid NUL-terminated UTF-8 string (empty after `RGDESC_OK`).
+ * The pointer remains valid until the next `rgdesc_*` call on the same thread.
+ */
+const char *rgdesc_last_error(void);
+
+/** Create a SOAP descriptor plan. */
+rgdesc_status_t rgdesc_plan_create_soap(
+    const rgdesc_soap_config_t *cfg,
+    rgdesc_plan_t **out_plan);
+
+/** Create an ACE (\f$\nu = 3\f$) descriptor plan. */
+rgdesc_status_t rgdesc_plan_create_ace(
+    const rgdesc_ace_config_t *cfg,
+    rgdesc_plan_t **out_plan);
+
+/** Create an inverse interatomic distance descriptor plan. */
+rgdesc_status_t rgdesc_plan_create_invdist(
+    const rgdesc_pair_config_t *cfg,
+    rgdesc_plan_t **out_plan);
+
+/** Create a Zhu-Thompson-Martinez Morse pair descriptor plan. */
+rgdesc_status_t rgdesc_plan_create_morse(
+    const rgdesc_pair_config_t *cfg,
+    rgdesc_plan_t **out_plan);
+
+/** Create a smooth Steinhardt bond-orientational order parameter plan. */
+rgdesc_status_t rgdesc_plan_create_steinhardt(
+    const rgdesc_steinhardt_config_t *cfg,
+    rgdesc_plan_t **out_plan);
+
+/** Decode a framed binary Cap'n Proto `DescriptorPlanConfig` message (`schema/rgdesc.capnp`). */
+rgdesc_status_t rgdesc_plan_from_capnp(
+    const uint8_t *capnp_bytes,
+    size_t capnp_len,
+    rgdesc_plan_t **out_plan);
+
+/**
+ * Encode a `rgdesc_soap_config_t` into a framed binary Cap'n Proto `DescriptorPlanConfig`.
+ * Pass `out_bytes == NULL` to query the required byte length in `*out_len`.
+ */
+rgdesc_status_t rgdesc_soap_config_to_capnp(
+    const rgdesc_soap_config_t *cfg,
+    uint8_t *out_bytes,
+    size_t out_cap,
+    size_t *out_len);
+
+/** Destroy a descriptor plan created by `rgdesc_plan_*` (`NULL` is a safe no-op). */
+void rgdesc_plan_destroy(rgdesc_plan_t *plan);
+
+/** Query the output descriptor vector length `D` for `sys`. */
+rgdesc_status_t rgdesc_plan_dim(
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    size_t *out_dim);
+
+/** Write the 64-character lowercase SHA-256 hex digest (plus NUL) of the plan schema. */
+rgdesc_status_t rgdesc_plan_digest_hex(
+    const rgdesc_plan_t *plan,
+    char out_hex[65]);
+
+/** Evaluate the descriptor vector `out_desc[0..desc_len]` for `sys`. */
+rgdesc_status_t rgdesc_eval(
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    double *out_desc,
+    size_t desc_len);
+
+/**
+ * Evaluate the descriptor vector and dense row-major Jacobian `[D, 3 * n_moving]`.
+ *
+ * `desc_len` must equal `D` and `jac_len` must equal `D * 3 * n_moving`.
+ */
+rgdesc_status_t rgdesc_eval_jacobian(
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    double *out_desc,
+    size_t desc_len,
+    double *out_jac,
+    size_t jac_len);
+
+/** Evaluate the Jacobian-vector product `out_jvp = J * v_cart`. */
+rgdesc_status_t rgdesc_jvp(
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    const double *v_cart,
+    size_t v_len,
+    double *out_jvp,
+    size_t out_len);
+
+/** Evaluate the vector-Jacobian product (adjoint pullback) `out_vjp = J^T * u_desc`. */
+rgdesc_status_t rgdesc_vjp(
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    const double *u_desc,
+    size_t u_len,
+    double *out_vjp,
+    size_t out_len);
+
+/**
+ * Solve the constrained weighted Tikhonov Jacobian pullback.
+ *
+ * @param jacobian           Row-major Jacobian matrix `[d, n_dof]`.
+ * @param d                  Number of descriptor rows.
+ * @param n_dof              Number of Cartesian degrees of freedom.
+ * @param desired            Desired descriptor step `[d]`.
+ * @param weights            Optional positive weights `[d]` (`NULL` defaults to all 1.0).
+ * @param frozen_mask        Optional coordinate freeze flags `[n_dof]` (`NULL` = none frozen).
+ * @param remove_translation Non-zero to project out global 3D translation modes.
+ * @param cfg                Pullback solver parameters.
+ * @param out_step           Output Cartesian step `[n_dof]`.
+ * @param out_residual       Optional output realized weighted residual norm (may be `NULL`).
+ * @param out_clipped        Optional output flag set to 1 if trust-radius clipping occurred (may be `NULL`).
+ */
+rgdesc_status_t rgdesc_pullback(
+    const double *jacobian,
+    size_t d,
+    size_t n_dof,
+    const double *desired,
+    const double *weights,
+    const uint8_t *frozen_mask,
+    uint8_t remove_translation,
+    const rgdesc_pullback_config_t *cfg,
+    double *out_step,
+    double *out_residual,
+    uint8_t *out_clipped);
+
+/**
+ * Detect active/defective atoms via Wilson-Hilferty cube-root split-MAD outlier z-scores.
+ *
+ * If `per_atom_b` is `NULL`, runs single-configuration median-deviation detection on
+ * `per_atom_a` (row-major `[n_atoms, d_atom]`). If `per_atom_b` is non-NULL, runs on
+ * the endpoint difference `per_atom_a - per_atom_b`.
+ *
+ * @param per_atom_a Row-major per-atom descriptors `[n_atoms, d_atom]`.
+ * @param per_atom_b Optional second configuration `[n_atoms, d_atom]` (`NULL` for single-frame).
+ * @param n_atoms    Number of atoms.
+ * @param d_atom     Descriptor dimension per atom.
+ * @param k_sigma    Outlier z-score threshold.
+ * @param out_mask   Output boolean mask `[n_atoms]` (`1` = active, `0` = spectator).
+ * @param out_scores Optional output robust z-scores `[n_atoms]` (may be `NULL`).
+ */
+rgdesc_status_t rgdesc_active_atoms(
+    const double *per_atom_a,
+    const double *per_atom_b,
+    size_t n_atoms,
+    size_t d_atom,
+    double k_sigma,
+    uint8_t *out_mask,
+    double *out_scores);
+
+/**
+ * Evaluate the descriptor vector and export it as an owning 1-D CPU float64 `DLManagedTensor`.
+ *
+ * The caller takes ownership of `*out_tensor` and must release it by calling
+ * `(*out_tensor)->deleter(*out_tensor)` when finished.
+ */
+rgdesc_status_t rgdesc_eval_dlpack(
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    struct DLManagedTensor **out_tensor);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* RGDESC_H */

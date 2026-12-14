@@ -1,0 +1,71 @@
+# rgdesc -- Doxygen configuration for C ABI (rgdesc.h) and C++20 wrapper (rgdesc.hpp)
+# Generates both XML (for doxyYoda / Sphinx integration) and HTML output.
+# Run from the docs/ directory:
+#   doxygen Doxyfile
+
+PROJECT_NAME           = "rgdesc"
+PROJECT_NUMBER         = "0.1.0"
+PROJECT_BRIEF          = "Differentiable atomistic structural descriptors and analytic Jacobians (C ABI v1.0 and C++20)"
+
+OUTPUT_DIRECTORY       = "_build/doxygen"
+CREATE_SUBDIRS         = NO
+
+INPUT                  = "../include/rgdesc.h" \
+                         "../include/rgdesc.hpp"
+RECURSIVE              = NO
+FILE_PATTERNS          = *.h *.hpp
+EXCLUDE_PATTERNS       = */dlpack/*
+
+# Output formats: XML for doxyYoda / downstream consumers + standalone HTML.
+GENERATE_XML           = YES
+XML_OUTPUT             = xml
+XML_PROGRAMLISTING     = YES
+
+GENERATE_HTML          = YES
+HTML_OUTPUT            = html
+USE_MATHJAX            = YES
+MATHJAX_VERSION        = MathJax_3
+GENERATE_TREEVIEW      = YES
+FULL_SIDEBAR           = NO
+HTML_DYNAMIC_SECTIONS  = YES
+HTML_CODE_FOLDING      = YES
+
+# doxyYoda theme integration (enabled when docs/doxyYoda is fetched in CI or locally):
+#   HTML_HEADER           = "doxyYoda/html/header.html"
+#   HTML_FOOTER           = "doxyYoda/html/footer.html"
+#   HTML_EXTRA_STYLESHEET = "doxyYoda/css/doxyYoda.min.css"
+#   LAYOUT_FILE           = "doxyYoda/xml/doxyYoda.xml"
+
+GENERATE_LATEX         = NO
+GENERATE_MAN           = NO
+GENERATE_RTF           = NO
+
+EXTRACT_ALL            = YES
+EXTRACT_STATIC         = YES
+JAVADOC_AUTOBRIEF      = YES
+JAVADOC_BANNER         = YES
+OPTIMIZE_OUTPUT_FOR_C  = NO
+BUILTIN_STL_SUPPORT    = YES
+MARKDOWN_SUPPORT       = YES
+AUTOLINK_SUPPORT       = YES
+SOURCE_BROWSER         = YES
+INLINE_SOURCES         = NO
+STRIP_CODE_COMMENTS    = NO
+
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+PREDEFINED             = RGDESC_API= \
+                         __cplusplus=202002L
+
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_NO_PARAMDOC       = NO
+QUIET                  = YES
+WARNINGS               = YES
+
+HAVE_DOT               = NO
+
+# Local Variables:
+# mode: conf
+# End:

@@ -1,0 +1,45 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "rgdesc"
+version = "0.1.0"
+description = "Differentiable atomistic structural descriptors and analytic Jacobians (SOAP, ACE, pair, Steinhardt)."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Rohit Goswami", email = "rgoswami@ieee.org" }]
+keywords = ["atomistic", "descriptors", "soap", "ace", "chemistry", "steinhardt"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Chemistry",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+ase = ["ase>=3.22"]
+metatensor = ["metatensor>=0.1"]
+dev = ["pytest>=8.0", "ase>=3.22"]
+
+[project.urls]
+Homepage = "https://rgdesc.rgoswami.me"
+Repository = "https://github.com/OmniPotentRPC/rgdesc"
+
+[tool.maturin]
+manifest-path = "crates/rgdesc-python/Cargo.toml"
+python-source = "python"
+module-name = "rgdesc._rgdesc"
+features = ["pyo3/extension-module"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]

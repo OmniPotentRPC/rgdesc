@@ -1,0 +1,201 @@
+#+TITLE: Getting started with Rust
+#+OPTIONS: toc:nil num:nil
+
+This tutorial walks through a complete pure-Rust workflow on a linear hydrogen
+cyanide (HCN) molecule: constructing a ~SystemView~, building a species-resolved
+SOAP power spectrum, verifying its exact analytic Jacobian and matrix-free
+JVP/VJP operators, extracting sparse per-atom environments for Gaussian-process
+surrogates, and computing a constrained Tikhonov geometry pullback.
+
+* What you will need
+
+- Rust 1.88 or newer (edition 2024).
+- ~rgdesc-core~ and ~ndarray~ in ~Cargo.toml~:
+
+#+begin_src toml
+[dependencies]
+rgdesc-core = "0.1"
+ndarray = "0.17"
+#+end_src
+
+~rgdesc-core~ enables the ~faer~ SIMD linear-algebra backend by default. No CMake,
+BLAS, or libtorch installation is required.
+
+* Step 1: Describe the atomic configuration
+
+Every descriptor in ~rgdesc-core~ borrows atomic coordinates through a zero-copy
+~SystemView~. Here we represent an HCN molecule in free space with atomic numbers
+\((Z_{\mathrm{H}} = 1, Z_{\mathrm{C}} = 6, Z_{\mathrm{N}} = 7)\):
+
+#+begin_src rust
+use rgdesc_core::{CellSpec, SystemView};
+
+let positions = [
+    [0.00, 0.00, 0.00], // H
+    [1.06, 0.00, 0.00], // C
+    [2.22, 0.00, 0.00], // N
+];
+let species = [1u32, 6, 7];
+
+// All atoms are mobile when moving_mask is None.
+let sys = SystemView::new(&positions, Some(&species), CellSpec::Free, None)?;
+assert_eq!(sys.n_atoms(), 3);
+assert_eq!(sys.n_moving(), 3);
+#+end_src
+
+To freeze a subset of atoms (for example, holding the nitrogen atom fixed), pass
+~Some(&[true, true, false])~ as ~moving_mask~. Frozen atoms remain in the
+neighbour list and contribute to the local atomic density, while the Jacobian
+contains columns only for the ~3 * sys.n_moving()~ active Cartesian degrees of
+freedom.
+
+* Step 2: Compile a SOAP plan and inspect its schema digest
+
+Constructing a ~SoapDescriptor~ precomputes the Löwdin-orthogonalized radial
+basis, Gauss-Legendre quadrature nodes, and canonical ~DescriptorSchema~:
+
+#+begin_src rust
+use rgdesc_core::{
+    Aggregation, CutoffSmoothing, Descriptor, Normalization, RadialBasisKind,
+    SoapConfig, SoapDescriptor,
+};
+
+let soap = SoapDescriptor::new(SoapConfig {
+    cutoff: 4.0,
+    smoothing: CutoffSmoothing::ShiftedCosine { width: 0.5 },
+    gaussian_width: 0.3,
+    max_radial: 6,
+    max_angular: 4,
+    radial_basis: RadialBasisKind::Gto,
+    include_l0: true,
+    center_atom_weight: 1.0,
+    species_vocab: vec![1, 6, 7],
+    off_diagonal_sqrt2: true,
+    aggregation: Aggregation::SystemMean,
+    normalization: Normalization::ContractiveL2,
+    auto_scale: None,
+})?;
+
+let digest_hex = soap.schema().digest().to_hex();
+println!("SOAP atom_dim={}, schema SHA-256={}", soap.atom_dim(), digest_hex);
+#+end_src
+
+~SoapDescriptor::new~ sorts and deduplicates ~species_vocab~ internally, so
+~vec![7, 1, 6]~ and ~vec![1, 6, 7]~ produce the exact same ~DescriptorDigest~.
+Store this 64-character hex digest alongside cached datasets or GP models to
+guarantee parameter compatibility.
+
+* Step 3: Evaluate descriptor values and exact analytic Jacobian
+
+Use ~compute_with_jacobian~ for an allocating call, or ~eval_with_jacobian~ to
+write into caller-owned buffers in a hot loop:
+
+#+begin_src rust
+let (val, jac) = soap.compute_with_jacobian(&sys)?;
+assert_eq!(val.len(), soap.dim_for_system(&sys)?);
+assert_eq!(jac.dim(), (val.len(), 3 * sys.n_moving()));
+#+end_src
+
+You can also apply matrix-free forward (~jvp~) and adjoint (~vjp~) operators and
+check the adjoint identity \(\langle J v, u \rangle = \langle v, J^T u \rangle\):
+
+#+begin_src rust
+let v = vec![0.05, -0.02, 0.01, -0.03, 0.04, 0.0, 0.01, -0.01, 0.02];
+let u = vec![1.0; val.len()];
+let mut jv = vec![0.0; val.len()];
+let mut jtu = vec![0.0; 3 * sys.n_moving()];
+
+soap.jvp(&sys, &v, &mut jv)?;
+soap.vjp(&sys, &u, &mut jtu)?;
+
+let lhs: f64 = jv.iter().zip(&u).map(|(a, b)| a * b).sum();
+let rhs: f64 = v.iter().zip(&jtu).map(|(a, b)| a * b).sum();
+assert!((lhs - rhs).abs() < 1e-11);
+#+end_src
+
+* Step 4: Pull back a descriptor displacement onto HCN Cartesian coordinates
+
+Suppose you bend the hydrogen atom toward an isomerization direction in SOAP
+space by specifying a target descriptor shift \(\Delta p = p_{\mathrm{target}} - p\).
+~regularized_pullback~ solves the constrained weighted Tikhonov normal equations
+and clips the step to a trust radius:
+
+#+begin_src rust
+use ndarray::Array1;
+use rgdesc_core::{
+    regularized_pullback, PullbackConfig, PullbackConstraints,
+};
+
+// Target configuration: slightly bent HCN
+let bent_pos = [
+    [0.05, 0.25, 0.00],
+    [1.06, 0.00, 0.00],
+    [2.22, 0.00, 0.00],
+];
+let bent_sys = SystemView::new(&bent_pos, Some(&species), CellSpec::Free, None)?;
+let p_target = soap.compute(&bent_sys)?;
+
+let desired = Array1::from_iter(
+    p_target.iter().zip(&val).map(|(t, c)| t - c),
+);
+let weights = Array1::ones(val.len());
+
+let mut constraints = PullbackConstraints::unconstrained(3 * sys.n_moving());
+constraints.remove_translation = true;
+
+let pb_cfg = PullbackConfig {
+    damping: 1e-3,
+    trust_radius: 0.15,
+    length_scale: 1.0,
+};
+
+let res = regularized_pullback(
+    jac.view(),
+    desired.view(),
+    weights.view(),
+    None,
+    &constraints,
+    pb_cfg,
+)?;
+
+println!(
+    "Requested ||dp||_W = {:.4e}, residual = {:.4e}, clipped = {}",
+    res.requested_weighted_norm, res.realized_weighted_residual, res.clipped
+);
+#+end_src
+
+Because ~remove_translation = true~, the returned step ~res.step~ has zero net
+center-of-mass translation up to machine precision while reducing the weighted
+descriptor residual.
+
+* Step 5: Sparse per-atom environments for GP surrogates
+
+Gaussian-process force fields (such as ~gpridge~) only need per-center feature
+rows and derivative blocks over the moving atoms inside each center's cutoff
+sphere. Call ~SoapDescriptor::eval_sparse_environments~ to avoid materializing a
+dense \([N D_{\mathrm{atom}}, 3 N_{\mathrm{mov}}]\) Jacobian:
+
+#+begin_src rust
+let sparse = soap.eval_sparse_environments(&sys)?;
+assert_eq!(sparse.features.nrows(), sys.n_atoms());
+for c in 0..sys.n_atoms() {
+    // shape: [support[c].len(), 3, atom_dim]
+    let block = &sparse.jacobian_blocks[c];
+    println!(
+        "Center {} (Z={}): {} moving support atoms, block shape {:?}",
+        sparse.center_indices[c],
+        sparse.center_species[c],
+        sparse.support[c].len(),
+        block.dim()
+    );
+}
+#+end_src
+
+* Next steps
+
+- See @@rst::doc:`../howto/periodic_slabs_and_triclinic`@@ to evaluate periodic
+  bulks, slabs, and triclinic cells.
+- See @@rst::doc:`../howto/descriptor_space_neb_and_pullback`@@ for Riemannian
+  pullback in descriptor-space NEB and manifold-tangent projection.
+- See @@rst::doc:`../reference/descriptors`@@ for ACE \(\nu = 3\), pair,
+  chiral, and Steinhardt order parameters.

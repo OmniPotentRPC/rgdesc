@@ -1,0 +1,119 @@
+#+TITLE: rgdesc
+#+OPTIONS: toc:nil num:nil
+
+#+begin_export rst
+.. raw:: html
+
+   <div class="rgdesc-hero">
+     <p class="rgdesc-hero-name"><strong>rgdesc</strong></p>
+     <p class="rgdesc-hero-tagline">Pure-Rust differentiable atomistic structural descriptors, analytic Jacobians, JVP/VJP operators, and constrained Riemannian pullback.</p>
+   </div>
+#+end_export
+
+~rgdesc~ computes rotationally and permutationally invariant atomistic structural
+descriptors together with exact analytic Cartesian derivatives across Rust, C, C++20,
+Fortran, and Python. Its core (~rgdesc-core~) builds with zero CMake and zero
+libtorch dependencies directly on [[https://lode-org.github.io/minimage][minimage]] and [[https://docs.rs/linkcell][linkcell]] for free clusters,
+orthorhombic boxes, general triclinic cells, and mixed periodic/open slab or wire
+geometries.
+
+Every descriptor configuration carries a canonical versioned ~DescriptorSchema~ and
+deterministic SHA-256 ~DescriptorDigest~, ensuring catalog provenance across
+surrogate training, saddle-point searches, and multi-language runtimes.
+
+* Install
+
+#+begin_src console
+$ cargo add rgdesc-core                      # Pure-Rust core with faer SIMD backend
+$ cargo add rgdesc-conf                      # INI / TOML / JSON / rgconf adapters
+$ cargo cinstall --manifest-path crates/rgdesc-capi/Cargo.toml --prefix /usr/local
+$ pip install rgdesc                         # PyO3 abi3-py310 wheels (NumPy + DLPack + ASE)
+#+end_src
+
+* First minute
+
+Evaluate a species-resolved SOAP power spectrum, its exact analytic dense Jacobian,
+and a constrained Tikhonov geometry pullback on an HCN molecule:
+
+#+begin_src rust
+use ndarray::Array1;
+use rgdesc_core::{
+    regularized_pullback, Aggregation, CellSpec, Descriptor, Normalization,
+    PullbackConfig, PullbackConstraints, SoapConfig, SoapDescriptor, SystemView,
+};
+
+let positions = [[0.0, 0.0, 0.0], [1.06, 0.0, 0.0], [2.22, 0.0, 0.0]];
+let species = [1u32, 6, 7]; // H, C, N
+let sys = SystemView::new(&positions, Some(&species), CellSpec::Free, None)?;
+
+let soap = SoapDescriptor::new(SoapConfig {
+    cutoff: 4.0,
+    max_radial: 6,
+    max_angular: 4,
+    species_vocab: vec![1, 6, 7],
+    aggregation: Aggregation::SystemMean,
+    normalization: Normalization::ContractiveL2,
+    ..Default::default()
+})?;
+
+let (val, jac) = soap.compute_with_jacobian(&sys)?;
+let desired = Array1::from_elem(val.len(), 1e-3);
+let weights = Array1::ones(val.len());
+let pb = regularized_pullback(
+    jac.view(),
+    desired.view(),
+    weights.view(),
+    None,
+    &PullbackConstraints::unconstrained(3 * sys.n_moving()),
+    PullbackConfig::default(),
+)?;
+#+end_src
+
+* Documentation map
+
+This documentation follows the [[https://diataxis.fr/][Diátaxis]] framework:
+
+- *Tutorials* walk through complete end-to-end workflows in Rust, Python, and C/C++20/Fortran.
+- *How-to guides* solve concrete tasks: periodic slabs and triclinic cells, descriptor-space
+  NEB and Riemannian pullback, loading ~eOn~ / ~amsel~ / ~rgconf~ configs, Strassen-Winograd
+  and Enzyme acceleration, and wrapping custom external providers.
+- *Reference* documents every descriptor family, the C ABI v1.0 wire discipline, and the
+  complete configuration key table.
+- *Explanation* covers the mathematical formulations (nonsingular homogeneous solid harmonics,
+  Miller scaled modified Bessel recurrence, analytic Löwdin GTO orthogonalization, homothetic
+  auto-\(r_{\mathrm{nn}}\), dyadic-prescaled Strassen-Winograd stability) and the role of
+  ~rgdesc~ across the OmniPotentRPC and LODE scientific stack.
+
+#+begin_export rst
+.. toctree::
+   :maxdepth: 2
+   :caption: Tutorials
+
+   tutorials/getting_started_rust
+   tutorials/getting_started_python
+   tutorials/getting_started_c_cpp_fortran
+
+.. toctree::
+   :maxdepth: 2
+   :caption: How-to guides
+
+   howto/periodic_slabs_and_triclinic
+   howto/descriptor_space_neb_and_pullback
+   howto/rgconf_and_ini_toml
+   howto/enzyme_and_strassen_acceleration
+   howto/custom_external_provider
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Reference
+
+   reference/descriptors
+   reference/c_abi
+   reference/configuration
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Explanation
+
+   explanation/architecture_and_math
+#+end_export

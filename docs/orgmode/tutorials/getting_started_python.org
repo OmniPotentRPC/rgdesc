@@ -1,0 +1,179 @@
+#+TITLE: Getting started with Python
+#+OPTIONS: toc:nil num:nil
+
+The Python bindings (~rgdesc~, backed by the ~rgdesc._rgdesc~ PyO3 0.24 /
+~abi3-py310~ extension module) expose every descriptor family, analytic
+Jacobian, JVP/VJP operator, active-atom detector, and regularized pullback
+directly to NumPy, DLPack consumers (PyTorch, JAX, CuPy), and the Atomic
+Simulation Environment (ASE). All heavy evaluations release the Python GIL.
+
+* Installation
+
+Install prebuilt wheels (or build from source with ~maturin~):
+
+#+begin_src console
+$ pip install rgdesc
+$ pip install "rgdesc[ase]"            # Optional ASE Atoms integration
+$ pip install "rgdesc[metatensor]"     # Optional metatensor TensorMap export
+#+end_src
+
+From a local checkout inside ~crates/rgdesc-python~:
+
+#+begin_src console
+$ maturin develop --release --manifest-path crates/rgdesc-python/Cargo.toml
+#+end_src
+
+* Step 1: Evaluate SOAP and its analytic Jacobian on NumPy arrays
+
+Positions are contiguous ~float64~ arrays of shape ~(N, 3)~ and atomic numbers
+are ~uint32~ arrays of shape ~(N,)~.
+
+#+begin_src python
+import numpy as np
+import rgdesc
+
+positions = np.array(
+    [
+        [0.00, 0.00, 0.00],  # H
+        [1.06, 0.00, 0.00],  # C
+        [2.22, 0.00, 0.00],  # N
+    ],
+    dtype=np.float64,
+)
+atomic_numbers = np.array([1, 6, 7], dtype=np.uint32)
+
+plan = rgdesc.PyPlan.soap(
+    cutoff=4.0,
+    n_max=6,
+    l_max=4,
+    sigma=0.3,
+    species=[1, 6, 7],
+    pooling="system_mean",
+    normalize="contractive_l2",
+    radial_basis="gto",
+    smoothing="shifted_cosine",
+    smoothing_width=0.5,
+)
+
+print("Family:", plan.family)
+print("Schema SHA-256:", plan.digest_hex())
+
+values, jac = plan.eval_jacobian(positions, atomic_numbers=atomic_numbers)
+assert values.ndim == 1
+assert jac.shape == (values.shape[0], 3 * len(positions))
+#+end_src
+
+Verify the matrix-free JVP and VJP operators against the dense Jacobian:
+
+#+begin_src python
+rng = np.random.default_rng(42)
+v = rng.standard_normal(3 * len(positions))
+u = rng.standard_normal(values.shape[0])
+
+jv = plan.jvp(positions, v, atomic_numbers=atomic_numbers)
+jtu = plan.vjp(positions, u, atomic_numbers=atomic_numbers)
+
+np.testing.assert_allclose(jv, jac @ v, atol=1e-12)
+np.testing.assert_allclose(jtu, jac.T @ u, atol=1e-12)
+#+end_src
+
+* Step 2: Zero-copy DLPack interoperability
+
+Outputs from ~eval~ and ~eval_jacobian~ are standard C-contiguous ~float64~
+NumPy arrays supporting the Python Array API / DLPack protocol (~__dlpack__~ and
+~__dlpack_device__~), enabling zero-copy exchange with PyTorch or JAX on CPU:
+
+#+begin_src python
+import numpy as np
+
+# Exchange via DLPack without copying the underlying buffer
+dl_view = np.from_dlpack(jac)
+assert np.shares_memory(dl_view, jac)
+
+# Example with PyTorch (if installed):
+# import torch
+# jac_tensor = torch.from_dlpack(jac)
+#+end_src
+
+When feeding coordinate buffers from external Array API libraries into ~rgdesc~,
+convert via ~np.from_dlpack(tensor)~ (ensure ~float64~ contiguous layout for
+positions and ~uint32~ for atomic numbers).
+
+* Step 3: Periodic cells and ASE ~Atoms~
+
+~eval~ and ~eval_jacobian~ accept ASE's row-vector cell convention (~cell~ of
+shape ~(3, 3)~ and ~pbc~ as a 3-tuple of booleans) plus an optional boolean
+~moving_mask~ of length ~N~. Passing an ASE ~Atoms~ object translates directly:
+
+#+begin_src python
+import numpy as np
+from ase.build import fcc111
+import rgdesc
+
+slab = fcc111("Cu", size=(2, 2, 4), vacuum=10.0)
+positions = np.ascontiguousarray(slab.get_positions(), dtype=np.float64)
+numbers = np.ascontiguousarray(slab.get_atomic_numbers(), dtype=np.uint32)
+cell = np.ascontiguousarray(slab.cell.array, dtype=np.float64)
+pbc = tuple(bool(x) for x in slab.pbc)  # (True, True, False)
+
+# Freeze the bottom two layers (z < median)
+z_mid = np.median(positions[:, 2])
+moving_mask = positions[:, 2] >= z_mid
+
+slab_plan = rgdesc.PyPlan.soap(
+    cutoff=4.5,
+    n_max=5,
+    l_max=4,
+    species=[29],
+    pooling="per_atom",
+)
+
+val, jac = slab_plan.eval_jacobian(
+    positions,
+    atomic_numbers=numbers,
+    cell=cell,
+    pbc=pbc,
+    moving_mask=moving_mask,
+)
+n_mov = int(moving_mask.sum())
+assert jac.shape == (val.shape[0], 3 * n_mov)
+#+end_src
+
+* Step 4: Constrained pullback and active-atom outlier detection
+
+The Python module also exposes ~pullback~, ~active_atoms~, and ~fast_matmul~:
+
+#+begin_src python
+# Constrained weighted Tikhonov pullback: returns (step, residual, clipped)
+desired = np.full(values.shape[0], 1e-3, dtype=np.float64)
+step, residual, clipped = rgdesc.pullback(
+    jac,
+    desired,
+    remove_translation=True,
+    damping=1e-3,
+    trust_radius=0.1,
+)
+
+# Detect structurally perturbed atoms from per-atom descriptor matrices (N, D_atom)
+per_atom_plan = rgdesc.PyPlan.soap(cutoff=4.0, n_max=4, l_max=3, pooling="per_atom")
+d_atom = per_atom_plan.eval(positions, atomic_numbers=atomic_numbers).size // len(positions)
+p_a = per_atom_plan.eval(positions, atomic_numbers=atomic_numbers).reshape(len(positions), d_atom)
+mask, robust_z = rgdesc.active_atoms(p_a, k_sigma=2.0)
+#+end_src
+
+* Loading configurations from INI, TOML, or JSON
+
+Round-trip plans as framed binary Cap'n Proto ~rgconf::RgDescConfig~ messages:
+
+#+begin_src python
+wire = plan.to_capnp()
+reloaded = rgdesc.Plan.from_capnp(wire)
+assert reloaded.digest_hex() == plan.digest_hex()
+#+end_src
+
+* Next steps
+
+- See @@rst::doc:`../reference/descriptors`@@ for all Python ~PyPlan~ factories
+  (~soap~, ~ace~, ~invdist~, ~morse~, ~steinhardt~, ~pair_angular_chiral~).
+- See @@rst::doc:`../howto/rgconf_and_ini_toml`@@ for full unit conversion and
+  alias precedence rules.

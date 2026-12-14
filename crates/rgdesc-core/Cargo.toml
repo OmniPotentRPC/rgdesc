@@ -1,0 +1,41 @@
+[package]
+name = "rgdesc-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Pure-Rust differentiable atomistic structural descriptors (SOAP, ACE, pair, Steinhardt) with analytic Jacobians, JVP/VJP, and constrained pullback."
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = ["faer"]
+faer = ["dep:faer"]
+par = ["dep:rayon"]
+readcon = ["dep:readcon-core"]
+eindir = ["dep:eindir-core"]
+dlpack = ["dep:dlpk"]
+enzyme = []
+
+[dependencies]
+ndarray.workspace = true
+minimage.workspace = true
+linkcell.workspace = true
+thiserror.workspace = true
+sha2.workspace = true
+libm.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+faer = { workspace = true, optional = true }
+rayon = { workspace = true, optional = true }
+readcon-core = { workspace = true, optional = true }
+eindir-core = { workspace = true, optional = true }
+dlpk = { workspace = true, optional = true }
+
+[dev-dependencies]
+approx.workspace = true
+proptest.workspace = true
+criterion.workspace = true

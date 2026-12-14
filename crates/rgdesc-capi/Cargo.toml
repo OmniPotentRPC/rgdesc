@@ -1,0 +1,47 @@
+[package]
+name = "rgdesc-capi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Stable C ABI, C++20 RAII headers, and pkg-config/cargo-c packaging for rgdesc."
+keywords.workspace = true
+categories.workspace = true
+
+[lib]
+name = "rgdesc"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[features]
+default = []
+capi = []
+
+[dependencies]
+rgdesc-core = { workspace = true, features = ["faer"] }
+rgdesc-conf.workspace = true
+ndarray.workspace = true
+dlpk.workspace = true
+serde_json.workspace = true
+
+[package.metadata.capi.header]
+name = "rgdesc"
+subdirectory = false
+generation = false
+
+[package.metadata.capi.install.include]
+asset = [
+    { from = "../../include/rgdesc.h", to = "" },
+    { from = "../../include/rgdesc_version.h", to = "" },
+    { from = "../../include/rgdesc.hpp", to = "" },
+    { from = "../../include/dlpack/dlpack.h", to = "dlpack" },
+]
+
+[package.metadata.capi.pkg_config]
+name = "rgdesc"
+filename = "rgdesc"
+
+[package.metadata.capi.library]
+name = "rgdesc"

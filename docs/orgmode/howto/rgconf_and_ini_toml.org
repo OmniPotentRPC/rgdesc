@@ -1,0 +1,79 @@
+#+TITLE: Binary Cap'n Proto Configuration via rgconf
+#+OPTIONS: toc:nil num:nil
+
+~rgdesc-conf~ depends directly on ~rgconf~ (with feature ~capnp-wire~) and
+consumes the single source-of-truth ~descriptor.capnp~ schema
+(~rgconf::descriptor_capnp::rg_desc_config~) via ~capnp-rust~. Configuration
+crosses Rust, C, C++, Fortran, and Python boundaries either as typed structs or
+as framed binary Cap'n Proto messages — never ad-hoc INI or JSON strings.
+
+* Adding ~rgdesc-conf~
+
+#+begin_src toml
+[dependencies]
+rgdesc-core = "0.1"
+rgdesc-conf = "0.1"
+#+end_src
+
+* Encoding and decoding ~RgDescConfig~ in Rust
+
+#+begin_src rust
+use rgdesc_conf::{
+    DescriptorFamily, ResolvedDescriptorConf, build_descriptor,
+    from_capnp_bytes, to_capnp_bytes,
+};
+
+let mut cfg = ResolvedDescriptorConf::default();
+cfg.family = DescriptorFamily::Soap;
+cfg.soap.cutoff = 4.5;
+cfg.soap.max_radial = 8;
+cfg.soap.max_angular = 6;
+cfg.pullback.damping = 0.01;
+cfg.pullback.trust_radius = 0.05;
+
+let wire: Vec<u8> = to_capnp_bytes(&cfg)?;
+let decoded = from_capnp_bytes(&wire)?;
+let plan = build_descriptor(&decoded)?;
+assert_eq!(plan.name(), "soap");
+#+end_src
+
+* Binary Cap'n Proto across C, C++20, and Python
+
+In C / C++20 (using ~libcapnp~ against ~rgconf~'s ~descriptor.capnp~):
+
+#+begin_src cpp
+#include <rgdesc.hpp>
+#include "descriptor.capnp.h"
+#include <capnp/serialize.h>
+
+capnp::MallocMessageBuilder msg;
+auto root = msg.initRoot<RgDescConfig>();
+auto soap = root.initDescriptor().initSoap();
+soap.setCutoffAngstrom(4.5);
+soap.setMaxRadial(6);
+soap.setMaxAngular(4);
+auto words = capnp::messageToFlatArray(msg);
+auto bytes = words.asBytes();
+auto plan = rgdesc::Plan::from_capnp({bytes.begin(), bytes.size()});
+#+end_src
+
+In Python:
+
+#+begin_src python
+import rgdesc
+
+p = rgdesc.Plan.soap(cutoff=4.5, n_max=6, l_max=4)
+wire = p.to_capnp()
+p2 = rgdesc.Plan.from_capnp(wire)
+assert p2.digest_hex() == p.digest_hex()
+#+end_src
+
+* Unit conversion helper
+
+Use ~rgdesc_conf::length_to_angstrom~ when converting external length inputs:
+
+#+begin_src rust
+use rgdesc_conf::length_to_angstrom;
+
+let cutoff_ang = length_to_angstrom(8.0, "bohr")?;
+#+end_src

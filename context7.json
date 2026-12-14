@@ -1,0 +1,12 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "rgdesc",
+  "description": "Pure-Rust differentiable atomistic structural descriptors (SOAP, ACE nu=3, inverse-distance, Morse, 3-body, chiral, Steinhardt) with analytic Jacobians, JVP/VJP, constrained pullback, rgconf schemas, and Rust/C/C++/Fortran/Python bindings.",
+  "folders": ["docs/orgmode", "include", "schema"],
+  "excludeFolders": ["target", "builddir", "docs/_build"],
+  "rules": [
+    "All descriptors share a common SystemView with triclinic and mixed periodic/open boundaries via minimage and linkcell.",
+    "Use rgdesc-capi (include/rgdesc.h) for C, C++20 (include/rgdesc.hpp), and Fortran (iso_c_binding) consumers.",
+    "Descriptor schemas carry a canonical SHA-256 identity digest for catalog compatibility."
+  ]
+}

@@ -1,0 +1,207 @@
+#+TITLE: Descriptors and analysis reference
+#+OPTIONS: toc:nil num:nil
+
+All descriptor families in ~rgdesc-core~ implement the ~Descriptor~ trait,
+providing ~schema()~, ~dim_for_system(&sys)~, ~eval(&sys, out)~,
+~eval_with_jacobian(&sys, val_out, jac_out)~, ~jvp(&sys, v, out)~,
+~vjp(&sys, u, out)~, ~compute(&sys)~, and ~compute_with_jacobian(&sys)~.
+
+* Shared schema, aggregation, normalization, and cutoff types
+
+** ~Aggregation~
+
+| Variant            | Output length               | Definition                                           |
+|--------------------+-----------------------------+------------------------------------------------------|
+| ~PerAtom~          | \(N \cdot D_{\mathrm{atom}}\) | Concatenated per-atom feature rows.                  |
+| ~SystemMean~       | \(D_{\mathrm{atom}}\)       | Arithmetic mean across all \(N\) atoms.              |
+| ~SystemSum~        | \(D_{\mathrm{atom}}\)       | Sum across all \(N\) atoms.                          |
+| ~SpeciesMean~      | \(N_{\mathrm{sp}} \cdot D_{\mathrm{atom}}\) | Per-species mean (or \(D_{\mathrm{atom}}\) when species-agnostic). |
+| ~SpeciesLeftover~  | \(N \cdot D_{\mathrm{atom}}\) | Per-atom residual relative to its species (or global) mean. |
+
+** ~Normalization~
+
+| Variant         | Formula                                                | Jacobian chain rule                                                      |
+|-----------------+--------------------------------------------------------+--------------------------------------------------------------------------|
+| ~None~          | \(y = x\)                                              | \(J_y = J_x\)                                                            |
+| ~L2Unit~        | \(y = x / \|x\|_2\)                                    | \(J_y = \frac{1}{\|x\|_2}(I - y y^T) J_x\)                               |
+| ~ContractiveL2~ | \(y = x / \sqrt{1 + \|x\|_2^2}\)                       | \(J_y = \frac{1}{\sqrt{1 + \|x\|_2^2}}(I - y y^T) J_x\) (smooth at \(x=0\)) |
+
+** ~CutoffSmoothing~
+
+| Variant                          | Switching function \(f_{\mathrm{cut}}(r)\) on \([r_c - w, r_c]\) | Smoothness at \(r_c\) |
+|----------------------------------+------------------------------------------------------------------+-----------------------|
+| ~ShiftedCosine { width }~        | \(\frac{1}{2}\left(1 + \cos(\pi u)\right)\), \(u = (r - (r_c - w))/w\) | \(C^1\)               |
+| ~PolynomialC2 { width }~         | \(1 - 10 u^3 + 15 u^4 - 6 u^5\)                                  | \(C^2\)               |
+| ~None~                           | \(1\) for \(r < r_c\), \(0\) otherwise                           | Discontinuous         |
+
+** ~RadialBasisKind~
+
+- ~Gto~: Löwdin-orthogonalized Gaussian-Type Orbitals with 64-point
+  Gauss-Legendre radial Gaussian-density integral using exponentially scaled
+  modified spherical Bessel functions \(e^{-x} i_l(x)\) (matches ~featomic~).
+- ~Chebyshev~: Shifted Chebyshev polynomials of the first kind \(T_n(2r/r_c - 1)\).
+- ~SphericalBessel~: Normalized \(\sqrt{2 / r_c} \sin((n+1)\pi r / r_c) / r\)
+  with Taylor regularization at \(r \to 0\).
+
+** ~DescriptorSchema~ and ~DescriptorDigest~
+
+Every descriptor owns a ~DescriptorSchema~ (~family~, ~version~, ~dim~,
+~aggregation~, ~normalization~, ~species_vocab~, ~params_json~). Calling
+~schema.digest()~ hashes ~b"rgdesc.schema.v1\0"~ followed by canonical JSON via
+SHA-256 to produce a 32-byte ~DescriptorDigest~ (~to_hex()~ returns 64 lowercase
+hex characters).
+
+* SOAP (\(\nu = 2\) power spectrum)
+
+- *Rust*: ~SoapConfig~, ~SoapDescriptor~ (~family = "soap"~)
+- *Python*: ~rgdesc.PyPlan.soap(...)~
+- *C / C++*: ~rgdesc_soap_config_t~, ~rgdesc_plan_create_soap~ / ~rgdesc::Plan::soap~
+
+Expands the smooth local atomic neighbour density into real orthonormal
+Cartesian spherical harmonics \(Y_{lm}(\hat{r}_{ij})\) and radial basis
+functions \(g_{nl}(r_{ij})\), then contracts over \(m \in [-l, l]\):
+
+\[
+p^{(i)}_{c_1 c_2 l} = s_{c_1 c_2} \frac{1}{\sqrt{2l + 1}}
+\sum_{m=-l}^{l} c^{(i)}_{c_1 l m}\, c^{(i)}_{c_2 l m}, \qquad c_1 \le c_2,
+\]
+
+where \(c = (\alpha, n)\) indexes species channel \(\alpha\) and radial order
+\(n\), and \(s_{c_1 c_2} = \sqrt{2}\) for \(c_1 < c_2\) when
+~off_diagonal_sqrt2 = true~ (otherwise \(1\)).
+
+Per-atom feature dimension:
+\[
+D_{\mathrm{atom}} = \frac{N_{\mathrm{chan}} (N_{\mathrm{chan}} + 1)}{2} \cdot (l_{\max} + 1 - l_{\mathrm{start}}),
+\qquad N_{\mathrm{chan}} = \max(|S|, 1) \cdot n_{\max}.
+\]
+
+Special methods on ~SoapDescriptor~:
+- ~atom_dim() -> usize~
+- ~eval_per_atom_with_nl(sys, nl) -> Result<Array2<f64>, DescError>~
+- ~eval_sparse_environments(sys) -> Result<SparseAtomEnvironments, DescError>~
+  (returns per-center feature rows, sorted moving-atom support indices, and
+  per-center derivative blocks ~[support.len(), 3, d_atom]~ for GP surrogates).
+
+Scale-invariant auto-scaling (~AutoScaleParams~): when ~auto_scale~ is set,
+~cutoff~, ~gaussian_width~, and ~smoothing~ width are multiplied by the system's
+median nearest-neighbour distance \(r_{\mathrm{nn}}\)
+(defaults: ~cutoff_factor = 1.35~, ~gaussian_factor = 0.12~,
+~smoothing_factor = 0.15~).
+
+* ACE (\(\nu = 3\) scalar bispectrum)
+
+- *Rust*: ~AceConfig~, ~AceDescriptor~, ~ace_triples(l_max)~ (~family = "ace_nu3"~)
+- *Python*: ~rgdesc.PyPlan.ace(...)~
+- *C / C++*: ~rgdesc_ace_config_t~, ~rgdesc_plan_create_ace~ / ~rgdesc::Plan::ace~
+
+Contracts three spherical expansion coefficients per channel using precomputed
+sparse Clebsch-Gordan tables over all even-parity triples
+\((l_1, l_2, l_3)\) with \(l_1 \le l_2 \le l_3 \le l_1 + l_2\) and
+\((l_1 + l_2 + l_3) \equiv 0 \pmod 2\):
+
+\[
+B^{(i)}_{c, (l_1 l_2 l_3)} = \sum_{m_1, m_2, m_3}
+\langle l_1 m_1, l_2 m_2 \mid l_3 m_3 \rangle\,
+C^{(i)}_{c l_1 m_1}\, C^{(i)}_{c l_2 m_2}\, C^{(i)*}_{c l_3 m_3}.
+\]
+
+Per-atom feature dimension: \(D_{\mathrm{atom}} = N_{\mathrm{chan}} \cdot |\mathrm{ace\_triples}(l_{\max})|\).
+Supports full periodic multi-image neighbour lists and exact analytic Jacobians.
+
+* Inverse interatomic distance (~InverseDistanceDescriptor~)
+
+- *Rust*: ~InverseDistanceConfig~, ~InverseDistanceDescriptor~, ~build_pair_scheme~ (~family = "inverse_distance"~)
+- *Python*: ~rgdesc.PyPlan.invdist(eps=1e-18, include_moving_frozen=True)~
+- *C / C++*: ~rgdesc_pair_config_t~, ~rgdesc_plan_create_invdist~ / ~rgdesc::Plan::invdist~
+
+Computes \(q_{ij} = 1 / \sqrt{r_{ij}^2 + \epsilon}\) ordered as moving-moving
+upper-triangle pairs \((j < i)\) followed by moving-frozen pairs (when
+~include_moving_frozen = true~), matching ~ChemGP~ and ~gpr_optim~ conventions:
+
+\[
+D = \frac{N_{\mathrm{mov}}(N_{\mathrm{mov}} - 1)}{2} + N_{\mathrm{mov}} N_{\mathrm{fro}}.
+\]
+
+~build_pair_scheme(mov_species, fro_species)~ constructs the symmetric
+species-pair parameter map (~PairScheme~) for anisotropic pair GP kernels.
+
+* Morse pair coordinates (~MorsePairDescriptor~)
+
+- *Rust*: ~MorsePairConfig~, ~MorsePairDescriptor~ (~family = "morse_pair"~)
+- *Python*: ~rgdesc.PyPlan.morse(alpha=1.7, r0=1.5, beta=0.01)~
+- *C / C++*: ~rgdesc_pair_config_t~, ~rgdesc_plan_create_morse~ / ~rgdesc::Plan::morse~
+
+Zhu-Thompson-Martínez Morse pair coordinate chart (matching ~rgsaddle::geodesic~):
+
+\[
+q_{ij}(r) = \exp\!\left(-\alpha \frac{r - r_e}{r_e}\right) + \beta \frac{r_e}{r},
+\qquad D = \frac{N(N - 1)}{2}.
+\]
+
+* Pair + 3-body angular + chiral (~PairAngularChiralDescriptor~)
+
+- *Rust*: ~PairAngularChiralConfig~, ~PairAngularChiralDescriptor~ (~family = "pair_angular_chiral"~)
+- *Python*: ~rgdesc.PyPlan.pair_angular_chiral(...)~
+
+Smooth permutation- and SO(3)-invariant descriptor concatenating:
+1. ~n_radial_bins~ Gaussian-smoothed pair distance histogram bins on \([0, r_c]\).
+2. ~n_angular_bins~ Gaussian-smoothed 3-body \(\cos\theta_{jik}\) histogram bins
+   on \([-1, 1]\).
+3. An optional smooth pseudoscalar chiral moment (~include_chiral = true~) that
+   is invariant under proper rotations SO(3) and flips sign under improper
+   reflections O(3) \(\setminus\) SO(3).
+
+Dimension: \(D = n_{\mathrm{radial\_bins}} + n_{\mathrm{angular\_bins}} + \mathbb{1}_{\mathrm{chiral}}\).
+
+* Steinhardt and tetrahedral order parameters
+
+- *Rust*: ~SteinhardtConfig~, ~SteinhardtDescriptor~, ~tetrahedral_order_parameter~ (~family = "steinhardt"~)
+- *Python*: ~rgdesc.PyPlan.steinhardt(...)~
+- *C / C++*: ~rgdesc_steinhardt_config_t~, ~rgdesc_plan_create_steinhardt~ / ~rgdesc::Plan::steinhardt~
+
+Computes smooth-weighted local Steinhardt \(q_l\) or Lechner-Dellago averaged
+\(\bar{q}_l\) for any list of degrees ~l_values~ (default ~[4, 6]~):
+
+\[
+q_{lm}^{(i)} = \frac{\sum_{j \in \mathcal{N}(i)} w(r_{ij}) Y_{lm}(\hat{r}_{ij})}{\sum_{j \in \mathcal{N}(i)} w(r_{ij})},
+\qquad
+q_l^{(i)} = \sqrt{\frac{4\pi}{2l + 1} \sum_{m=-l}^{l} \left|q_{lm}^{(i)}\right|^2 + \epsilon_{\mathrm{norm}}}.
+\]
+
+Set ~smoothing = CutoffSmoothing::None~ for exact parity with hard-cutoff
+~d-SEAMS~ / ~seams-core~ Steinhardt order parameters, or use ~ShiftedCosine~ /
+~PolynomialC2~ for differentiable collective variables with exact analytic
+Jacobians (including full indirect neighbour-chain terms for \(\bar{q}_l\)).
+
+~tetrahedral_order_parameter(sys, cutoff)~ evaluates the Errington-Debenedetti
+tetrahedral order parameter over the 4 nearest neighbours of each atom:
+
+\[
+q_{\mathrm{tet}, i} = 1 - \frac{3}{8} \sum_{j=1}^{3} \sum_{k=j+1}^{4} \left(\cos\psi_{ijk} + \frac{1}{3}\right)^2
+\]
+
+(returning ~NaN~ for atoms with fewer than 4 neighbours within ~cutoff~).
+
+* Analysis, pullback, and DECAF clustering
+
+- *~regularized_pullback~*: Constrained weighted Tikhonov Jacobian inversion
+  \((J_Z^T W J_Z + \lambda I)^{-1} J_Z^T W \Delta p\) supporting frozen
+  coordinates, translation removal, rigid-group bond constraints, and
+  trust-radius clipping. Returns ~PullbackResult~ (~step~,
+  ~requested_weighted_norm~, ~realized_weighted_residual~, ~clipped~).
+- *~solve_spd~*: SPD Cholesky solver (~faer~ LLT when enabled, pure-Rust
+  Cholesky fallback otherwise).
+- *~select_active_atoms~*: Coordinate-wise median reference spectrum +
+  Wilson-Hilferty cube-root transform + upper split-MAD robust z-score outlier
+  detector (~ActiveAtomReport~: ~deviations~, ~robust_z~, ~active_indices~).
+- *~leader_cluster~*: Greedy radius-threshold DECAF leader clustering over
+  descriptor rows (~LeaderClustering~: ~centers~, ~assignments~, ~counts~).
+
+* Optional ~featomic~ parity and ~metatensor~ export (~rgdesc-metatensor~)
+
+~rgdesc-metatensor~ has zero default features so CMake / ~libmetatensor~ are
+never built unless opted in:
+- ~--features metatensor-export~: ~to_tensor_map(values, n_samples, n_properties, system_id)~.
+- ~--features featomic-oracle~: differential parity verification against ~featomic~.
+- Always available: ~cosine_similarity(a, b)~ and ~verify_soap_self_consistency(cfg, sys)~.

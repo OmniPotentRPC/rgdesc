@@ -1,0 +1,248 @@
+#+TITLE: Getting started with C, C++20, and Fortran
+#+OPTIONS: toc:nil num:nil
+
+~rgdesc-capi~ exposes a stable C99/C11 ABI v1.0 (~include/rgdesc.h~), a
+header-only C++20 RAII wrapper (~include/rgdesc.hpp~), and Fortran 2008+
+bindings (~fortran/src/rgdesc_ffi.f90~ and ~fortran/src/rgdesc.f90~). All three
+languages link against the same ~librgdesc~ shared or static library produced by
+~cargo-c~.
+
+* Building and installing ~librgdesc~
+
+Install ~librgdesc~, headers, and ~rgdesc.pc~ into a prefix using ~cargo-cinstall~:
+
+#+begin_src console
+$ cargo cinstall --release \
+    --manifest-path crates/rgdesc-capi/Cargo.toml \
+    --prefix "${PREFIX:-$HOME/.local}"
+$ export PKG_CONFIG_PATH="${PREFIX:-$HOME/.local}/lib/pkgconfig:${PKG_CONFIG_PATH}"
+$ pkg-config --cflags --libs rgdesc
+#+end_src
+
+The installed include tree contains ~rgdesc.h~, ~rgdesc_version.h~, ~rgdesc.hpp~,
+and ~dlpack/dlpack.h~.
+
+* Part 1: C ABI (~include/rgdesc.h~)
+
+The C ABI follows versioned-struct discipline: initialize every wire struct with
+its ~*_default()~ helper (which stamps ~version = {RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR}~
+and zeroes ~flags~), verify ~rgdesc_status_t~ after every call, read thread-local
+diagnostics from ~rgdesc_last_error()~, and destroy opaque plans with
+~rgdesc_plan_destroy~.
+
+#+begin_src c
+#include <stdio.h>
+#include <stdlib.h>
+#include "rgdesc.h"
+
+int main(void) {
+    /* 1. Verify ABI major compatibility at runtime */
+    rgdesc_version_t ver = rgdesc_abi_version();
+    if (ver.major != RGDESC_ABI_MAJOR) {
+        fprintf(stderr, "ABI major mismatch: got %u\n", ver.major);
+        return 1;
+    }
+
+    /* 2. Configure a SOAP plan */
+    rgdesc_soap_config_t cfg = rgdesc_soap_config_default();
+    const uint32_t vocab[3] = {1u, 6u, 7u};
+    cfg.cutoff = 4.0;
+    cfg.smoothing_width = 0.5;
+    cfg.gaussian_width = 0.3;
+    cfg.max_radial = 6u;
+    cfg.max_angular = 4u;
+    cfg.species_vocab = vocab;
+    cfg.n_species = 3u;
+    cfg.aggregation = RGDESC_AGG_SYSTEM_MEAN;
+    cfg.normalization = RGDESC_NORM_CONTRACTIVE_L2;
+
+    rgdesc_plan_t *plan = NULL;
+    rgdesc_status_t st = rgdesc_plan_create_soap(&cfg, &plan);
+    if (st != RGDESC_OK) {
+        fprintf(stderr, "rgdesc_plan_create_soap failed: %s\n", rgdesc_last_error());
+        return 1;
+    }
+
+    /* 3. Describe HCN in free space (row-major [N x 3]) */
+    const double positions[9] = {
+        0.00, 0.00, 0.00,
+        1.06, 0.00, 0.00,
+        2.22, 0.00, 0.00,
+    };
+    const uint32_t atomic_numbers[3] = {1u, 6u, 7u};
+
+    rgdesc_system_t sys = rgdesc_system_default();
+    sys.n_atoms = 3u;
+    sys.positions = positions;
+    sys.atomic_numbers = atomic_numbers;
+    sys.cell_kind = RGDESC_CELL_FREE;
+
+    /* 4. Query output dimension, then evaluate descriptor + dense Jacobian */
+    size_t dim = 0u;
+    st = rgdesc_plan_dim(plan, &sys, &dim);
+    if (st != RGDESC_OK) {
+        rgdesc_plan_destroy(plan);
+        return 1;
+    }
+
+    double *values = (double *)calloc(dim, sizeof(double));
+    double *jac = (double *)calloc(dim * 9u, sizeof(double)); /* [dim x 3*n_moving] */
+
+    st = rgdesc_eval_jacobian(plan, &sys, values, dim, jac, dim * 9u);
+    if (st == RGDESC_OK) {
+        char digest[65];
+        rgdesc_plan_digest_hex(plan, digest);
+        printf("SOAP dim=%zu, digest=%s, val[0]=%.6f, jac[0,0]=%.6e\n",
+               dim, digest, values[0], jac[0]);
+    } else {
+        fprintf(stderr, "rgdesc_eval_jacobian failed: %s\n", rgdesc_last_error());
+    }
+
+    free(jac);
+    free(values);
+    rgdesc_plan_destroy(plan);
+    return (st == RGDESC_OK) ? 0 : 1;
+}
+#+end_src
+
+Compile and link via ~pkg-config~:
+
+#+begin_src console
+$ cc -std=c11 -O2 hcn_c.c $(pkg-config --cflags --libs rgdesc) -o hcn_c
+#+end_src
+
+* Part 2: C++20 header-only wrapper (~include/rgdesc.hpp~)
+
+~include/rgdesc.hpp~ wraps ~rgdesc.h~ with move-only RAII handles
+(~rgdesc::Plan~, ~rgdesc::DlpackTensor~), ~std::span~ views
+(~rgdesc::SystemView~), typed exceptions (~rgdesc::Error~), and zero-copy
+~Eigen::Map~ helpers when ~<Eigen/Core>~ is included before ~rgdesc.hpp~.
+
+#+begin_src cpp
+#include <array>
+#include <iostream>
+#include <span>
+#include "rgdesc.hpp"
+
+int main() {
+    const std::array<uint32_t, 3> vocab{1u, 6u, 7u};
+    rgdesc_soap_config_t cfg = rgdesc_soap_config_default();
+    cfg.cutoff = 4.0;
+    cfg.gaussian_width = 0.3;
+    cfg.max_radial = 6u;
+    cfg.max_angular = 4u;
+    cfg.species_vocab = vocab.data();
+    cfg.n_species = vocab.size();
+    cfg.aggregation = RGDESC_AGG_SYSTEM_MEAN;
+    cfg.normalization = RGDESC_NORM_CONTRACTIVE_L2;
+
+    auto plan = rgdesc::Plan::soap(cfg);
+
+    const std::array<double, 9> pos{
+        0.00, 0.00, 0.00,
+        1.06, 0.00, 0.00,
+        2.22, 0.00, 0.00,
+    };
+    const auto sys = rgdesc::SystemView::free(pos, vocab);
+
+    const auto res = plan.eval_with_jacobian(sys);
+    const auto dl = plan.eval_dlpack(sys);
+    std::cout << "Schema SHA-256: " << plan.digest_hex()
+              << " | dim=" << res.dim
+              << " | jac(0,0)=" << res.jac(0, 0)
+              << " | dlpack_len=" << dl.size() << '\n';
+    return 0;
+}
+#+end_src
+
+Compile with C++20 and AddressSanitizer / UndefinedBehaviorSanitizer:
+
+#+begin_src console
+$ c++ -std=c++20 -O2 -fsanitize=address,undefined hcn_cpp.cpp \
+    $(pkg-config --cflags --libs rgdesc) -o hcn_cpp
+#+end_src
+
+* Part 3: Fortran 2008+ (~rgdesc_ffi.f90~ and ~rgdesc.f90~)
+
+The Fortran binding consists of two modules under ~fortran/src/~:
+
+- ~rgdesc_ffi~ (~fortran/src/rgdesc_ffi.f90~): raw ~iso_c_binding~ interfaces to
+  ~include/rgdesc.h~.
+- ~rgdesc~ (~fortran/src/rgdesc.f90~): idiomatic Fortran derived types with
+  ~final~ cleanup and automatic column-major ~(3, N)~ to row-major ~(N, 3)~
+  layout handling.
+
+#+begin_src fortran
+program hcn_soap_demo
+  use, intrinsic :: iso_fortran_env, only: real64, int32
+  use rgdesc, only: rgdesc_plan, rgdesc_soap_config, rgdesc_system, &
+                    RGDESC_AGG_SYSTEM_MEAN, RGDESC_NORM_CONTRACTIVE_L2
+  implicit none
+
+  type(rgdesc_soap_config) :: cfg
+  type(rgdesc_plan) :: plan
+  type(rgdesc_system) :: sys
+  real(real64) :: pos(3, 3)
+  integer(int32) :: species(3)
+  real(real64), allocatable :: val(:), jac(:, :)
+  integer :: ierr
+
+  ! Fortran column-major: pos(:, atom_index) = [x, y, z]
+  pos(:, 1) = [0.00_real64, 0.00_real64, 0.00_real64]
+  pos(:, 2) = [1.06_real64, 0.00_real64, 0.00_real64]
+  pos(:, 3) = [2.22_real64, 0.00_real64, 0.00_real64]
+  species = [1_int32, 6_int32, 7_int32]
+
+  cfg%cutoff = 4.0_real64
+  cfg%gaussian_width = 0.3_real64
+  cfg%max_radial = 6
+  cfg%max_angular = 4
+  cfg%aggregation = RGDESC_AGG_SYSTEM_MEAN
+  cfg%normalization = RGDESC_NORM_CONTRACTIVE_L2
+
+  call plan%init_soap(cfg, species_vocab=species, ierr=ierr)
+  if (ierr /= 0) error stop "Failed to initialize SOAP plan"
+
+  call sys%set_free(pos, species=species)
+  call plan%eval_with_jacobian(sys, val, jac, ierr=ierr)
+  if (ierr /= 0) error stop "Failed to evaluate SOAP + Jacobian"
+
+  print '(A,I0,A,ES14.6)', "SOAP dim = ", size(val), ", val(1) = ", val(1)
+  ! plan is finalized automatically on scope exit
+end program hcn_soap_demo
+#+end_src
+
+** Using ~fpm~ (Fortran Package Manager)
+
+Reference ~rgdesc~ in your ~fpm.toml~ and link ~rgdesc~ from ~pkg-config~:
+
+#+begin_src toml
+[build]
+link = ["rgdesc"]
+
+[dependencies]
+rgdesc = { git = "https://github.com/OmniPotentRPC/rgdesc" }
+#+end_src
+
+Run tests with ~fpm test --flag "$(pkg-config --libs rgdesc)"~.
+
+** Using Meson
+
+A Meson consumer resolves ~rgdesc~ either via ~pkg-config~ or as a Meson
+subproject:
+
+#+begin_src meson
+project('my_code', ['c', 'cpp', 'fortran'],
+  default_options: ['c_std=c11', 'cpp_std=c++20'])
+
+rgdesc_dep = dependency('rgdesc', fallback: ['rgdesc', 'rgdesc_dep'])
+
+executable('hcn_cpp', 'hcn_cpp.cpp', dependencies: [rgdesc_dep])
+#+end_src
+
+* Next steps
+
+- See @@rst::doc:`../reference/c_abi`@@ for full C ABI v1.0 wire discipline,
+  error codes, versioned struct layouts, and DLPack tensor exchange.
+- Browse the generated Doxygen C/C++ API and FORD Fortran API linked from the
+  top navigation bar.

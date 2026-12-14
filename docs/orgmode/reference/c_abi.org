@@ -1,0 +1,142 @@
+#+TITLE: C ABI v1.0 and C++20 reference
+#+OPTIONS: toc:nil num:nil
+
+~include/rgdesc.h~ defines the stable C99/C11 Application Binary Interface
+(major ~1~, minor ~0~) exported by ~crates/rgdesc-capi~ (~librgdesc~).
+~include/rgdesc.hpp~ layers a header-only C++20 RAII wrapper over it.
+
+* Wire discipline and ABI versioning
+
+Following the DLPack and ~rgsaddle~ ABI conventions:
+
+1. *Version header on every wire struct*: Every configuration struct and
+   ~rgdesc_system_t~ begins with:
+   #+begin_src c
+   typedef struct rgdesc_version_t {
+       uint32_t major;
+       uint32_t minor;
+   } rgdesc_version_t;
+   #+end_src
+   followed immediately by a 64-bit ~uint64_t flags~ word (must be ~0~ in ABI
+   1.0).
+2. *Strict major validation*: Readers reject any wire struct whose
+   ~version.major != RGDESC_ABI_MAJOR~ with ~RGDESC_ERR_ABI_MISMATCH~. Always
+   initialize structs with the inline ~*_default()~ helpers in ~rgdesc.h~ or
+   ~RGDESC_VERSION_INIT~.
+3. *Runtime version check*: Call ~rgdesc_version_t rgdesc_abi_version(void)~
+   when dynamically loading ~librgdesc~ to verify the loaded library matches
+   ~RGDESC_ABI_MAJOR~ / ~RGDESC_ABI_MINOR~ from ~rgdesc_version.h~.
+4. *Fixed-width scalar fields*: All cross-boundary integers use ~stdint.h~
+   (~uint8_t~, ~uint32_t~, ~uint64_t~, ~size_t~) with explicit padding bytes
+   (~_pad0~) so C, C++, Rust, and Fortran ~iso_c_binding~ agree on offsets.
+5. *Panic-safe FFI boundary*: Every C entry point catches Rust panics and maps
+   them to ~RGDESC_ERR_PANIC~ rather than unwinding across C/Fortran frames.
+
+* Status codes and error diagnostics
+
+| Status code                   | Value | Meaning                                                         |
+|-------------------------------+-------+-----------------------------------------------------------------|
+| ~RGDESC_OK~                   | ~0~   | Operation succeeded.                                            |
+| ~RGDESC_ERR_NULL~             | ~-1~  | A required pointer argument was ~NULL~.                         |
+| ~RGDESC_ERR_INVALID_CONFIG~   | ~-2~  | Invalid configuration parameter, non-zero flag, or parse error. |
+| ~RGDESC_ERR_INVALID_GEOMETRY~ | ~-3~  | Invalid positions, species outside vocabulary, or singular cell.|
+| ~RGDESC_ERR_DIM_MISMATCH~     | ~-4~  | Caller buffer length did not match ~D~ or ~3 * n_moving~.       |
+| ~RGDESC_ERR_ABI_MISMATCH~     | ~-5~  | Wire struct ~version.major~ does not equal ~RGDESC_ABI_MAJOR~.  |
+| ~RGDESC_ERR_SOLVER~           | ~-6~  | Pullback linear algebra (Cholesky) failure.                     |
+| ~RGDESC_ERR_PANIC~            | ~-7~  | Internal Rust panic caught at the FFI boundary.                 |
+
+After any non-zero status, call ~const char *rgdesc_last_error(void)~ to obtain
+a thread-local NUL-terminated UTF-8 diagnostic string (valid until the next
+~rgdesc_*~ call on the same thread; empty after ~RGDESC_OK~).
+
+* Enumerations
+
+- *~rgdesc_cell_kind_t~*: ~RGDESC_CELL_FREE~ (0), ~RGDESC_CELL_ORTHO~ (1),
+  ~RGDESC_CELL_TRICLINIC~ (2).
+- *~rgdesc_smoothing_t~*: ~RGDESC_SMOOTHING_SHIFTED_COSINE~ (0),
+  ~RGDESC_SMOOTHING_POLYNOMIAL_C2~ (1), ~RGDESC_SMOOTHING_NONE~ (2).
+- *~rgdesc_radial_basis_t~*: ~RGDESC_RADIAL_GTO~ (0),
+  ~RGDESC_RADIAL_CHEBYSHEV~ (1), ~RGDESC_RADIAL_SPHERICAL_BESSEL~ (2).
+- *~rgdesc_aggregation_t~*: ~RGDESC_AGG_PER_ATOM~ (0),
+  ~RGDESC_AGG_SYSTEM_MEAN~ (1), ~RGDESC_AGG_SYSTEM_SUM~ (2),
+  ~RGDESC_AGG_SPECIES_MEAN~ (3), ~RGDESC_AGG_SPECIES_LEFTOVER~ (4).
+- *~rgdesc_normalization_t~*: ~RGDESC_NORM_NONE~ (0),
+  ~RGDESC_NORM_L2_UNIT~ (1), ~RGDESC_NORM_CONTRACTIVE_L2~ (2).
+
+* Wire structs and default initializers
+
+| Struct                       | Default initializer                  | Purpose                                                      |
+|------------------------------+--------------------------------------+--------------------------------------------------------------|
+| ~rgdesc_system_t~            | ~rgdesc_system_default()~            | Borrowed system view: ~positions~ (~3 * n_atoms~ row-major), optional ~atomic_numbers~, optional ~moving_mask~, ~cell_kind~, ~cell[9]~, ~periodic[3]~. |
+| ~rgdesc_soap_config_t~       | ~rgdesc_soap_config_default()~       | SOAP cutoff, smoothing, GTO/Chebyshev/Bessel basis, ~max_radial~, ~max_angular~, ~auto_scale_enabled~, ~species_vocab~. |
+| ~rgdesc_ace_config_t~        | ~rgdesc_ace_config_default()~        | ACE \(\nu = 3\) cutoff, smoothing, radial basis, ~max_radial~, ~max_angular~, ~species_vocab~. |
+| ~rgdesc_pair_config_t~       | ~rgdesc_pair_config_default()~       | Shared config for inverse-distance (~eps~, ~include_moving_frozen~) and Morse (~alpha~, ~beta~, ~r_eq~). |
+| ~rgdesc_steinhardt_config_t~ | ~rgdesc_steinhardt_config_default()~ | Steinhardt \(q_l / \bar{q}_l\) cutoff, smoothing, ~norm_eps~, ~averaged_qbar~, ~l_values~ array. |
+| ~rgdesc_pullback_config_t~   | ~rgdesc_pullback_config_default()~   | Pullback ~damping~ (\(\lambda\)), ~trust_radius~, ~length_scale~. |
+
+For ~RGDESC_CELL_ORTHO~, box lengths are read from the 3x3 diagonal
+~(cell[0], cell[4], cell[8])~ (with fallback to ~(cell[0], cell[1], cell[2])~ if
+~cell[4] == 0 && cell[8] == 0~ and ~cell[1], cell[2] > 0~). For
+~RGDESC_CELL_TRICLINIC~, ~cell[9]~ stores row-major lattice vectors
+~[a_x, a_y, a_z, b_x, b_y, b_z, c_x, c_y, c_z]~.
+
+* Exported functions
+
+** Plan lifecycle and provenance
+
+- ~rgdesc_plan_create_soap(cfg, &out_plan)~
+- ~rgdesc_plan_create_ace(cfg, &out_plan)~
+- ~rgdesc_plan_create_invdist(cfg, &out_plan)~
+- ~rgdesc_plan_create_morse(cfg, &out_plan)~
+- ~rgdesc_plan_create_steinhardt(cfg, &out_plan)~
+- ~rgdesc_plan_from_capnp(capnp_bytes, capnp_len, &out_plan)~ (framed binary ~rgconf::descriptor_capnp::rg_desc_config~)
+- ~rgdesc_soap_config_to_capnp(cfg, out_bytes, out_cap, &out_len)~
+- ~rgdesc_plan_destroy(plan)~ (safe no-op on ~NULL~)
+- ~rgdesc_plan_dim(plan, sys, &out_dim)~
+- ~rgdesc_plan_digest_hex(plan, out_hex[65])~ (64 lowercase hex chars + NUL)
+
+** Descriptor evaluation and derivatives
+
+- ~rgdesc_eval(plan, sys, out_desc, desc_len)~
+- ~rgdesc_eval_jacobian(plan, sys, out_desc, desc_len, out_jac, jac_len)~
+  (writes dense row-major Jacobian ~[D, 3 * n_moving]~; ~jac_len~ must equal
+  ~D * 3 * n_moving~)
+- ~rgdesc_jvp(plan, sys, v_cart, v_len, out_jvp, out_len)~
+- ~rgdesc_vjp(plan, sys, u_desc, u_len, out_vjp, out_len)~
+
+** Pullback and active-atom analysis
+
+- ~rgdesc_pullback(jacobian, d, n_dof, desired, weights, frozen_mask, remove_translation, cfg, out_step, out_residual, out_clipped)~
+  (~weights~, ~frozen_mask~, ~out_residual~, and ~out_clipped~ may be ~NULL~).
+- ~rgdesc_active_atoms(per_atom_a, per_atom_b, n_atoms, d_atom, k_sigma, out_mask, out_scores)~
+  (pass ~per_atom_b = NULL~ for single-frame median-deviation screening, or
+  non-NULL for endpoint difference ~per_atom_a - per_atom_b~).
+
+* Zero-copy DLPack export
+
+~rgdesc_eval_dlpack(plan, sys, &out_tensor)~ evaluates the descriptor vector and
+hands the caller an owning 1-D CPU ~float64~ ~DLManagedTensor~ (declared via
+~include/dlpack/dlpack.h~).
+
+Ownership contract:
+- On ~RGDESC_OK~, the caller owns ~*out_tensor~ and MUST eventually invoke
+  ~(*out_tensor)->deleter(*out_tensor)~ (or hand it to a DLPack consumer that
+  takes ownership, or wrap it in C++20 ~rgdesc::DlpackTensor~).
+- On error, ~*out_tensor~ is left unmodified / ~NULL~.
+
+* C++20 RAII wrapper (~include/rgdesc.hpp~)
+
+Namespace ~rgdesc~ provides:
+- ~rgdesc::Error~ (inherits ~std::runtime_error~, carries ~status()~).
+- ~rgdesc::Plan~ (move-only RAII over ~rgdesc_plan_t*~ with static factories
+  ~soap~, ~ace~, ~invdist~, ~morse~, ~steinhardt~, ~from_capnp~,
+  ~soap_config_to_capnp~ and methods ~dim~, ~digest_hex~, ~eval~, ~eval_into~,
+  ~eval_with_jacobian~, ~jvp~, ~vjp~, ~eval_dlpack~).
+- ~rgdesc::DlpackTensor~ (move-only RAII calling ~deleter~ on destruction,
+  exposing ~ndim()~, ~shape()~, ~size()~, ~data()~, ~span()~, ~release()~).
+- ~rgdesc::SystemView~ (~free~, ~orthorhombic~, ~triclinic~ constructors using
+  ~std::span~).
+- Free functions ~rgdesc::pullback(...)~ and ~rgdesc::active_atoms(...)~.
+- Optional Eigen helpers (enabled automatically when ~<Eigen/Core>~ is included
+  before ~rgdesc.hpp~): ~as_eigen_vector~, ~as_eigen_jacobian~,
+  ~as_eigen_step~, and ~system_from_eigen~.

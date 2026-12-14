@@ -1,0 +1,138 @@
+#+TITLE: Wrap an external or MLIP descriptor via ExternalProvider
+#+OPTIONS: toc:nil num:nil
+
+Not every structural representation comes from an analytic basis expansion.
+Learned interatomic potential latents (such as ~metatomic~ / PET-MAD embeddings),
+external ~featomic~ oracles, or custom C/Python collective variables can all be
+integrated into ~rgdesc~ pipelines — including canonical SHA-256 schema digests,
+~regularized_pullback~, and DECAF leader clustering — through ~ExternalProvider~.
+
+* When to use ~ExternalProvider~
+
+Use ~ExternalProvider~ when you want an external invariant evaluator to satisfy
+the ~rgdesc_core::Descriptor~ trait so downstream consumers (~rgsaddle~,
+~anneal~, ~gpridge~, ~amsel~) remain agnostic to whether features come from
+~SoapDescriptor~ or a learned model.
+
+~ExternalProvider::new~ constructs a ~DescriptorSchema~ with
+~family = "external:<name>"~ and hashes ~model_digest_json~ directly into the
+SHA-256 ~DescriptorDigest~. Changing the model checkpoint hash or feature
+dimension automatically invalidates downstream caches.
+
+* Example: Wrapping a custom invariant descriptor with an analytic Jacobian
+
+#+begin_src rust
+use ndarray::ArrayViewMut2;
+use rgdesc_core::{
+    CellSpec, DescError, Descriptor, ExternalProvider, SystemView,
+};
+use std::sync::Arc;
+
+// Example 1D collective variable: mean squared radius of gyration around the centroid
+let eval_fn = Arc::new(|sys: &SystemView<'_>, out: &mut [f64]| -> Result<(), DescError> {
+    let n = sys.n_atoms();
+    if n == 0 {
+        out[0] = 0.0;
+        return Ok(());
+    }
+    let inv_n = 1.0 / (n as f64);
+    let mut com = [0.0; 3];
+    for p in sys.positions {
+        for ax in 0..3 {
+            com[ax] += p[ax] * inv_n;
+        }
+    }
+    let mut rg2 = 0.0;
+    for p in sys.positions {
+        for ax in 0..3 {
+            let d = p[ax] - com[ax];
+            rg2 += d * d;
+        }
+    }
+    out[0] = rg2 * inv_n;
+    Ok(())
+});
+
+let eval_jac_fn = Arc::new(
+    |sys: &SystemView<'_>,
+     val_out: &mut [f64],
+     jac_out: &mut ArrayViewMut2<'_, f64>|
+     -> Result<(), DescError> {
+        let n = sys.n_atoms();
+        jac_out.fill(0.0);
+        if n == 0 {
+            val_out[0] = 0.0;
+            return Ok(());
+        }
+        let inv_n = 1.0 / (n as f64);
+        let mut com = [0.0; 3];
+        for p in sys.positions {
+            for ax in 0..3 {
+                com[ax] += p[ax] * inv_n;
+            }
+        }
+        let mut rg2 = 0.0;
+        for p in sys.positions {
+            for ax in 0..3 {
+                let d = p[ax] - com[ax];
+                rg2 += d * d;
+            }
+        }
+        val_out[0] = rg2 * inv_n;
+
+        // d(Rg^2)/d(r_i) = (2 / N) * (r_i - com)
+        let mov = sys.moving_indices();
+        for (mi, &atom_idx) in mov.iter().enumerate() {
+            for ax in 0..3 {
+                jac_out[[0, 3 * mi + ax]] = 2.0 * inv_n * (sys.positions[atom_idx][ax] - com[ax]);
+            }
+        }
+        Ok(())
+    },
+);
+
+let provider = ExternalProvider::new(
+    "radius_of_gyration_sq",
+    1,
+    1,
+    r#"{"formula":"Rg^2","units":"angstrom^2"}"#,
+    eval_fn,
+    Some(eval_jac_fn),
+);
+
+let pos = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+let sys = SystemView::new(&pos, None, CellSpec::Free, None)?;
+let (val, jac) = provider.compute_with_jacobian(&sys)?;
+println!("digest={}, Rg^2={:.4}, jac={:?}", provider.schema().digest().to_hex(), val[0], jac);
+#+end_src
+
+* Value-only providers (no Jacobian)
+
+If an external model only provides descriptor values (for example, clustering
+or active-atom screening without pullback), pass ~None~ for ~eval_jac_fn~:
+
+#+begin_src rust
+let provider = ExternalProvider::new(
+    "pet_mad_latent",
+    1,
+    256,
+    r#"{"checkpoint_sha256":"...","layer":"last_invariant"}"#,
+    eval_fn,
+    None,
+);
+#+end_src
+
+Calling ~eval~ or ~compute~ succeeds as usual, while calling
+~eval_with_jacobian~, ~jvp~, or ~vjp~ returns ~DescError::Unsupported~ naming
+the provider family.
+
+* Provenance best practices
+
+- Include the upstream model checkpoint SHA-256, cutoff radius, and readout
+  pooling mode inside ~model_digest_json~ as canonical JSON keys so
+  ~provider.schema().digest()~ uniquely identifies the embedding.
+- Ensure the wrapped closures are ~Send + Sync~ and do not retain references to
+  temporary ~SystemView~ buffers across calls.
+- When bridging C/C++/Python callbacks across FFI, validate buffer lengths and
+  return ~DescError::DimensionMismatch~ or ~DescError::InvalidGeometry~ instead
+  of panicking across the FFI boundary.

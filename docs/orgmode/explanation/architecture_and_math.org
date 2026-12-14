@@ -1,0 +1,57 @@
+#+title: Architecture and Mathematical Foundations
+#+options: toc:2
+
+* Design Principles
+
+~rgdesc~ consolidates differentiable atomistic structural descriptors across the
+scientific stack (~rgsaddle~, ~eOn~, ~d-SEAMS~, ~amsel~, ~anneal~, ~gpridge~,
+~ChemGP~, and ~landfold~) into a single pure-Rust library with zero mandatory
+C++, PyTorch, or CMake dependencies.
+
+Every descriptor family implements the unified ~Descriptor~ trait providing:
+
+- Exact forward evaluation \(p(\mathbf{r}) \in \mathbb{R}^D\),
+- Analytic dense Jacobian \(J = \partial p / \partial \mathbf{r}_{\text{mov}} \in \mathbb{R}^{D \times 3N_{\text{mov}}}\),
+- Matrix-free forward JVP \(J v\) and reverse VJP \(J^T u\) satisfying the
+  exact adjoint identity \(\langle J v, u \rangle = \langle v, J^T u \rangle\),
+- Canonical SHA-256 schema digests (~DescriptorDigest~) for provenance and cache keys.
+
+* Nonsingular Cartesian Solid Harmonics
+
+Rather than evaluating spherical harmonics via polar angles \((\theta, \phi)\)
+(which introduce \(1/\sin\theta\) coordinate singularities along the \(z\)-axis),
+~rgdesc-core::spherical~ evaluates real Cartesian homogeneous solid harmonics
+\(R_{lm}(x, y, z) = r^l Y_{lm}(\hat{\mathbf{r}})\) directly via recurrence
+relations, yielding exact, pole-free gradients \(\nabla Y_{lm}(\hat{\mathbf{r}})\)
+everywhere on \(\mathbb{R}^3 \setminus \{\mathbf{0}\}\).
+
+* Radial Basis and Scaled Modified Spherical Bessel Functions
+
+Gaussian-Type Orbital (GTO) radial functions are analytically orthonormalized via
+Löwdin \(S^{-1/2}\) symmetric orthogonalization against their exact overlap matrix.
+Modified spherical Bessel functions \(e^{-x} i_l(x)\) are evaluated using Miller's
+downward recurrence to avoid overflow at large arguments \(x = r_{ij} r / \sigma^2\).
+
+* Homothetic Scale-Invariant Auto-\(r_{nn}\)
+
+When ~auto_scale~ is enabled, the cutoff, Gaussian width, and smoothing width
+are scaled proportionally to the median nearest-neighbor distance \(r_{nn}\),
+yielding descriptors invariant under uniform spatial rescaling \(\mathbf{r} \mapsto \alpha \mathbf{r}\).
+
+* Sub-Cubic Strassen-Winograd Fast GEMM with Exact Dyadic Prescaling
+
+For large Gram matrices \(G = J^T W J\) (such as Riemannian metric tensors in
+descriptor-space NEB or large-batch kernel matrices \(K = X X^T\)),
+~rgdesc-core::fast_gemm~ layers recursive Strassen-Winograd
+\(\langle 2 \times 2 \times 2 : 7 \rangle\) multiplication on top of ~faer~'s
+SIMD leaf GEMM above a calibrated crossover dimension. Exact power-of-two
+(`frexp`/`ldexp`) row/column prescaling balances disparate descriptor scales
+before recursion with zero extra mantissa rounding error.
+
+* Optional LLVM Enzyme Automatic Differentiation
+
+With ~--features enzyme~ on an Enzyme-enabled nightly Rust toolchain
+(~RUSTFLAGS="-Z autodiff=Enable"~), ~rgdesc-core::enzyme~ exposes
+~std::autodiff::autodiff_reverse~ hooks for differentiating composite descriptor
+objectives and custom collective variables directly at the LLVM IR level while
+keeping default stable Rust 1.88 builds 100% dependency-free.

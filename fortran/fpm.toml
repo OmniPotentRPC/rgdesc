@@ -1,0 +1,21 @@
+name = "rgdesc"
+version = "0.1.0"
+license = "MIT"
+author = "Rohit Goswami"
+maintainer = "rgoswami@ieee.org"
+copyright = "Copyright (c) 2026 Rohit Goswami"
+description = "Fortran ISO_C_BINDING and modern OOP wrapper for rgdesc differentiable atomistic descriptors."
+
+[build]
+auto-executables = false
+auto-tests = true
+auto-examples = false
+link = ["rgdesc", "m", "dl", "pthread"]
+
+[library]
+source-dir = "src"
+
+[[test]]
+name = "test_rgdesc"
+source-dir = "test"
+main = "test_rgdesc.f90"

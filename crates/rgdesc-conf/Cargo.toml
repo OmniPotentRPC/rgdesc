@@ -1,0 +1,17 @@
+[package]
+name = "rgdesc-conf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "rgconf Cap'n Proto binary wire bridge for rgdesc."
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+capnp.workspace = true
+rgconf.workspace = true
+rgdesc-core.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,21 @@
+# rgdesc — Complete Technical Reference for AI Agents
+
+## Overview
+`rgdesc` provides pure-Rust differentiable structural descriptors with exact analytic Jacobians (`[D, 3 * n_moving]`), JVP (`J v`), VJP (`J^T u`), constrained weighted Tikhonov pullback `(J^T W J + lambda I)^{-1} J^T W dp`, Wilson-Hilferty active-atom selection, DECAF leader clustering, dyadic-prescaled Strassen-Winograd fast GEMM over `faer`, and optional LLVM Enzyme `std::autodiff`.
+
+## Descriptor Families
+1. **SOAP (`SoapDescriptor`)**: Species-resolved/agnostic power spectrum, `PerAtom`/`SystemMean`/`SystemSum`/`SpeciesMean`/`SpeciesLeftover`, `L2Unit`/`ContractiveL2`, GTO/Chebyshev/SphericalBessel, `ShiftedCosine`/`PolynomialC2`, homothetic auto-`r_nn` scaling, dense & sparse per-atom Jacobians.
+2. **ACE nu=3 (`AceDescriptor`)**: Scalar bispectrum with cached sparse Wigner-3j tables, PBC, analytic Jacobians.
+3. **Pairwise (`InverseDistanceDescriptor`, `MorsePairDescriptor`, `PairAngularChiralDescriptor`)**: MM+MF inverse-distance pairs, Zhu-Thompson-Martinez Morse pairs, and 3-body angular + chiral pseudoscalar features.
+4. **Steinhardt Order (`SteinhardtDescriptor`)**: Smooth differentiable local `q_l`, 2-hop Lechner-Dellago `qbar_l`, and tetrahedral `q_tet`.
+5. **External (`ExternalProvider`)**: Callback adapter for MLIP/FFI/Python descriptors.
+
+## C ABI (`include/rgdesc.h`, ABI 1.0)
+All wire structs start with `rgdesc_version_t version; uint64_t flags;`.
+Key symbols: `rgdesc_plan_create_{soap,ace,invdist,morse,steinhardt}`, `rgdesc_plan_from_capnp`, `rgdesc_soap_config_to_capnp`, `rgdesc_plan_destroy`, `rgdesc_plan_dim`, `rgdesc_plan_digest_hex`, `rgdesc_eval`, `rgdesc_eval_jacobian`, `rgdesc_jvp`, `rgdesc_vjp`, `rgdesc_pullback`, `rgdesc_active_atoms`, `rgdesc_eval_dlpack`.
+
+## Fortran (`fortran/src/{rgdesc_ffi,rgdesc}.f90`)
+`rgdesc_plan` OOP handle with deterministic `final` destructor, zero-copy `(3, n_atoms)` position layout and `(3*n_atoms, D)` Jacobian layout.
+
+## Python (`python/rgdesc/__init__.py`)
+`Plan.soap(...)`, `Plan.ace(...)`, `Plan.invdist(...)`, `Plan.morse(...)`, `Plan.steinhardt(...)`, `Plan.from_capnp(bytes)` / `plan.to_capnp()`, `eval`, `eval_jacobian`, `jvp`, `vjp`, `pullback`, `active_atoms`, `fast_matmul`, `from_ase`, `eval_atoms`.

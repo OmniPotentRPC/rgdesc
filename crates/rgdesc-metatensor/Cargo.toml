@@ -1,0 +1,24 @@
+[package]
+name = "rgdesc-metatensor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Optional featomic differential parity oracle and metatensor TensorMap adapter for rgdesc."
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = []
+featomic-oracle = ["dep:featomic", "dep:metatensor"]
+metatensor-export = ["dep:metatensor"]
+
+[dependencies]
+rgdesc-core.workspace = true
+ndarray.workspace = true
+thiserror.workspace = true
+featomic = { version = "0.6.0", optional = true }
+metatensor = { version = "=0.2.3", optional = true }

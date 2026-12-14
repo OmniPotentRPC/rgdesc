@@ -1,0 +1,16 @@
+# rgdesc
+
+> Pure-Rust differentiable atomistic structural descriptors (SOAP, ACE nu=3, inverse-distance, Morse, pair-angular-chiral, smooth Steinhardt ql/qbar) with analytic Jacobians, JVP/VJP, constrained pullback, Strassen-Winograd fast GEMM, optional LLVM Enzyme AD, and C/C++/Fortran/Python bindings.
+
+## Core Crates
+- `rgdesc-core`: Pure-Rust descriptors, PBC via `minimage` + `linkcell`, `fast_gemm`, optional `enzyme` AD.
+- `rgdesc-conf`: INI (`[SOAP NEB]`), TOML (`[soap]`, `[descriptor]`), JSON, and `rgconf` schema loader.
+- `rgdesc-capi`: Stable C11 ABI (`include/rgdesc.h`), C++20 RAII (`include/rgdesc.hpp`), DLPack export, `cargo-c` / Meson / CMake.
+- `rgdesc-python`: PyO3 + maturin `abi3-py310` bindings with NumPy, DLPack, and ASE helpers.
+- `rgdesc-metatensor`: Optional `featomic` oracle and `metatensor::TensorMap` exporter.
+
+## Documentation
+- Tutorials: `docs/orgmode/tutorials/getting_started_{rust,python,c_cpp_fortran}.org`
+- How-to guides: `docs/orgmode/howto/{periodic_slabs_and_triclinic,descriptor_space_neb_and_pullback,rgconf_and_ini_toml,enzyme_and_strassen_acceleration,custom_external_provider}.org`
+- Reference: `docs/orgmode/reference/{descriptors,c_abi,configuration}.org`
+- Explanation: `docs/orgmode/explanation/architecture_and_math.org`

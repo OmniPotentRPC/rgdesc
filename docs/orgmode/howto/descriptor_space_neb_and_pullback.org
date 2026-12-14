@@ -1,0 +1,165 @@
+#+TITLE: Descriptor-space NEB and Riemannian pullback
+#+OPTIONS: toc:nil num:nil
+
+Cartesian nudged elastic band (NEB) interpolation can suffer from atomic clashes,
+artificial rotational drift, and poor tangent alignment in flexible or
+surface-reconstructing systems. ~rgdesc~ provides the differentiable descriptor
+chart \(p(\mathbf{x})\), its analytic Jacobian \(J = \partial p / \partial \mathbf{x}\),
+and the constrained weighted Tikhonov pullback required to run NEB forces and
+tangent projections in descriptor space — matching both ~rgsaddle~ and ~eOn~'s
+~[SOAP NEB]~ workflow.
+
+* The Riemannian pullback metric
+
+Given a descriptor map \(p: \mathbb{R}^{3 N_{\mathrm{mov}}} \to \mathbb{R}^D\)
+with Jacobian \(J(\mathbf{x}) \in \mathbb{R}^{D \times 3 N_{\mathrm{mov}}}\),
+positive diagonal feature weights \(W = \mathrm{diag}(w_1, \dots, w_D)\), and a
+linear constraint subspace \(C \Delta \mathbf{x} = \mathbf{0}\) (frozen
+coordinates, center-of-mass translation removal, and optional rigid-group bond
+constraints), ~regularized_pullback~ solves:
+
+\[
+\Delta \mathbf{x} = \arg\min_{C \Delta \mathbf{x} = \mathbf{0}}
+\left( \| W^{1/2} (J \Delta \mathbf{x} - \Delta p) \|_2^2 + \lambda \|\Delta \mathbf{x}\|_2^2 \right).
+\]
+
+Let \(Z \in \mathbb{R}^{3 N_{\mathrm{mov}} \times k}\) be an orthonormal basis
+for \(\ker(C)\) constructed by modified Gram-Schmidt. Setting
+\(\Delta \mathbf{x} = Z \mathbf{y}\) and \(J_Z = J Z\) yields the symmetric
+positive-definite (SPD) regularized Riemannian metric:
+
+\[
+G_\lambda = J_Z^T W J_Z + \lambda I_k, \qquad G_\lambda \mathbf{y} = J_Z^T W \Delta p.
+\]
+
+~regularized_pullback~ forms \(J_Z^T W J_Z\) via ~fast_gemm::weighted_gram~
+(Strassen-Winograd with exact dyadic prescaling over ~faer~), solves the SPD
+system with Cholesky (~solve_spd~), lifts \(\Delta \mathbf{x} = Z \mathbf{y}\),
+enforces exact zero on frozen coordinates, and clips the step to
+\(\|\Delta \mathbf{x}\|_2 \le r_{\mathrm{trust}} \cdot \ell_{\mathrm{scale}}\).
+
+* Manifold-tangent projection for descriptor-space NEB
+
+For an interior NEB image \(i\) between images \(i-1\) and \(i+1\):
+
+1. Evaluate \((p_i, J_i) = \mathrm{eval\_with\_jacobian}(\mathbf{x}_i)\) and
+   neighbouring descriptors \(p_{i-1}, p_{i+1}\).
+2. Form the energy-weighted Henkelman-Jónsson (or Mills-Jónsson-Schenter)
+   tangent \(\hat{\tau}_p\) in descriptor space from \(\Delta p_+ = p_{i+1} - p_i\)
+   and \(\Delta p_- = p_i - p_{i-1}\).
+3. Pull back the descriptor-space spring displacement
+   \(\Delta p_{\mathrm{spring}} = k_{\mathrm{spring}} (\|\Delta p_+\| - \|\Delta p_-\|) \hat{\tau}_p\)
+   and the tangent direction \(\hat{\tau}_p\) itself onto Cartesian coordinates
+   via ~regularized_pullback~:
+
+#+begin_src rust
+use ndarray::Array1;
+use rgdesc_core::{
+    regularized_pullback, CellSpec, Descriptor, PullbackConfig,
+    PullbackConstraints, SoapConfig, SoapDescriptor, SystemView,
+};
+
+fn pullback_tangent_and_spring(
+    soap: &SoapDescriptor,
+    pos_prev: &[[f64; 3]],
+    pos_curr: &[[f64; 3]],
+    pos_next: &[[f64; 3]],
+    species: &[u32],
+    cell: CellSpec,
+    spring_k: f64,
+    pb_cfg: PullbackConfig,
+) -> Result<(Array1<f64>, Array1<f64>), rgdesc_core::DescError> {
+    let s_prev = SystemView::new(pos_prev, Some(species), cell, None)?;
+    let s_curr = SystemView::new(pos_curr, Some(species), cell, None)?;
+    let s_next = SystemView::new(pos_next, Some(species), cell, None)?;
+
+    let p_prev = soap.compute(&s_prev)?;
+    let (p_curr, jac) = soap.compute_with_jacobian(&s_curr)?;
+    let p_next = soap.compute(&s_next)?;
+
+    let d = p_curr.len();
+    let dp_plus = Array1::from_iter((0..d).map(|k| p_next[k] - p_curr[k]));
+    let dp_minus = Array1::from_iter((0..d).map(|k| p_curr[k] - p_prev[k]));
+    let norm_p = dp_plus.dot(&dp_plus).sqrt().max(1e-15);
+    let norm_m = dp_minus.dot(&dp_minus).sqrt().max(1e-15);
+
+    // Bisecting unit tangent in descriptor space
+    let mut tau_p = &dp_plus / norm_p + &dp_minus / norm_m;
+    let tau_norm = tau_p.dot(&tau_p).sqrt().max(1e-15);
+    tau_p /= tau_norm;
+
+    let weights = Array1::ones(d);
+    let mut constraints = PullbackConstraints::unconstrained(3 * s_curr.n_moving());
+    constraints.remove_translation = true;
+
+    // Pull back tangent into Cartesian space and normalize for force projection
+    let tau_x_raw = regularized_pullback(
+        jac.view(),
+        tau_p.view(),
+        weights.view(),
+        None,
+        &constraints,
+        PullbackConfig {
+            trust_radius: f64::MAX / 1e6,
+            ..pb_cfg
+        },
+    )?
+    .step;
+    let tau_x_norm = tau_x_raw.dot(&tau_x_raw).sqrt().max(1e-15);
+    let tau_x = tau_x_raw / tau_x_norm;
+
+    // Pull back descriptor-space spring step with trust-radius clipping
+    let spring_dp = &tau_p * (spring_k * (norm_p - norm_m));
+    let spring_dx = regularized_pullback(
+        jac.view(),
+        spring_dp.view(),
+        weights.view(),
+        None,
+        &constraints,
+        pb_cfg,
+    )?
+    .step;
+
+    Ok((tau_x, spring_dx))
+}
+#+end_src
+
+4. Assemble the projected NEB force on image \(i\):
+   \[
+   \mathbf{F}_i^{\mathrm{NEB}} = \mathbf{F}_i - (\mathbf{F}_i \cdot \hat{\tau}_x)\hat{\tau}_x + \mathbf{F}_i^{\mathrm{spring,}\parallel},
+   \]
+   and hand it to ~rgsaddle~ / ~rgmin~'s host-controlled optimizer step.
+
+* Enforcing frozen atoms and rigid molecular groups
+
+~PullbackConstraints~ supports three orthogonal constraint classes simultaneously:
+
+- ~frozen_coordinates: Vec<bool>~ (length ~3 * n_moving~): holds individual
+  Cartesian coordinates (e.g. \(z\)-constrained surface atoms) at exact zero.
+- ~remove_translation: bool~: projects out the three global center-of-mass
+  translation modes.
+- ~rigid_group_labels: Vec<u32>~ (length ~n_moving~): preserves all pairwise
+  distances within each rigid group to first order by adding the linearized bond
+  vectors \((\mathbf{r}_j - \mathbf{r}_i) / \|\mathbf{r}_j - \mathbf{r}_i\|\)
+  to the forbidden subspace. When ~rigid_group_labels~ is non-empty, pass the
+  current flattened coordinates in ~reference_coordinates~.
+
+* Migrating from ~eOn~ ~[SOAP NEB]~
+
+Existing ~eOn~ ~config.ini~ files with a ~[SOAP NEB]~ section are parsed by ~eOn~
+at startup and serialized into a binary ~rgconf::RgDescConfig~ Cap'n Proto
+message passed to ~rgsaddle_descriptor_band_create_from_capnp~:
+
+| ~eOn~ ~[SOAP NEB]~ key | ~rgdesc~ destination                    |
+|------------------------+-----------------------------------------|
+| ~cutoff_radius~        | ~SoapConfig::cutoff~                    |
+| ~smoothing_width~      | ~CutoffSmoothing::ShiftedCosine{width}~ |
+| ~density_width~        | ~SoapConfig::gaussian_width~            |
+| ~max_radial~           | ~SoapConfig::max_radial~                |
+| ~max_angular~          | ~SoapConfig::max_angular~               |
+| ~include_l0~           | ~SoapConfig::include_l0~                |
+| ~tikhonov_lambda~      | ~PullbackConfig::damping~               |
+| ~max_move~             | ~PullbackConfig::trust_radius~          |
+| ~auto_scale_from_rnn~  | ~SoapConfig::auto_scale~                |
+
+See @@rst::doc:`rgconf_and_ini_toml`@@ for full loading examples.

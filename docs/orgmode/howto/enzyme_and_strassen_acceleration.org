@@ -1,0 +1,103 @@
+#+TITLE: Strassen-Winograd fast GEMM and LLVM Enzyme autodiff
+#+OPTIONS: toc:nil num:nil
+
+~rgdesc-core~ ships two optional numerical acceleration layers designed for large
+descriptor-space problems and custom differentiable collective variables:
+
+1. *Dyadic-prescaled Strassen-Winograd \(\langle 2 \times 2 \times 2 : 7 \rangle\)*
+   matrix multiplication (~rgdesc_core::fast_gemm~) layered over ~faer~'s SIMD
+   leaf GEMM (available on stable Rust).
+2. *LLVM Enzyme automatic differentiation* (~rgdesc_core::enzyme~) via Rust's
+   ~std::autodiff~ nightly feature for composite descriptor objectives and
+   differential verification.
+
+* Strassen-Winograd fast GEMM with exact power-of-two prescaling
+
+Evaluating the regularized Riemannian pullback metric \(G = J^T W J\) or batch
+descriptor Gram matrices \(K = X X^T\) dominates runtime once the descriptor
+dimension \(D\) and moving degrees of freedom \(3 N_{\mathrm{mov}}\) exceed a
+few hundred.
+
+~fast_gemm::fast_matmul~ and ~fast_gemm::weighted_gram~ implement recursive
+Winograd 7-product / 15-addition scheduling with dynamic odd-dimension peeling
+(zero padding waste) and optional exact power-of-two row/column prescaling
+(~libm::frexp~ / ~libm::ldexp~).
+
+#+begin_src rust
+use ndarray::{Array1, Array2};
+use rgdesc_core::fast_gemm::{fast_matmul, weighted_gram, MatmulBackend};
+
+let j = Array2::<f64>::from_shape_fn((512, 300), |(r, c)| {
+    ((r * 17 + c * 31) as f64).sin()
+});
+let weights = Array1::<f64>::ones(512);
+
+// Default backend: Strassen-Winograd with crossover=128, max_depth=3,
+// and exact power-of-two prescaling enabled.
+let gram = weighted_gram(j.view(), weights.view(), MatmulBackend::default())?;
+
+// Force standard cubic faer SIMD GEMM for comparison or small matrices:
+let gram_std = weighted_gram(j.view(), weights.view(), MatmulBackend::Standard)?;
+#+end_src
+
+** Tuning ~MatmulBackend::StrassenWinograd~
+
+| Parameter               | Default | Guidance                                                                 |
+|-------------------------+---------+--------------------------------------------------------------------------|
+| ~crossover~             | ~128~   | Switch to ~faer~ SIMD leaf GEMM once \(\min(m, k, n) \le \mathrm{crossover}\). Raise to ~256~ on wide AVX-512 hosts. |
+| ~max_depth~             | ~3~     | Caps Winograd recursion depth to bound floating-point error growth \(O(u \cdot c^d)\). |
+| ~power_of_two_prescale~ | ~true~  | Balances every row of \(A\) and column of \(B\) into \([0.5, 1)\) using exact base-2 exponents before recursing, eliminating cross-scale Winograd cancellation with zero mantissa rounding. |
+
+From Python, call ~rgdesc.fast_matmul(a, b, strassen=True, crossover=128, max_depth=3, prescale=True)~.
+
+** Disabling ~faer~ for minimal builds
+
+Building ~rgdesc-core~ with ~--no-default-features~ replaces ~faer~'s SIMD leaf
+GEMM and Cholesky solver with pure-Rust blocked scalar fallbacks while keeping
+the exact same API and Strassen-Winograd recursion.
+
+* Optional LLVM Enzyme ~std::autodiff~ backend
+
+On stable Rust (default features), ~rgdesc-core~ uses its hand-derived analytic
+Jacobians and ~rgdesc_core::enzyme::is_enzyme_enabled()~ returns ~false~. No
+nightly compiler or LLVM plugin is needed for production use.
+
+When prototyping custom composite collective variables or running differential
+checks against hand-derived gradients on an Enzyme-enabled nightly toolchain,
+enable the ~enzyme~ feature:
+
+#+begin_src console
+$ RUSTFLAGS="-Z autodiff=Enable" cargo test -p rgdesc-core --features enzyme
+#+end_src
+
+With ~--features enzyme~, ~rgdesc_core::enzyme::autodiff_kernels~ compiles
+~#[autodiff_reverse(...)]~ LLVM IR differentiated kernels (such as
+~d_pairwise_invdist_loss~) alongside their analytic reference implementations
+(~pairwise_invdist_loss_grad~):
+
+#+begin_src rust
+#[cfg(feature = "enzyme")]
+{
+    use rgdesc_core::enzyme::{
+        autodiff_kernels::d_pairwise_invdist_loss,
+        pairwise_invdist_loss_grad,
+    };
+
+    let pos = [0.0, 0.0, 0.0, 1.2, 0.3, -0.4, -0.7, 1.5, 0.8];
+    let ref_invd = [0.7, 0.5, 0.6];
+    let weights = [1.0, 2.5, 0.8];
+    let mut grad_analytic = [0.0; 9];
+    let mut grad_enzyme = [0.0; 9];
+
+    let l_ref = pairwise_invdist_loss_grad(&pos, &ref_invd, &weights, &mut grad_analytic);
+    let l_ad = d_pairwise_invdist_loss(&pos, &mut grad_enzyme, &ref_invd, &weights, 1.0);
+    assert!((l_ref - l_ad).abs() < 1e-12);
+}
+#+end_src
+
+Check availability at runtime in Python via ~rgdesc.is_enzyme_enabled()~.
+
+* Related reading
+
+See @@rst::doc:`../explanation/architecture_and_math`@@ for the stability
+analysis of dyadic-prescaled Strassen-Winograd on ill-scaled descriptor blocks.

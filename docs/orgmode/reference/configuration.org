@@ -1,0 +1,28 @@
+#+TITLE: Configuration reference (rgconf Cap'n Proto wire)
+#+OPTIONS: toc:nil num:nil
+
+~rgdesc-conf~ depends directly on ~rgconf~ (with feature ~capnp-wire~) and
+exposes ~rgconf::descriptor_capnp::rg_desc_config~ as the single source of truth
+for binary Cap'n Proto descriptor plans across Rust, C, C++, Fortran, and
+Python.
+
+* Top-level ~ResolvedDescriptorConf~ structure
+
+| Field              | Rust type               | Default              | Description                                          |
+|--------------------+-------------------------+----------------------+------------------------------------------------------|
+| ~family~           | ~DescriptorFamily~      | ~DescriptorFamily::Soap~ | Active family (~Soap~, ~AceNu3~, ~InverseDistance~, ~MorsePair~, ~Steinhardt~). |
+| ~soap~             | ~SoapConfig~            | ~SoapConfig::default()~ | SOAP \(\nu=2\) power spectrum parameters.         |
+| ~ace~              | ~AceConfig~             | ~AceConfig::default()~  | ACE \(\nu=3\) scalar bispectrum parameters.       |
+| ~inverse_distance~ | ~InverseDistanceConfig~ | ~eps = 1e-18, include_moving_frozen = true~ | Pairwise \(1/r\) parameters. |
+| ~morse~            | ~MorsePairConfig~       | ~alpha = 1.7, beta = 0.01, r_eq = 1.5~ | Morse coordinate chart parameters. |
+| ~steinhardt~       | ~SteinhardtConfig~      | ~cutoff = 3.5, l_values = [4, 6], averaged_qbar = false~ | Steinhardt order parameter config. |
+| ~pullback~         | ~PullbackConfig~        | ~damping = 1e-2, trust_radius = 0.05, length_scale = 1.0~ | Tikhonov pullback controls. |
+
+* Canonical Cap'n Proto functions (~rgdesc-conf~)
+
+- ~from_capnp_reader(reader)~: decode ~rgconf::descriptor_capnp::rg_desc_config::Reader~ directly.
+- ~from_capnp_bytes(bytes)~: decode a framed binary Cap'n Proto ~RgDescConfig~ message.
+- ~write_capnp_builder(cfg, builder)~: populate a ~rg_desc_config::Builder~.
+- ~to_capnp_bytes(cfg)~: serialize into framed binary Cap'n Proto bytes.
+- ~build_descriptor(cfg)~: construct ~Box<dyn Descriptor>~.
+- ~length_to_angstrom(value, unit)~: convert ~"angstrom"~, ~"bohr"~, or ~"nm"~ into Angstrom.

@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+jobs:
+  rust-and-capi:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        rust: ["1.88.0", "stable"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.rust }}
+          components: clippy, rustfmt
+      - name: Test workspace
+        run: cargo test --workspace
+      - name: Test core no-default-features
+        run: cargo test -p rgdesc-core --no-default-features
+      - name: Clippy strict
+        if: matrix.rust == 'stable'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Build C/C++ ABI tests
+        if: matrix.rust == 'stable'
+        run: |
+          cargo build --release -p rgdesc-capi
+          cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude tests/c_abi_test.c -Ltarget/release -lrgdesc -Wl,-rpath,$PWD/target/release -lm -ldl -lpthread -o /tmp/c_abi_test
+          /tmp/c_abi_test
+          c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude tests/cpp_api_test.cpp -Ltarget/release -lrgdesc -Wl,-rpath,$PWD/target/release -lm -ldl -lpthread -o /tmp/cpp_api_test
+          /tmp/cpp_api_test
+
+  fortran:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install gfortran
+        run: sudo apt-get update && sudo apt-get install -y gfortran
+      - name: Build and run Fortran parity test
+        run: |
+          cargo build --release -p rgdesc-capi
+          gfortran -Wall -Wextra -Werror fortran/src/rgdesc_ffi.f90 fortran/src/rgdesc.f90 fortran/test/test_rgdesc.f90 -Ltarget/release -lrgdesc -Wl,-rpath,$PWD/target/release -lm -ldl -lpthread -o /tmp/test_rgdesc_f90
+          /tmp/test_rgdesc_f90
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build wheel and run pytest
+        run: |
+          pip install maturin numpy pytest
+          maturin develop --release
+          pytest -q tests/python/test_rgdesc.py

@@ -1,0 +1,462 @@
+"""Pure-Rust differentiable atomistic structural descriptors and analytic Jacobians."""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Sequence
+
+import numpy as np
+
+from . import _rgdesc
+from ._rgdesc import PyPlan
+
+__version__ = "0.1.0"
+
+__all__ = [
+    "__version__",
+    "DLPackTensor",
+    "Plan",
+    "PyPlan",
+    "active_atoms",
+    "eval_atoms",
+    "fast_matmul",
+    "from_ase",
+    "is_enzyme_enabled",
+    "pullback",
+    "to_dlpack",
+]
+
+
+def _as_positions(positions: Any) -> np.ndarray:
+    arr = np.ascontiguousarray(positions, dtype=np.float64)
+    if arr.ndim != 2 or arr.shape[1] != 3:
+        raise ValueError(f"positions must have shape (N, 3), got {arr.shape}")
+    return arr
+
+
+def _as_atomic_numbers(atomic_numbers: Any | None) -> np.ndarray | None:
+    if atomic_numbers is None:
+        return None
+    arr = np.ascontiguousarray(atomic_numbers, dtype=np.uint32)
+    if arr.ndim != 1:
+        raise ValueError(f"atomic_numbers must be 1D, got shape {arr.shape}")
+    return arr
+
+
+def _as_cell(cell: Any | None) -> np.ndarray | None:
+    if cell is None:
+        return None
+    arr = np.ascontiguousarray(cell, dtype=np.float64)
+    if arr.shape != (3, 3):
+        raise ValueError(f"cell must have shape (3, 3), got {arr.shape}")
+    return arr
+
+
+def _as_pbc(pbc: Sequence[bool] | bool | None) -> tuple[bool, bool, bool] | None:
+    if pbc is None:
+        return None
+    if isinstance(pbc, (bool, np.bool_)):
+        flag = bool(pbc)
+        return (flag, flag, flag)
+    if len(pbc) != 3:
+        raise ValueError(f"pbc must have length 3, got {len(pbc)}")
+    return (bool(pbc[0]), bool(pbc[1]), bool(pbc[2]))
+
+
+def _as_mask(mask: Any | None) -> np.ndarray | None:
+    if mask is None:
+        return None
+    arr = np.ascontiguousarray(mask, dtype=np.bool_)
+    if arr.ndim != 1:
+        raise ValueError(f"mask must be 1D, got shape {arr.shape}")
+    return arr
+
+
+def _as_f64_1d(arr: Any) -> np.ndarray:
+    out = np.ascontiguousarray(arr, dtype=np.float64)
+    if out.ndim != 1:
+        raise ValueError(f"expected 1D array, got shape {out.shape}")
+    return out
+
+
+def _as_f64_2d(arr: Any) -> np.ndarray:
+    out = np.ascontiguousarray(arr, dtype=np.float64)
+    if out.ndim != 2:
+        raise ValueError(f"expected 2D array, got shape {out.shape}")
+    return out
+
+
+class Plan:
+    """High-level Python wrapper around a compiled ``rgdesc`` descriptor plan."""
+
+    __slots__ = ("_plan",)
+
+    def __init__(self, plan: PyPlan) -> None:
+        if not isinstance(plan, PyPlan):
+            raise TypeError(f"expected PyPlan, got {type(plan).__name__}")
+        self._plan = plan
+
+    @classmethod
+    def soap(
+        cls,
+        cutoff: float = 4.0,
+        n_max: int = 6,
+        l_max: int = 4,
+        sigma: float = 0.3,
+        species: Sequence[int] | None = None,
+        pooling: str = "system_mean",
+        normalize: str | bool | None = "none",
+        auto_scale: bool | tuple[float, float, float] | dict[str, float] | None = False,
+        radial_basis: str = "gto",
+        smoothing: str = "shifted_cosine",
+        smoothing_width: float = 0.5,
+        include_l0: bool = True,
+        center_atom_weight: float = 1.0,
+        off_diagonal_sqrt2: bool = True,
+    ) -> Plan:
+        species_list = [int(z) for z in species] if species is not None else None
+        return cls(
+            PyPlan.soap(
+                cutoff=cutoff,
+                n_max=n_max,
+                l_max=l_max,
+                sigma=sigma,
+                species=species_list,
+                pooling=pooling,
+                normalize=normalize,
+                auto_scale=auto_scale,
+                radial_basis=radial_basis,
+                smoothing=smoothing,
+                smoothing_width=smoothing_width,
+                include_l0=include_l0,
+                center_atom_weight=center_atom_weight,
+                off_diagonal_sqrt2=off_diagonal_sqrt2,
+            )
+        )
+
+    @classmethod
+    def ace(
+        cls,
+        cutoff: float = 4.0,
+        n_max: int = 4,
+        l_max: int = 4,
+        sigma: float = 0.35,
+        species: Sequence[int] | None = None,
+        pooling: str = "system_mean",
+        normalize: str | bool | None = "none",
+        radial_basis: str = "gto",
+        smoothing: str = "shifted_cosine",
+        smoothing_width: float = 0.5,
+    ) -> Plan:
+        species_list = [int(z) for z in species] if species is not None else None
+        return cls(
+            PyPlan.ace(
+                cutoff=cutoff,
+                n_max=n_max,
+                l_max=l_max,
+                sigma=sigma,
+                species=species_list,
+                pooling=pooling,
+                normalize=normalize,
+                radial_basis=radial_basis,
+                smoothing=smoothing,
+                smoothing_width=smoothing_width,
+            )
+        )
+
+    @classmethod
+    def invdist(
+        cls,
+        eps: float = 1e-18,
+        include_moving_frozen: bool = True,
+    ) -> Plan:
+        return cls(
+            PyPlan.invdist(
+                eps=eps,
+                include_moving_frozen=include_moving_frozen,
+            )
+        )
+
+    @classmethod
+    def morse(
+        cls,
+        alpha: float = 1.7,
+        r0: float = 1.5,
+        beta: float = 0.01,
+    ) -> Plan:
+        return cls(PyPlan.morse(alpha=alpha, r0=r0, beta=beta))
+
+    @classmethod
+    def steinhardt(
+        cls,
+        cutoff: float = 3.5,
+        l_values: Sequence[int] | None = None,
+        averaged_qbar: bool = False,
+        pooling: str = "per_atom",
+        normalize: str | bool | None = "none",
+        smoothing: str = "shifted_cosine",
+        smoothing_width: float = 0.4,
+        norm_eps: float = 1e-16,
+    ) -> Plan:
+        l_list = [int(l) for l in l_values] if l_values is not None else None
+        return cls(
+            PyPlan.steinhardt(
+                cutoff=cutoff,
+                l_values=l_list,
+                averaged_qbar=averaged_qbar,
+                pooling=pooling,
+                normalize=normalize,
+                smoothing=smoothing,
+                smoothing_width=smoothing_width,
+                norm_eps=norm_eps,
+            )
+        )
+
+    @classmethod
+    def pair_angular_chiral(
+        cls,
+        cutoff: float = 4.5,
+        n_radial_bins: int = 12,
+        n_angular_bins: int = 8,
+        include_chiral: bool = True,
+        smoothing: str = "shifted_cosine",
+        smoothing_width: float = 0.5,
+    ) -> Plan:
+        return cls(
+            PyPlan.pair_angular_chiral(
+                cutoff=cutoff,
+                n_radial_bins=n_radial_bins,
+                n_angular_bins=n_angular_bins,
+                include_chiral=include_chiral,
+                smoothing=smoothing,
+                smoothing_width=smoothing_width,
+            )
+        )
+
+    @classmethod
+    def from_capnp(cls, data: bytes) -> Plan:
+        return cls(PyPlan.from_capnp(data))
+
+    def to_capnp(self) -> bytes:
+        return self._plan.to_capnp()
+
+    @property
+    def family(self) -> str:
+        return self._plan.family
+
+    def digest_hex(self) -> str:
+        return self._plan.digest_hex()
+
+    def schema_json(self) -> str:
+        return self._plan.schema_json()
+
+    def schema(self) -> dict[str, Any]:
+        return json.loads(self._plan.schema_json())
+
+    def eval(
+        self,
+        positions: Any,
+        atomic_numbers: Any | None = None,
+        cell: Any | None = None,
+        pbc: Sequence[bool] | bool | None = None,
+        moving_mask: Any | None = None,
+    ) -> np.ndarray:
+        return self._plan.eval(
+            _as_positions(positions),
+            atomic_numbers=_as_atomic_numbers(atomic_numbers),
+            cell=_as_cell(cell),
+            pbc=_as_pbc(pbc),
+            moving_mask=_as_mask(moving_mask),
+        )
+
+    def eval_jacobian(
+        self,
+        positions: Any,
+        atomic_numbers: Any | None = None,
+        cell: Any | None = None,
+        pbc: Sequence[bool] | bool | None = None,
+        moving_mask: Any | None = None,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        return self._plan.eval_jacobian(
+            _as_positions(positions),
+            atomic_numbers=_as_atomic_numbers(atomic_numbers),
+            cell=_as_cell(cell),
+            pbc=_as_pbc(pbc),
+            moving_mask=_as_mask(moving_mask),
+        )
+
+    def jvp(
+        self,
+        positions: Any,
+        v: Any,
+        atomic_numbers: Any | None = None,
+        cell: Any | None = None,
+        pbc: Sequence[bool] | bool | None = None,
+        moving_mask: Any | None = None,
+    ) -> np.ndarray:
+        return self._plan.jvp(
+            _as_positions(positions),
+            _as_f64_1d(v),
+            atomic_numbers=_as_atomic_numbers(atomic_numbers),
+            cell=_as_cell(cell),
+            pbc=_as_pbc(pbc),
+            moving_mask=_as_mask(moving_mask),
+        )
+
+    def vjp(
+        self,
+        positions: Any,
+        u: Any,
+        atomic_numbers: Any | None = None,
+        cell: Any | None = None,
+        pbc: Sequence[bool] | bool | None = None,
+        moving_mask: Any | None = None,
+    ) -> np.ndarray:
+        return self._plan.vjp(
+            _as_positions(positions),
+            _as_f64_1d(u),
+            atomic_numbers=_as_atomic_numbers(atomic_numbers),
+            cell=_as_cell(cell),
+            pbc=_as_pbc(pbc),
+            moving_mask=_as_mask(moving_mask),
+        )
+
+    def __repr__(self) -> str:
+        return f"Plan(family={self.family!r}, digest={self.digest_hex()[:12]!r})"
+
+
+def from_ase(
+    atoms: Any,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, tuple[bool, bool, bool]]:
+    """Extract ``(positions, numbers, cell, pbc)`` from an ``ase.Atoms`` object.
+
+    Does not require ``ase`` to be imported at module import time.
+    """
+    positions = np.ascontiguousarray(atoms.get_positions(), dtype=np.float64)
+    numbers = np.ascontiguousarray(atoms.get_atomic_numbers(), dtype=np.uint32)
+    pbc_raw = atoms.get_pbc()
+    pbc = (bool(pbc_raw[0]), bool(pbc_raw[1]), bool(pbc_raw[2]))
+    cell_arr = np.ascontiguousarray(np.asarray(atoms.get_cell(), dtype=np.float64))
+    cell = cell_arr if any(pbc) else None
+    return positions, numbers, cell, pbc
+
+
+def eval_atoms(
+    plan: Plan | PyPlan,
+    atoms: Any,
+    *,
+    moving_mask: Any | None = None,
+    with_jacobian: bool = False,
+) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
+    """Evaluate a descriptor ``plan`` directly on an ``ase.Atoms`` object."""
+    positions, numbers, cell, pbc = from_ase(atoms)
+    mask = _as_mask(moving_mask)
+    if with_jacobian:
+        return plan.eval_jacobian(
+            positions,
+            atomic_numbers=numbers,
+            cell=cell,
+            pbc=pbc,
+            moving_mask=mask,
+        )
+    return plan.eval(
+        positions,
+        atomic_numbers=numbers,
+        cell=cell,
+        pbc=pbc,
+        moving_mask=mask,
+    )
+
+
+class DLPackTensor:
+    """Zero-copy DLPack exporter wrapping a contiguous NumPy array."""
+
+    __slots__ = ("_array",)
+
+    def __init__(self, array: np.ndarray) -> None:
+        self._array = np.ascontiguousarray(array)
+
+    def __dlpack__(self, *args: Any, **kwargs: Any) -> Any:
+        return self._array.__dlpack__(*args, **kwargs)
+
+    def __dlpack_device__(self) -> tuple[int, int]:
+        return self._array.__dlpack_device__()
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        return self._array.shape
+
+    @property
+    def dtype(self) -> np.dtype[Any]:
+        return self._array.dtype
+
+
+def to_dlpack(arr: Any) -> DLPackTensor:
+    """Wrap an array as a contiguous zero-copy DLPack exporter."""
+    return DLPackTensor(np.asarray(arr))
+
+
+def pullback(
+    jacobian: Any,
+    desired: Any,
+    weights: Any | None = None,
+    frozen_mask: Any | None = None,
+    remove_translation: bool = True,
+    damping: float = 1e-4,
+    trust_radius: float = 0.25,
+    length_scale: float = 1.0,
+) -> tuple[np.ndarray, float, bool]:
+    """Solve the constrained weighted Tikhonov Jacobian pullback.
+
+    Returns ``(step, residual, clipped)``.
+    """
+    return _rgdesc.pullback(
+        _as_f64_2d(jacobian),
+        _as_f64_1d(desired),
+        weights=_as_f64_1d(weights) if weights is not None else None,
+        frozen_mask=_as_mask(frozen_mask),
+        remove_translation=remove_translation,
+        damping=damping,
+        trust_radius=trust_radius,
+        length_scale=length_scale,
+    )
+
+
+def active_atoms(
+    per_atom_a: Any,
+    per_atom_b: Any | None = None,
+    k_sigma: float = 2.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Detect structurally active/outlier atoms via Wilson-Hilferty split-MAD z-scores.
+
+    Returns ``(mask, scores)``.
+    """
+    return _rgdesc.active_atoms(
+        _as_f64_2d(per_atom_a),
+        _as_f64_2d(per_atom_b) if per_atom_b is not None else None,
+        k_sigma=k_sigma,
+    )
+
+
+def fast_matmul(
+    a: Any,
+    b: Any,
+    strassen: bool = True,
+    crossover: int = 128,
+    max_depth: int = 3,
+    prescale: bool = True,
+) -> np.ndarray:
+    """Multiply dense matrices using ``rgdesc-core``'s Strassen-Winograd / faer GEMM."""
+    return _rgdesc.fast_matmul(
+        _as_f64_2d(a),
+        _as_f64_2d(b),
+        strassen=strassen,
+        crossover=crossover,
+        max_depth=max_depth,
+        prescale=prescale,
+    )
+
+
+def is_enzyme_enabled() -> bool:
+    """Return ``True`` when compiled with LLVM Enzyme ``autodiff`` support."""
+    return _rgdesc.is_enzyme_enabled()
