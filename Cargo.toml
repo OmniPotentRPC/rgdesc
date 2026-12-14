@@ -18,13 +18,14 @@ license = "MIT"
 authors = ["Rohit Goswami <rgoswami@ieee.org>"]
 repository = "https://github.com/OmniPotentRPC/rgdesc"
 homepage = "https://rgdesc.rgoswami.me"
+readme = "README.md"
 keywords = ["atomistic", "descriptors", "soap", "ace", "chemistry"]
 categories = ["science", "mathematics"]
 
 [workspace.dependencies]
 rgdesc-core = { path = "crates/rgdesc-core", version = "0.1.0" }
 rgdesc-conf = { path = "crates/rgdesc-conf", version = "0.1.0" }
-rgconf = { path = "../rgconf/crates/rgconf-core", version = "0.2.1", features = ["capnp-wire"] }
+rgconf = { path = "../rgconf/crates/rgconf-core", version = "0.3.0", features = ["capnp-wire"] }
 ndarray = "0.17"
 faer = { version = "0.24.4", default-features = false, features = ["std", "linalg"] }
 minimage = "=0.2.3"

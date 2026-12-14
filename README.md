@@ -14,12 +14,32 @@ Pure-Rust differentiable atomistic structural descriptors and analytic Jacobians
 - **Three derivative granularities**: dense `[D, 3 N_mov]` Jacobians, sparse per-atom support blocks (for GP surrogates), and matrix-free JVP/VJP operators.
 - **Canonical schema identity**: every descriptor configuration computes a SHA-256 `DescriptorDigest` for reproducible catalogs and provenance.
 - **Multi-language bindings**:
-  - **Rust** (`rgdesc-core`, `rgdesc-conf`, optional `rgdesc-metatensor`)
+  - **Rust** (`rgdesc-core`, `rgdesc-conf`, `rgdesc-capi`, optional `rgdesc-metatensor`)
   - **C ABI** (`include/rgdesc.h`, `cargo-c`, `pkg-config`, Meson, CMake)
   - **C++20** (`include/rgdesc.hpp`, header-only RAII + `std::span` + optional Eigen)
   - **Fortran** (`fortran/src/rgdesc_ffi.f90` + `rgdesc.f90`, `fpm` and Meson)
   - **Python** (`PyO3`/`maturin` `abi3-py310`, NumPy, DLPack, ASE, optional `metatensor`)
+- **Single-source Cap'n Proto binary wire**: cross-language configuration exchange uses `rgconf` (`--features capnp-wire`, `rgconf::descriptor_capnp::rg_desc_config`) directly with no INI or JSON strings over FFI.
+
+## Install
+
+```console
+# Rust
+cargo add rgdesc-core rgdesc-conf
+
+# Python
+python -m pip install rgdesc
+
+# C / C++ / Fortran shared library + pkg-config
+cargo cinstall --release -p rgdesc-capi --prefix="$HOME/.local"
+```
+
+## Documentation
+
+- User guide & tutorials: [rgdesc.rgoswami.me](https://rgdesc.rgoswami.me)
+- Rust API reference: [docs.rs/rgdesc-core](https://docs.rs/rgdesc-core)
+- Changelog: [CHANGELOG.md](CHANGELOG.md)
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).

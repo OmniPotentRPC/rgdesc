@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to `rgdesc` are documented in this file.
+
+## [0.1.0] - 2026-12-14
+
+### Added
+
+- `rgdesc-core`: pure-Rust differentiable atomistic structural descriptors with analytic Jacobians, JVP/VJP, and periodic/triclinic neighbor lists via `minimage` and `linkcell`:
+  - SOAP power spectrum (real spherical harmonics, GTO/polynomial radial bases, cutoff smoothing, species-resolved and auto-scale normalization).
+  - ACE (\(\nu=3\)) body-ordered invariants.
+  - Pair descriptors (inverse distance, Morse-transformed pair, chiral pair).
+  - Steinhardt \(Q_\ell\) and \(\bar{Q}_\ell\) local bond-orientational order parameters.
+  - Descriptor analysis: active-atom deviation, descriptor-to-Cartesian constrained Gauss-Newton/Tikhonov pullback solver, and external descriptor provider trait.
+  - Dyadic-prescaled Strassen-Winograd fast GEMM over `faer` and optional nightly LLVM Enzyme (`std::autodiff`) feature support.
+- `rgdesc-conf`: single-source Cap'n Proto binary wire bridge consuming `rgconf` (`--features capnp-wire`, `rgconf::descriptor_capnp`) with zero INI/JSON string parsing over FFI.
+- `rgdesc-capi`: stable C11 ABI (`include/rgdesc.h`), C++20 RAII wrapper (`include/rgdesc.hpp`), DLPack header (`include/dlpack/dlpack.h`), `cargo-c` / `pkg-config` (`rgdesc.pc`), Meson, and CMake build support, including `rgdesc_plan_from_capnp` and `rgdesc_soap_config_to_capnp`.
+- Fortran 2008 bindings (`fortran/src/rgdesc_ffi.f90`, `fortran/src/rgdesc.f90`, `fpm` + Meson).
+- Python bindings (`crates/rgdesc-python`, `python/rgdesc/__init__.py`) via PyO3/maturin (`abi3-py310`), NumPy, DLPack, optional ASE interop, and `Plan.from_capnp` / `plan.to_capnp`.
+- `rgdesc-metatensor`: optional `featomic` differential parity oracle and `metatensor` adapter.
+- Diátaxis Org-mode documentation (`docs/orgmode/`), Sphinx, Doxygen, FORD, and LLM documentation (`docs/llms.txt`, `docs/llms-full.txt`).
