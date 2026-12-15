@@ -275,7 +275,24 @@ pub fn regularized_pullback(
         }
     }
 
-    let y = solve_spd(k, &a_mat, &rhs)?;
+    let mut y = solve_spd(k, &a_mat, &rhs);
+    if y.is_err() {
+        // Floating-point loss of SPD when ||J^T W J|| >> config.damping (e.g. close atomic pairs).
+        let mean_diag = (0..k).map(|i| gram[[i, i]].abs()).sum::<f64>() / (k as f64);
+        let base_bump = (mean_diag * 1e-10).max(config.damping);
+        for exp in 0..10 {
+            let bump = base_bump * 10.0_f64.powi(exp);
+            let mut retry = a_mat.clone();
+            for i in 0..k {
+                retry[i * k + i] += bump;
+            }
+            if let Ok(sol) = solve_spd(k, &retry, &rhs) {
+                y = Ok(sol);
+                break;
+            }
+        }
+    }
+    let y = y?;
 
     // Lift back to Cartesian coordinates: dx = Z * y
     let mut step = Array1::<f64>::zeros(n_dof);
