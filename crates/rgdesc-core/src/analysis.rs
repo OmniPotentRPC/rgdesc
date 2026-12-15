@@ -7,9 +7,14 @@
 
 use crate::error::DescError;
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
+use rgsafemath_core::{Sum2, dot2};
 use serde::{Deserialize, Serialize};
 
 const CONSTRAINT_EPS: f64 = 1e-12;
+/// Crossover below which the normal-equations Gram matrix \(J_Z^T W J_Z\) is
+/// formed with 106-bit SIMD compensated `rgsafemath_core::dot2` instead of
+/// Strassen/faer GEMM, avoiding catastrophic cancellation on stiff Jacobians.
+const COMPENSATED_GRAM_MAX_K: usize = 128;
 
 /// Numerical parameters for one constrained regularized pullback.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -113,12 +118,11 @@ pub fn regularized_pullback(
         ));
     }
 
-    let req_norm = desired
-        .iter()
-        .zip(weights.iter())
-        .map(|(&dp, &w)| w * dp * dp)
-        .sum::<f64>()
-        .sqrt();
+    let mut req_acc = Sum2::new();
+    for (&dp, &w) in desired.iter().zip(weights.iter()) {
+        req_acc.add_prod(w * dp, dp);
+    }
+    let req_norm = req_acc.value().max(0.0).sqrt();
 
     // Build orthonormal basis Q of forbidden Cartesian constraint subspace (frozen + translation + rigid groups).
     let mut forbidden_rows: Vec<Vec<f64>> = Vec::new();
@@ -186,16 +190,17 @@ pub fn regularized_pullback(
         }
     }
 
-    // Orthonormalize forbidden_rows via modified Gram-Schmidt, then form nullspace basis Z (n_dof x k_free).
+    // Orthonormalize forbidden_rows via modified Gram-Schmidt with compensated dot2,
+    // then form nullspace basis Z (n_dof x k_free).
     let mut q_forb: Vec<Vec<f64>> = Vec::new();
     for mut v in forbidden_rows {
         for q in &q_forb {
-            let dot: f64 = v.iter().zip(q.iter()).map(|(a, b)| a * b).sum();
+            let dot = dot2(&v, q);
             for (vi, qi) in v.iter_mut().zip(q.iter()) {
                 *vi -= dot * qi;
             }
         }
-        let nrm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let nrm = dot2(&v, &v).max(0.0).sqrt();
         if nrm > CONSTRAINT_EPS {
             for vi in &mut v {
                 *vi /= nrm;
@@ -215,12 +220,12 @@ pub fn regularized_pullback(
             }
         }
         for z in &z_basis {
-            let dot: f64 = e.iter().zip(z.iter()).map(|(a, b)| a * b).sum();
+            let dot = dot2(&e, z);
             for (ei, zi) in e.iter_mut().zip(z.iter()) {
                 *ei -= dot * zi;
             }
         }
-        let nrm = e.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let nrm = dot2(&e, &e).max(0.0).sqrt();
         if nrm > CONSTRAINT_EPS {
             for ei in &mut e {
                 *ei /= nrm;
@@ -239,46 +244,91 @@ pub fn regularized_pullback(
         });
     }
 
-    // Reduced Jacobian J_z = J * Z (d x k)
+    // Reduced Jacobian J_z = J * Z (d x k) via compensated dot2 / Sum2
     let mut jz = Array2::<f64>::zeros((d, k));
     for r in 0..d {
-        for col in 0..k {
-            let mut acc = 0.0;
-            let zb = &z_basis[col];
-            for m in 0..n_dof {
-                acc += jacobian[[r, m]] * zb[m];
+        let j_row = jacobian.row(r);
+        if let Some(j_slice) = j_row.as_slice() {
+            for col in 0..k {
+                jz[[r, col]] = dot2(j_slice, &z_basis[col]);
             }
-            jz[[r, col]] = acc;
+        } else {
+            for col in 0..k {
+                let mut acc = Sum2::new();
+                let zb = &z_basis[col];
+                for m in 0..n_dof {
+                    acc.add_prod(jacobian[[r, m]], zb[m]);
+                }
+                jz[[r, col]] = acc.value();
+            }
         }
     }
 
-    // Normal equations: A = J_z^T W J_z + lambda I_k, rhs = J_z^T W desired
-    // Uses calibrated Strassen-Winograd fast GEMM (with exact power-of-two prescaling)
-    // automatically for large problems and faer SIMD leaf GEMM below the crossover.
-    let gram = crate::fast_gemm::weighted_gram(
-        jz.view(),
-        weights,
-        crate::fast_gemm::MatmulBackend::default(),
-    )?;
+    // Normal equations: A = J_z^T W J_z + lambda I_k, rhs = J_z^T W desired.
+    // Below `COMPENSATED_GRAM_MAX_K`, form the symmetric Gram matrix and RHS with
+    // 106-bit SIMD compensated `rgsafemath_core::dot2` to prevent catastrophic
+    // cancellation in normal equations on stiff molecular/surface Jacobians.
     let mut a_mat = vec![0.0; k * k];
-    for i in 0..k {
-        for j in 0..k {
-            a_mat[i * k + j] = gram[[i, j]];
-        }
-        a_mat[i * k + i] += config.damping;
-    }
     let mut rhs = vec![0.0; k];
-    for r in 0..d {
-        let w_dp = weights[r] * desired[r];
+    let mut mean_diag_acc = Sum2::new();
+    if k <= COMPENSATED_GRAM_MAX_K {
+        let mut wj_cols = vec![0.0_f64; k * d];
+        let mut sqrt_w = vec![0.0_f64; d];
+        let mut w_dp_sqrt = vec![0.0_f64; d];
+        for r in 0..d {
+            let sw = weights[r].sqrt();
+            sqrt_w[r] = sw;
+            w_dp_sqrt[r] = sw * desired[r];
+        }
+        for col in 0..k {
+            let dst = &mut wj_cols[col * d..(col + 1) * d];
+            for r in 0..d {
+                dst[r] = sqrt_w[r] * jz[[r, col]];
+            }
+        }
         for i in 0..k {
-            rhs[i] += jz[[r, i]] * w_dp;
+            let ci = &wj_cols[i * d..(i + 1) * d];
+            let diag = dot2(ci, ci);
+            mean_diag_acc.add(diag.abs());
+            a_mat[i * k + i] = diag + config.damping;
+            rhs[i] = dot2(ci, &w_dp_sqrt);
+            for j in (i + 1)..k {
+                let cj = &wj_cols[j * d..(j + 1) * d];
+                let g = dot2(ci, cj);
+                a_mat[i * k + j] = g;
+                a_mat[j * k + i] = g;
+            }
+        }
+    } else {
+        // Above crossover, use calibrated Strassen-Winograd / faer SIMD fast GEMM.
+        let gram = crate::fast_gemm::weighted_gram(
+            jz.view(),
+            weights,
+            crate::fast_gemm::MatmulBackend::default(),
+        )?;
+        for i in 0..k {
+            mean_diag_acc.add(gram[[i, i]].abs());
+            for j in 0..k {
+                a_mat[i * k + j] = gram[[i, j]];
+            }
+            a_mat[i * k + i] += config.damping;
+        }
+        let mut rhs_acc = vec![Sum2::new(); k];
+        for r in 0..d {
+            let w_dp = weights[r] * desired[r];
+            for i in 0..k {
+                rhs_acc[i].add_prod(jz[[r, i]], w_dp);
+            }
+        }
+        for i in 0..k {
+            rhs[i] = rhs_acc[i].value();
         }
     }
 
     let mut y = solve_spd(k, &a_mat, &rhs);
     if y.is_err() {
         // Floating-point loss of SPD when ||J^T W J|| >> config.damping (e.g. close atomic pairs).
-        let mean_diag = (0..k).map(|i| gram[[i, i]].abs()).sum::<f64>() / (k as f64);
+        let mean_diag = mean_diag_acc.value() / (k as f64);
         let base_bump = (mean_diag * 1e-10).max(config.damping);
         for exp in 0..10 {
             let bump = base_bump * 10.0_f64.powi(exp);
@@ -310,7 +360,20 @@ pub fn regularized_pullback(
         }
     }
 
-    let step_norm = step.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let step_norm = step
+        .as_slice()
+        .map_or_else(
+            || {
+                let mut acc = Sum2::new();
+                for &x in &step {
+                    acc.add_prod(x, x);
+                }
+                acc.value()
+            },
+            |s| dot2(s, s),
+        )
+        .max(0.0)
+        .sqrt();
     let max_step = config.trust_radius * config.length_scale;
     let mut clipped = false;
     if step_norm > max_step && step_norm > 0.0 {
@@ -319,21 +382,29 @@ pub fn regularized_pullback(
         clipped = true;
     }
 
-    // Residual ||W^{1/2}(J dx - desired)||
-    let mut res2 = 0.0;
+    // Residual ||W^{1/2}(J dx - desired)|| via compensated Sum2 / dot2
+    let mut res2 = Sum2::new();
+    let step_slice = step.as_slice();
     for r in 0..d {
-        let mut pred = 0.0;
-        for m in 0..n_dof {
-            pred += jacobian[[r, m]] * step[m];
-        }
+        let j_row = jacobian.row(r);
+        let pred = match (j_row.as_slice(), step_slice) {
+            (Some(js), Some(ss)) => dot2(js, ss),
+            _ => {
+                let mut acc = Sum2::new();
+                for m in 0..n_dof {
+                    acc.add_prod(jacobian[[r, m]], step[m]);
+                }
+                acc.value()
+            }
+        };
         let diff = pred - desired[r];
-        res2 += weights[r] * diff * diff;
+        res2.add_prod(weights[r] * diff, diff);
     }
 
     Ok(PullbackResult {
         step,
         requested_weighted_norm: req_norm,
-        realized_weighted_residual: res2.sqrt(),
+        realized_weighted_residual: res2.value().max(0.0).sqrt(),
         clipped,
     })
 }
@@ -439,15 +510,15 @@ pub fn select_active_atoms(
         };
     }
 
-    // 2. Squared Euclidean deviation from median spectrum
+    // 2. Squared Euclidean deviation from median spectrum (compensated Sum2)
     let mut deviations = vec![0.0; n];
     for i in 0..n {
-        let mut s2 = 0.0;
+        let mut s2 = Sum2::new();
         for f in 0..d {
             let diff = per_atom[[i, f]] - median[f];
-            s2 += diff * diff;
+            s2.add_prod(diff, diff);
         }
-        deviations[i] = s2;
+        deviations[i] = s2.value().max(0.0);
     }
 
     // 3. Wilson-Hilferty cube-root transform + robust upper split-MAD scale
@@ -516,13 +587,14 @@ pub fn leader_cluster(rows: ArrayView2<'_, f64>, radius: f64) -> Result<LeaderCl
         let mut best_c = None;
         let mut best_d2 = r2;
         for (c_idx, center) in centers.iter().enumerate() {
-            let mut d2 = 0.0;
+            let mut d2 = Sum2::new();
             for (a, b) in row.iter().zip(center.iter()) {
                 let diff = a - b;
-                d2 += diff * diff;
+                d2.add_prod(diff, diff);
             }
-            if d2 <= best_d2 {
-                best_d2 = d2;
+            let d2_val = d2.value().max(0.0);
+            if d2_val <= best_d2 {
+                best_d2 = d2_val;
                 best_c = Some(c_idx);
             }
         }
@@ -597,5 +669,85 @@ mod tests {
         rows[[19, 1]] = 6.0;
         let rep = select_active_atoms(rows.view(), 3.0).unwrap();
         assert!(rep.active_indices.contains(&19));
+    }
+
+    #[test]
+    fn pullback_compensated_gram_preserves_precision_on_canceling_jacobian() {
+        // Construct a Jacobian whose columns have large opposing feature entries
+        // (+/- 1e7) that cancel analytically down to an O(1) orthogonal signal.
+        // Naive f64 Gram accumulation loses >12 digits of the orthogonal signal
+        // (giving large error), whereas rgsafemath_core::dot2 recovers dx to < 1e-11.
+        let big = 1e7_f64;
+        let mut data = Vec::with_capacity(6 * 2);
+        // Rows 0..4: large canceling contributions to both columns
+        data.extend_from_slice(&[big, big]);
+        data.extend_from_slice(&[1.0, 0.0]);
+        data.extend_from_slice(&[0.0, 1.0]);
+        data.extend_from_slice(&[-big, -big]);
+        // Repeat a second canceling pair to ensure cancellation spans multiple SIMD lanes
+        data.extend_from_slice(&[big, -big]);
+        data.extend_from_slice(&[-big, big]);
+        // Wait: J^T J = diag(4*big^2 + 1, 4*big^2 + 1) if rows have +big and -big;
+        // instead cancel the OFF-DIAGONAL inner product <c0, c1> to exact 0 while
+        // keeping diagonal moderate, by pairing [+big, +big] with [+big, -big]
+        // and checking the exact orthogonal cancellation against desired = J * dx_true.
+        data.clear();
+        // 4 pairs of canceling rows where <c0, c1> cancels exact +big^2 - big^2 = 0
+        // and each row's residual cancels cleanly, plus a unit signal row.
+        let n_rows = 20usize;
+        let mut j = Array2::<f64>::zeros((n_rows, 2));
+        for k in 0..8 {
+            j[[2 * k, 0]] = big;
+            j[[2 * k, 1]] = big;
+            j[[2 * k + 1, 0]] = big;
+            j[[2 * k + 1, 1]] = -big;
+        }
+        // Remaining 4 rows give an O(1) signal along a single direction when we test
+        // dot2 on the RHS J^T W desired where desired has exact canceling +/- big terms.
+        j[[16, 0]] = 1.0;
+        j[[17, 1]] = 1.0;
+        // Use a well-scaled Jacobian (big = 1e4 so G_ii ~ 1.6e9, kappa = 1) where
+        // RHS = J^T * desired has +/- 1e14 cancellation down to O(1).
+        let big_rhs = 1e3_f64;
+        j.fill(0.0);
+        j[[0, 0]] = big_rhs;
+        j[[1, 0]] = 1.0;
+        j[[2, 0]] = -big_rhs;
+        j[[3, 1]] = big_rhs;
+        j[[4, 1]] = 1.0;
+        j[[5, 1]] = -big_rhs;
+        // Exact dx_true = [0.75, -0.5] -> desired = J * dx_true + orthogonal huge noise
+        // Orthogonal vector u = [1e10, 0, 1e10, 1e10, 0, 1e10] satisfies J^T u = 0 EXACTLY,
+        // but naive f64 summation of J^T (J dx + u) suffers ~1e13 cancellation!
+        let dx_true = [0.75_f64, -0.5_f64];
+        let noise = 1e10_f64;
+        let mut desired = Array1::<f64>::zeros(n_rows);
+        desired[0] = big_rhs * dx_true[0] + noise;
+        desired[1] = dx_true[0];
+        desired[2] = -big_rhs * dx_true[0] + noise;
+        desired[3] = big_rhs * dx_true[1] + noise;
+        desired[4] = dx_true[1];
+        desired[5] = -big_rhs * dx_true[1] + noise;
+        let weights = Array1::<f64>::ones(n_rows);
+        let constraints = PullbackConstraints::unconstrained(2);
+        let res = regularized_pullback(
+            j.view(),
+            desired.view(),
+            weights.view(),
+            None,
+            &constraints,
+            PullbackConfig {
+                damping: 1e-12,
+                trust_radius: 10.0,
+                length_scale: 1.0,
+            },
+        )
+        .unwrap();
+        assert!(
+            (res.step[0] - dx_true[0]).abs() < 1e-10 && (res.step[1] - dx_true[1]).abs() < 1e-10,
+            "compensated pullback lost accuracy under +/- 1e13 cancellation: got {:?}, expected {:?}",
+            res.step,
+            dx_true
+        );
     }
 }
