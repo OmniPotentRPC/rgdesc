@@ -191,12 +191,12 @@ impl SteinhardtDescriptor {
         for i in 0..n {
             for (li, &l) in self.config.l_values.iter().enumerate() {
                 let pref = 4.0 * PI / (2 * l + 1) as f64;
-                let mut sum2 = 0.0;
+                let mut sum2_acc = rgsafemath_core::Sum2::new();
                 for m in -(l as isize)..=(l as isize) {
                     let v = eff_lm[i][lm_index(l, m)];
-                    sum2 += v * v;
+                    sum2_acc.add_prod(v, v);
                 }
-                let q_val = (pref * sum2 + self.config.norm_eps).sqrt();
+                let q_val = (pref * sum2_acc.value() + self.config.norm_eps).sqrt();
                 features[[i, li]] = q_val;
 
                 if need_grad && !self.config.averaged_qbar && w_sum[i] > 1e-15 {
