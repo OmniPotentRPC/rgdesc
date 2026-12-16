@@ -2,7 +2,7 @@
 name = "rgdesc-python"
 version = "0.1.1"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 license = "MIT"
 authors = ["Rohit Goswami <rgoswami@ieee.org>"]
 repository = "https://github.com/OmniPotentRPC/rgdesc"

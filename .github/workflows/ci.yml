@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        rust: ["1.88.0", "stable"]
+        rust: ["1.89.0", "stable"]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -60,6 +60,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y capnproto
       - name: Build wheel and run pytest
         run: |
+          python -m venv .venv
+          . .venv/bin/activate
           pip install maturin numpy pytest
           maturin develop --release
           pytest -q tests/python/test_rgdesc.py
