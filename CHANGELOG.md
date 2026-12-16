@@ -2,6 +2,18 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
+## [0.1.2] - 2026-12-16
+
+### Changed
+
+- Accumulate constrained pullback Gram products, descriptor analysis reductions, and Steinhardt $Q_\ell$ norms with `rgsafemath-core` 0.2.0 compensated `dot2`/`Sum2` arithmetic.
+- Align workspace and Python binding MSRV to Rust 1.89 and pin `rgsafemath-core` 0.2.0 by release commit.
+
+### Fixed
+
+- Add adaptive diagonal jitter fallback in `regularized_pullback` Cholesky solves for rank-deficient Jacobian blocks.
+- Activate a Python virtual environment before `maturin develop` in GitHub Actions CI.
+
 ## [0.1.1] - 2026-12-14
 
 ### Fixed
