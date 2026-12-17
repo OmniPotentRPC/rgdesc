@@ -29,7 +29,7 @@ linkcell.workspace = true
 thiserror.workspace = true
 sha2.workspace = true
 libm.workspace = true
-rgsafemath-core = { version = "=0.2.0", git = "https://github.com/OmniPotentRPC/rgsafemath", rev = "b802d5faa0fb21e4601ab55af861578a2f262695" }
+rgsafemath-core = "=0.6.0"
 serde.workspace = true
 serde_json.workspace = true
 faer = { workspace = true, optional = true }

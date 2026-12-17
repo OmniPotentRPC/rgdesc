@@ -21,8 +21,8 @@ pub mod traits;
 
 pub use ace::{ace_triples, AceConfig, AceDescriptor};
 pub use analysis::{
-    leader_cluster, regularized_pullback, select_active_atoms, solve_spd, ActiveAtomReport,
-    LeaderClustering, PullbackConfig, PullbackConstraints, PullbackResult,
+    leader_cluster, oas_shrinkage, regularized_pullback, select_active_atoms, solve_spd,
+    ActiveAtomReport, LeaderClustering, PullbackConfig, PullbackConstraints, PullbackResult,
 };
 pub use error::DescError;
 pub use neighbors::{

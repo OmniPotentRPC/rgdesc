@@ -10,21 +10,62 @@ use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
 use rgsafemath_core::{Sum2, dot2};
 use serde::{Deserialize, Serialize};
 
-const CONSTRAINT_EPS: f64 = 1e-12;
+/// Orthogonality threshold `sqrt(f64::EPSILON) ~ 1.49e-8` (half the binary64
+/// significand digits) for modified Gram-Schmidt constraint nullspace construction.
+const CONSTRAINT_EPS: f64 = 1.490_116_119_384_765_6e-8;
+/// Exact normal-distribution consistency factor `1 / Phi^{-1}(3/4)` for MAD.
+const NORMAL_MAD_SCALE: f64 = 1.482_602_218_505_602;
 /// Crossover below which the normal-equations Gram matrix \(J_Z^T W J_Z\) is
 /// formed with 106-bit SIMD compensated `rgsafemath_core::dot2` instead of
 /// Strassen/faer GEMM, avoiding catastrophic cancellation on stiff Jacobians.
 const COMPENSATED_GRAM_MAX_K: usize = 128;
 
+/// Closed-form Oracle Approximating Shrinkage (OAS) coefficient
+/// \(\rho_{\mathrm{OAS}} \in [\varepsilon_{\mathrm{mach}}, 1]\)
+/// (Chen, Wiesel, Eldar, and Hero, *IEEE Trans. Signal Process.* 58(10),
+/// 5016--5029, 2010, Eq. (23)).
+pub fn oas_shrinkage(tr_a: f64, tr_a2: f64, k: usize, n_samples: usize) -> f64 {
+    if k <= 1 || !(tr_a.is_finite() && tr_a > f64::EPSILON) || !tr_a2.is_finite() {
+        return 1.0;
+    }
+    let kf = k as f64;
+    let nf = (n_samples.max(1)) as f64;
+    let iso = (tr_a * tr_a) / kf;
+    let excess = tr_a2 - iso;
+    if !(excess.is_finite() && excess > f64::EPSILON * iso) {
+        return 1.0;
+    }
+    let num = (1.0 - 2.0 / kf) * tr_a2 + tr_a * tr_a;
+    let den = (nf + 1.0 - 2.0 / kf) * excess;
+    if !(den.is_finite() && den > 0.0) {
+        return 1.0;
+    }
+    (num / den).clamp(f64::EPSILON, 1.0)
+}
+
 /// Numerical parameters for one constrained regularized pullback.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PullbackConfig {
-    /// Positive Tikhonov damping parameter \(\lambda\).
+    /// Tikhonov damping parameter \(\lambda \ge 0\).
+    /// Setting `damping == 0.0` selects parameter-free closed-form Oracle
+    /// Approximating Shrinkage (OAS; Chen et al., 2010, Eq. 23) over the
+    /// constrained subspace \(Z\).
     pub damping: f64,
     /// Largest accepted dimensionless step norm `||dx|| / length_scale`.
     pub trust_radius: f64,
     /// Canonical length scale (e.g. `1.0` Angstrom).
     pub length_scale: f64,
+}
+
+impl PullbackConfig {
+    /// Construct a parameter-free OAS-regularized pullback configuration.
+    pub fn oas(trust_radius: f64, length_scale: f64) -> Self {
+        Self {
+            damping: 0.0,
+            trust_radius,
+            length_scale,
+        }
+    }
 }
 
 impl Default for PullbackConfig {
@@ -94,9 +135,9 @@ pub fn regularized_pullback(
             got: constraints.frozen_coordinates.len(),
         });
     }
-    if !config.damping.is_finite() || config.damping <= 0.0 {
+    if !config.damping.is_finite() || config.damping < 0.0 {
         return Err(DescError::InvalidConfig(
-            "pullback damping must be finite and positive".into(),
+            "pullback damping must be finite and non-negative".into(),
         ));
     }
     if !config.trust_radius.is_finite() || config.trust_radius < 0.0 {
@@ -264,13 +305,14 @@ pub fn regularized_pullback(
         }
     }
 
-    // Normal equations: A = J_z^T W J_z + lambda I_k, rhs = J_z^T W desired.
+    // Normal equations: A = J_z^T W J_z + lambda_eff I_k, rhs = J_z^T W desired.
     // Below `COMPENSATED_GRAM_MAX_K`, form the symmetric Gram matrix and RHS with
     // 106-bit SIMD compensated `rgsafemath_core::dot2` to prevent catastrophic
     // cancellation in normal equations on stiff molecular/surface Jacobians.
     let mut a_mat = vec![0.0; k * k];
     let mut rhs = vec![0.0; k];
-    let mut mean_diag_acc = Sum2::new();
+    let mut tr_a_acc = Sum2::new();
+    let mut tr_a2_acc = Sum2::new();
     if k <= COMPENSATED_GRAM_MAX_K {
         let mut wj_cols = vec![0.0_f64; k * d];
         let mut sqrt_w = vec![0.0_f64; d];
@@ -288,13 +330,15 @@ pub fn regularized_pullback(
         }
         for i in 0..k {
             let ci = &wj_cols[i * d..(i + 1) * d];
-            let diag = dot2(ci, ci);
-            mean_diag_acc.add(diag.abs());
-            a_mat[i * k + i] = diag + config.damping;
+            let diag = dot2(ci, ci).max(0.0);
+            tr_a_acc.add(diag);
+            tr_a2_acc.add_prod(diag, diag);
+            a_mat[i * k + i] = diag;
             rhs[i] = dot2(ci, &w_dp_sqrt);
             for j in (i + 1)..k {
                 let cj = &wj_cols[j * d..(j + 1) * d];
                 let g = dot2(ci, cj);
+                tr_a2_acc.add_prod(2.0 * g, g);
                 a_mat[i * k + j] = g;
                 a_mat[j * k + i] = g;
             }
@@ -307,11 +351,16 @@ pub fn regularized_pullback(
             crate::fast_gemm::MatmulBackend::default(),
         )?;
         for i in 0..k {
-            mean_diag_acc.add(gram[[i, i]].abs());
-            for j in 0..k {
-                a_mat[i * k + j] = gram[[i, j]];
+            let diag = gram[[i, i]].max(0.0);
+            tr_a_acc.add(diag);
+            tr_a2_acc.add_prod(diag, diag);
+            a_mat[i * k + i] = diag;
+            for j in (i + 1)..k {
+                let g = 0.5 * (gram[[i, j]] + gram[[j, i]]);
+                tr_a2_acc.add_prod(2.0 * g, g);
+                a_mat[i * k + j] = g;
+                a_mat[j * k + i] = g;
             }
-            a_mat[i * k + i] += config.damping;
         }
         let mut rhs_acc = vec![Sum2::new(); k];
         for r in 0..d {
@@ -325,11 +374,41 @@ pub fn regularized_pullback(
         }
     }
 
+    let tr_a = tr_a_acc.value().max(0.0);
+    let tr_a2 = tr_a2_acc.value().max(0.0);
+    let mean_diag = tr_a / (k as f64);
+    let eff_damping = if config.damping == 0.0 {
+        let row_thresh = f64::EPSILON * mean_diag.max(f64::EPSILON);
+        let mut active_rows = 0usize;
+        for r in 0..d {
+            let mut rn2 = 0.0_f64;
+            let wr = weights[r];
+            for col in 0..k {
+                let v = jz[[r, col]];
+                rn2 += wr * v * v;
+            }
+            if rn2 > row_thresh {
+                active_rows += 1;
+            }
+        }
+        let rho = oas_shrinkage(tr_a, tr_a2, k, active_rows);
+        let ratio = if rho >= 1.0 - f64::EPSILON {
+            1.0
+        } else {
+            rho / (1.0 - rho)
+        };
+        (ratio * mean_diag).max(f64::EPSILON)
+    } else {
+        config.damping
+    };
+    for i in 0..k {
+        a_mat[i * k + i] += eff_damping;
+    }
+
     let mut y = solve_spd(k, &a_mat, &rhs);
     if y.is_err() {
-        // Floating-point loss of SPD when ||J^T W J|| >> config.damping (e.g. close atomic pairs).
-        let mean_diag = mean_diag_acc.value() / (k as f64);
-        let base_bump = (mean_diag * 1e-10).max(config.damping);
+        // Floating-point loss of SPD when ||J^T W J|| >> eff_damping (e.g. close atomic pairs).
+        let base_bump = (mean_diag * f64::EPSILON.sqrt()).max(eff_damping);
         for exp in 0..10 {
             let bump = base_bump * 10.0_f64.powi(exp);
             let mut retry = a_mat.clone();
@@ -542,7 +621,7 @@ pub fn select_active_atoms(
     } else {
         0.5 * (upper_devs[upper_devs.len() / 2 - 1] + upper_devs[upper_devs.len() / 2])
     };
-    let scale = (1.4826 * upper_mad).max(1e-12);
+    let scale = (NORMAL_MAD_SCALE * upper_mad).max(f64::EPSILON);
 
     let mut robust_z = vec![0.0; n];
     let mut active_indices = Vec::new();
@@ -749,5 +828,49 @@ mod tests {
             res.step,
             dx_true
         );
+    }
+
+    #[test]
+    fn pullback_oas_zero_damping_is_scale_invariant_and_finite() {
+        // Rank-deficient 3x4 Jacobian scaled by 1.0 vs 1e3: OAS pullback (damping == 0.0)
+        // must remain SPD, finite, and invariant under uniform rescaling of (J, desired).
+        let j = Array2::from_shape_vec(
+            (3, 4),
+            vec![
+                1.0, 0.2, 0.0, 0.0,
+                0.0, 0.8, -0.3, 0.0,
+                0.5, 0.5, -0.15, 0.0,
+            ],
+        )
+        .unwrap();
+        let desired = Array1::from_vec(vec![0.1, -0.05, 0.025]);
+        let weights = Array1::ones(3);
+        let constraints = PullbackConstraints::unconstrained(4);
+        let cfg = PullbackConfig::oas(10.0, 1.0);
+
+        let r1 = regularized_pullback(j.view(), desired.view(), weights.view(), None, &constraints, cfg)
+            .unwrap();
+        let j_scaled = &j * 1e3;
+        let d_scaled = &desired * 1e3;
+        let r2 = regularized_pullback(
+            j_scaled.view(),
+            d_scaled.view(),
+            weights.view(),
+            None,
+            &constraints,
+            cfg,
+        )
+        .unwrap();
+
+        assert!(r1.step.iter().all(|v| v.is_finite()));
+        assert_eq!(r1.step[3], 0.0);
+        for i in 0..4 {
+            assert!(
+                (r1.step[i] - r2.step[i]).abs() < 1e-12,
+                "OAS pullback not scale-invariant at {i}: {} vs {}",
+                r1.step[i],
+                r2.step[i]
+            );
+        }
     }
 }
