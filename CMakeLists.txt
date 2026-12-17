@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(
     rgdesc
-    VERSION 0.1.0
+    VERSION 0.1.3
     DESCRIPTION "Differentiable atomistic structural descriptors and analytic Jacobians"
     HOMEPAGE_URL "https://github.com/OmniPotentRPC/rgdesc"
     LANGUAGES C CXX

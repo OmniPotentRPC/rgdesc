@@ -2,6 +2,19 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
+## [0.1.3] - 2026-12-17
+
+### Added
+
+- Parameter-free Oracle Approximating Shrinkage (`oas_shrinkage` and `PullbackConfig::oas`, selected when `damping == 0.0`) in `regularized_pullback`.
+- OmniPotentRPC brand identity (`branding/logo/`), favicons, OpenGraph card (`og-card.png`), structured JSON-LD metadata, and Shibuya theme hero polish for `https://rgdesc.rgoswami.me`.
+
+### Changed
+
+- Upgrade `rgsafemath-core` to crates.io release `=0.6.0` (removing the git pin so `cargo publish` resolves cleanly from the registry).
+- Replace hard-coded numerical tolerances in `analysis.rs` with IEEE-754 `f64::EPSILON`-derived bounds and the exact normal MAD consistency factor (`1 / Phi^{-1}(3/4)`).
+- Align `CMakeLists.txt`, `CITATION.cff`, `include/rgdesc_version.h`, and `python/rgdesc/__init__.py` version metadata with workspace release `0.1.3`.
+
 ## [0.1.2] - 2026-12-16
 
 ### Changed

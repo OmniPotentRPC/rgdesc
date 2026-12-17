@@ -10,7 +10,7 @@ import numpy as np
 from . import _rgdesc
 from ._rgdesc import PyPlan
 
-__version__ = "0.1.0"
+__version__ = "0.1.3"
 
 __all__ = [
     "__version__",

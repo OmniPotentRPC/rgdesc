@@ -12,6 +12,6 @@
 #define RGDESC_ABI_MINOR 0u
 
 /** Semantic package version string. */
-#define RGDESC_VERSION_STRING "0.1.2"
+#define RGDESC_VERSION_STRING "0.1.3"
 
 #endif /* RGDESC_VERSION_H */
