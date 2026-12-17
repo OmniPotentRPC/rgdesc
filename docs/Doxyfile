@@ -4,7 +4,7 @@
 #   doxygen Doxyfile
 
 PROJECT_NAME           = "rgdesc"
-PROJECT_NUMBER         = "0.1.0"
+PROJECT_NUMBER         = "0.1.2"
 PROJECT_BRIEF          = "Differentiable atomistic structural descriptors and analytic Jacobians (C ABI v1.0 and C++20)"
 
 OUTPUT_DIRECTORY       = "_build/doxygen"

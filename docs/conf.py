@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import os
+import tomllib
 from pathlib import Path
+
+_DOCS_DIR = Path(__file__).resolve().parent
+_REPO_ROOT = _DOCS_DIR.parent
+_CARGO = tomllib.loads((_REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+_VERSION = _CARGO["workspace"]["package"]["version"]
 
 project = "rgdesc"
 copyright = "2026, Rohit Goswami"
 author = "Rohit Goswami"
-version = "0.1.0"
-release = "0.1.0"
+version = _VERSION
+release = _VERSION
 
 extensions = [
     "sphinx.ext.intersphinx",
@@ -55,9 +61,6 @@ try:
     extensions.append("sphinx_sitemap")
 except ImportError:
     pass
-
-_DOCS_DIR = Path(__file__).resolve().parent
-_REPO_ROOT = _DOCS_DIR.parent
 
 templates_path = ["_templates"]
 exclude_patterns = [

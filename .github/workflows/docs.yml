@@ -5,6 +5,10 @@ on:
     branches: [main, develop]
   workflow_dispatch:
 
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
 permissions:
   contents: read
   pages: write
@@ -16,19 +20,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v6
       - name: Install doc tools
         run: |
-          sudo apt-get update && sudo apt-get install -y doxygen capnproto emacs-nox
-          pip install -r docs/requirements.txt
-      - name: Build Doxygen + Rustdoc + Sphinx
+          sudo apt-get update && sudo apt-get install -y doxygen graphviz capnproto emacs-nox
+          uv venv --python 3.12
+          uv pip install -r docs/requirements.txt
+      - name: Build Doxygen + FORD + Rustdoc + Org->RST->Sphinx (Shibuya)
         run: |
+          export PATH="$PWD/.venv/bin:$PATH"
           (cd docs && mkdir -p _build/doxygen && doxygen Doxyfile)
+          (cd docs && ford ford.md)
           cargo doc --workspace --no-deps
           emacs --batch -l docs/export.el
           sphinx-build -b html -c docs docs/source docs/_build/html
+          mkdir -p docs/_build/html/rustdoc docs/_build/html/c-api docs/_build/html/fortran
+          cp -r target/doc/* docs/_build/html/rustdoc/
+          cp -r docs/_build/doxygen/html/* docs/_build/html/c-api/
+          cp -r docs/_build/ford/* docs/_build/html/fortran/
+      - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs/_build/html
