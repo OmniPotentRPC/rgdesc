@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from importlib.metadata import version as pkg_version
 import json
 import math
 
@@ -69,7 +70,7 @@ def _central_fd_jacobian(
 
 
 def test_version_and_enzyme_flag() -> None:
-    assert rgdesc.__version__ == "0.1.0"
+    assert rgdesc.__version__ == pkg_version("rgdesc")
     assert isinstance(is_enzyme_enabled(), bool)
 
 
