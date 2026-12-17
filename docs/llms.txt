@@ -1,6 +1,6 @@
 # rgdesc
 
-> Pure-Rust differentiable atomistic structural descriptors (SOAP, ACE nu=3, inverse-distance, Morse, pair-angular-chiral, smooth Steinhardt ql/qbar) with analytic Jacobians, JVP/VJP, constrained pullback, Strassen-Winograd fast GEMM, optional LLVM Enzyme AD, and C/C++/Fortran/Python bindings.
+> Pure-Rust differentiable atomistic structural descriptors (SOAP, ACE nu=3, inverse-distance, Morse, pair-angular-chiral, smooth Steinhardt ql/qbar) with analytic Jacobians, JVP/VJP, parameter-free OAS/Tikhonov constrained pullback (`PullbackConfig::oas`, `oas_shrinkage`), `rgsafemath-core 0.6.0` compensated Gram assembly, Strassen-Winograd fast GEMM, optional LLVM Enzyme AD, and C/C++/Fortran/Python bindings.
 
 ## Core Crates
 - `rgdesc-core`: Pure-Rust descriptors, PBC via `minimage` + `linkcell`, `fast_gemm`, optional `enzyme` AD.

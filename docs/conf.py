@@ -62,7 +62,7 @@ try:
 except ImportError:
     pass
 
-templates_path = ["_templates"]
+templates_path = ["source/_templates"]
 exclude_patterns = [
     "_build",
     "Thumbs.db",
@@ -103,6 +103,7 @@ intersphinx_mapping = {
     "numpy": ("https://numpy.org/doc/stable", None),
     "rgpot": ("https://rgpot.rgoswami.me", None),
     "rgsaddle": ("https://rgsaddle.rgoswami.me", None),
+    "rgsafemath": ("https://rgsafemath.rgoswami.me", None),
     "eon": ("https://eondocs.org", None),
 }
 
@@ -112,12 +113,21 @@ html_title = "rgdesc"
 html_baseurl = "https://rgdesc.rgoswami.me/"
 sitemap_url_scheme = "{link}"
 
-html_static_path = ["_static"] if (_DOCS_DIR / "_static").exists() else []
+html_static_path = ["source/_static"]
+html_css_files = ["custom.css"]
+html_favicon = "source/_static/favicon.svg"
 html_extra_path = [
     str(p)
     for p in (_DOCS_DIR / "robots.txt", _DOCS_DIR / "llms.txt", _DOCS_DIR / "llms-full.txt")
     if p.exists()
 ]
+
+_DEFAULT_DESCRIPTION = (
+    "rgdesc: Pure-Rust differentiable atomistic structural descriptors (SOAP, ACE, "
+    "Morse-pair, Steinhardt) with exact analytic Jacobians, sparse support blocks, "
+    "JVP/VJP operators, and constrained OAS/Tikhonov Riemannian pullback across "
+    "Rust, C, C++20, Fortran, and Python."
+)
 
 html_context = {
     "source_type": "github",
@@ -128,6 +138,8 @@ html_context = {
 }
 
 html_theme_options = {
+    "light_logo": "_static/nav-logo-light.svg",
+    "dark_logo": "_static/nav-logo-dark.svg",
     "accent_color": "gold",
     "color_mode": "dark",
     "dark_code": True,
@@ -165,6 +177,11 @@ html_theme_options = {
             "title": "Ecosystem",
             "children": [
                 {
+                    "title": "rgsafemath",
+                    "url": "https://rgsafemath.rgoswami.me",
+                    "summary": "Certified compensated reductions, dd64 arithmetic, and Ozaki GEMM",
+                },
+                {
                     "title": "rgsaddle",
                     "url": "https://rgsaddle.rgoswami.me",
                     "summary": "Band, minimum-mode, and IRC saddle sessions over rgmin",
@@ -172,7 +189,12 @@ html_theme_options = {
                 {
                     "title": "rgmin",
                     "url": "https://rgmin.rgoswami.me",
-                    "summary": "Local first-order minimization over eindir objectives",
+                    "summary": "Local Euclidean and Riemannian optimization over eindir objectives",
+                },
+                {
+                    "title": "GPRidge",
+                    "url": "https://gpridge.rgoswami.me",
+                    "summary": "Gaussian-process surrogate acceleration for saddle search",
                 },
                 {
                     "title": "rgpot",
@@ -199,6 +221,16 @@ html_theme_options = {
                     "url": "https://docs.rs/linkcell",
                     "summary": "Periodic linked-cell cutoff and k-nearest neighbour search",
                 },
+                {
+                    "title": "chemparseplot",
+                    "url": "https://chemparseplot.rgoswami.me",
+                    "summary": "Publication-grade potential-energy and descriptor plotting",
+                },
+                {
+                    "title": "Research Portal",
+                    "url": "https://research.rgoswami.me",
+                    "summary": "Publications, open-source software, and research notes",
+                },
             ],
         },
     ],
@@ -222,6 +254,16 @@ linkcheck_ignore = [
 ]
 
 
+def _inject_seo_context(app, pagename, templatename, context, doctree) -> None:
+    """Populate canonical URL, meta description, and Org edit links per page."""
+    canonical = f"{html_baseurl}{'' if pagename == 'index' else pagename + '.html'}"
+    context["rgdesc_canonical_url"] = canonical
+    context["rgdesc_description"] = _DEFAULT_DESCRIPTION
+    org_file = _DOCS_DIR / "orgmode" / f"{pagename}.org"
+    if org_file.exists():
+        context["page_source_suffix"] = ".org"
+
+
 def _sync_llms_files(app, exception) -> None:
     """Ensure llms.txt and llms-full.txt are present in the built HTML root."""
     if exception is not None or app.builder.format != "html":
@@ -236,4 +278,5 @@ def _sync_llms_files(app, exception) -> None:
 
 
 def setup(app) -> None:
+    app.connect("html-page-context", _inject_seo_context)
     app.connect("build-finished", _sync_llms_files)

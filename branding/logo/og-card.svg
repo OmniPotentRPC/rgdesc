@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none" role="img" aria-labelledby="rgdOgTitle">
+  <title id="rgdOgTitle">rgdesc -- Differentiable Atomistic Structural Descriptors</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="630" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0D0C18"/>
+      <stop offset="55%" stop-color="#171534"/>
+      <stop offset="100%" stop-color="#0B0B10"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.18" cy="0.18" r="0.65">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.22"/>
+      <stop offset="60%" stop-color="#4338CA" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0D0C18" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <rect width="1200" height="630" fill="url(#glow)"/>
+  <rect x="28" y="28" width="1144" height="574" rx="24" fill="none" stroke="#2F2B5A" stroke-width="1.5"/>
+
+  <!-- Subtle concentric descriptor shells on right -->
+  <g opacity="0.16" stroke="#818CF8" stroke-width="1.2">
+    <circle cx="980" cy="215" r="55"/>
+    <circle cx="980" cy="215" r="105" stroke-dasharray="6 5"/>
+    <circle cx="980" cy="215" r="155"/>
+    <line x1="815" y1="215" x2="1145" y2="215"/>
+    <line x1="980" y1="50" x2="980" y2="380"/>
+  </g>
+
+  <!-- Brand tile mark scaled cleanly -->
+  <g transform="translate(74, 76) scale(1.45)">
+    <rect x="8" y="8" width="80" height="80" rx="18" fill="#27235C"/>
+    <rect x="15" y="15" width="66" height="66" rx="14" fill="none" stroke="#4F46E5" stroke-width="1.4"/>
+    <circle cx="48" cy="48" r="24.5" stroke="#A5B4FC" stroke-width="1.5" stroke-dasharray="3.2 2.6" opacity="0.88"/>
+    <circle cx="48" cy="48" r="14.5" stroke="#C7D2FE" stroke-width="1.35" opacity="0.92"/>
+    <path d="M48 48 C43.2 38.8 43.2 30.2 48 26.2 C52.8 30.2 52.8 38.8 48 48 Z" fill="#EEF2FF" fill-opacity="0.22" stroke="#EEF2FF" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M48 48 C57.2 43.2 65.8 43.2 69.8 48 C65.8 52.8 57.2 52.8 48 48 Z" fill="#EEF2FF" fill-opacity="0.22" stroke="#EEF2FF" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M48 48 C52.8 57.2 52.8 65.8 48 69.8 C43.2 65.8 43.2 57.2 48 48 Z" fill="#EEF2FF" fill-opacity="0.22" stroke="#EEF2FF" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M48 48 C38.8 52.8 30.2 52.8 26.2 48 C30.2 43.2 38.8 43.2 48 48 Z" fill="#EEF2FF" fill-opacity="0.22" stroke="#EEF2FF" stroke-width="1.5" stroke-linejoin="round"/>
+    <line x1="48" y1="48" x2="32.2" y2="33.8" stroke="#C7D2FE" stroke-width="1.55" stroke-linecap="round"/>
+    <line x1="48" y1="48" x2="65.2" y2="35.6" stroke="#C7D2FE" stroke-width="1.55" stroke-linecap="round"/>
+    <line x1="48" y1="48" x2="36.2" y2="67.2" stroke="#C7D2FE" stroke-width="1.55" stroke-linecap="round"/>
+    <circle cx="32.2" cy="33.8" r="3.4" fill="#EEF2FF" stroke="#27235C" stroke-width="1.1"/>
+    <circle cx="65.2" cy="35.6" r="3.1" fill="#A5B4FC" stroke="#27235C" stroke-width="1.0"/>
+    <circle cx="36.2" cy="67.2" r="3.1" fill="#C7D2FE" stroke="#27235C" stroke-width="1.0"/>
+    <path d="M48 48 Q58.5 52.5 64.5 64.0" stroke="#FBBF24" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+    <path d="M60.2 63.4 L65.3 65.2 L65.6 59.8" stroke="#FBBF24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <circle cx="48" cy="48" r="4.8" fill="#FBBF24" stroke="#27235C" stroke-width="1.5"/>
+    <circle cx="48" cy="48" r="1.7" fill="#FEF3C7"/>
+  </g>
+
+  <text x="236" y="152" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+        font-size="64" font-weight="750" letter-spacing="-1.6"><tspan fill="#FBBF24">rg</tspan><tspan fill="#F8FAFC">desc</tspan></text>
+  <rect x="466" y="108" width="96" height="34" rx="17" fill="#312E81" stroke="#FBBF24" stroke-width="1.2"/>
+  <text x="514" y="131" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+        font-size="16" font-weight="700" fill="#FDE68A">v0.1.3</text>
+
+  <text x="236" y="196" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+        font-size="24" font-weight="600" fill="#C7D2FE">Differentiable Atomistic Structural Descriptors &amp; Pullback</text>
+
+  <text x="86" y="286" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+        font-size="22" font-weight="400" fill="#E2E8F0">Pure-Rust SOAP, ACE, Morse-pair, and Steinhardt descriptors with exact</text>
+  <text x="86" y="320" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+        font-size="22" font-weight="400" fill="#E2E8F0">analytic Jacobians, sparse support blocks, JVP/VJP, and Riemannian pullback.</text>
+
+  <!-- 4 Verified Metric Cards -->
+  <g transform="translate(86, 370)">
+    <rect x="0" y="0" width="242" height="122" rx="14" fill="#1A1838" stroke="#3730A3" stroke-width="1.4"/>
+    <text x="20" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="32" font-weight="700" fill="#FBBF24">3.3e-16</text>
+    <text x="20" y="78" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="600" fill="#F8FAFC">E(3) &amp; Perm Invariance</text>
+    <text x="20" y="100" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#A5B4FC">Machine-precision symmetry</text>
+
+    <rect x="262" y="0" width="242" height="122" rx="14" fill="#1A1838" stroke="#3730A3" stroke-width="1.4"/>
+    <text x="282" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="32" font-weight="700" fill="#FBBF24">3.3e-10</text>
+    <text x="282" y="78" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="600" fill="#F8FAFC">Analytic Jacobian</text>
+    <text x="282" y="100" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#A5B4FC">Worst central-FD agreement</text>
+
+    <rect x="524" y="0" width="242" height="122" rx="14" fill="#1A1838" stroke="#3730A3" stroke-width="1.4"/>
+    <text x="544" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="32" font-weight="700" fill="#FBBF24">1.23x</text>
+    <text x="544" y="78" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="600" fill="#F8FAFC">N=320 SOAP Jac Cost</text>
+    <text x="544" y="100" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#A5B4FC">20.8% sparse support storage</text>
+
+    <rect x="786" y="0" width="242" height="122" rx="14" fill="#1A1838" stroke="#3730A3" stroke-width="1.4"/>
+    <text x="806" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="32" font-weight="700" fill="#FBBF24">5 Langs</text>
+    <text x="806" y="78" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="600" fill="#F8FAFC">Zero-CMake Pure Core</text>
+    <text x="806" y="100" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#A5B4FC">Rust, C, C++20, Fortran, Python</text>
+  </g>
+
+  <text x="86" y="556" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="600" fill="#FCD34D">https://rgdesc.rgoswami.me</text>
+  <text x="1114" y="556" text-anchor="end" font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" fill="#94A3B8">OmniPotentRPC / MIT License</text>
+</svg>

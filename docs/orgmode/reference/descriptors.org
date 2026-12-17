@@ -23,8 +23,8 @@ providing ~schema()~, ~dim_for_system(&sys)~, ~eval(&sys, out)~,
 | Variant         | Formula                                                | Jacobian chain rule                                                      |
 |-----------------+--------------------------------------------------------+--------------------------------------------------------------------------|
 | ~None~          | \(y = x\)                                              | \(J_y = J_x\)                                                            |
-| ~L2Unit~        | \(y = x / \|x\|_2\)                                    | \(J_y = \frac{1}{\|x\|_2}(I - y y^T) J_x\)                               |
-| ~ContractiveL2~ | \(y = x / \sqrt{1 + \|x\|_2^2}\)                       | \(J_y = \frac{1}{\sqrt{1 + \|x\|_2^2}}(I - y y^T) J_x\) (smooth at \(x=0\)) |
+| ~L2Unit~        | \(y = x / \lVert x \rVert_2\)                          | \(J_y = \frac{1}{\lVert x \rVert_2}(I - y y^T) J_x\)                     |
+| ~ContractiveL2~ | \(y = x / \sqrt{1 + \lVert x \rVert_2^2}\)             | \(J_y = \frac{1}{\sqrt{1 + \lVert x \rVert_2^2}}(I - y y^T) J_x\) (smooth at \(x=0\)) |
 
 ** ~CutoffSmoothing~
 

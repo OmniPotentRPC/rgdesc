@@ -5,15 +5,51 @@
 .. raw:: html
 
    <div class="rgdesc-hero">
-     <p class="rgdesc-hero-name"><strong>rgdesc</strong></p>
-     <p class="rgdesc-hero-tagline">Pure-Rust differentiable atomistic structural descriptors, analytic Jacobians, JVP/VJP operators, and constrained Riemannian pullback.</p>
+     <img class="rgdesc-hero-logo rgdesc-hero-logo-light" src="_static/logo-light.svg" alt="rgdesc -- Differentiable Descriptors">
+     <img class="rgdesc-hero-logo rgdesc-hero-logo-dark" src="_static/logo-dark.svg" alt="rgdesc -- Differentiable Descriptors">
+     <p class="rgdesc-hero-lead">Pure-Rust differentiable atomistic structural descriptors, exact analytic Jacobians, sparse environment blocks, matrix-free JVP/VJP operators, and parameter-free OAS Riemannian pullback.</p>
+     <div class="rgdesc-hero-pills">
+       <span>SOAP &amp; ACE (nu=2,3)</span>
+       <span>Exact Analytic Jacobians</span>
+       <span>rgsafemath Compensated Gram</span>
+       <span>Zero CMake / Zero libtorch</span>
+       <span>Rust | C | C++20 | Fortran | Python</span>
+     </div>
+     <div class="rgdesc-hero-actions">
+       <a class="rgdesc-btn rgdesc-btn-primary" href="tutorials/getting_started_rust.html">Get started (Rust)</a>
+       <a class="rgdesc-btn rgdesc-btn-ghost" href="tutorials/getting_started_python.html">Python / NumPy / ASE</a>
+       <a class="rgdesc-btn rgdesc-btn-ghost" href="howto/descriptor_space_neb_and_pullback.html">Riemannian NEB &amp; Pullback</a>
+     </div>
+   </div>
+
+   <div class="rgdesc-metrics">
+     <div class="rgdesc-metric-card">
+       <div class="rgd-metric-value">3.33e-16</div>
+       <div class="rgd-metric-label">E(3) &amp; Perm Invariance</div>
+       <div class="rgd-metric-sub">Worst rigid rotation, translation, and atom-index permutation error</div>
+     </div>
+     <div class="rgdesc-metric-card">
+       <div class="rgd-metric-value">3.26e-10</div>
+       <div class="rgd-metric-label">Analytic Jacobian Agreement</div>
+       <div class="rgd-metric-sub">Worst central finite-difference error across SOAP, ACE, Morse, and Steinhardt</div>
+     </div>
+     <div class="rgdesc-metric-card">
+       <div class="rgd-metric-value">1.23x</div>
+       <div class="rgd-metric-label">N=320 SOAP Jacobian Ratio</div>
+       <div class="rgd-metric-sub">476 ms eval+Jacobian vs 387 ms eval-only; 20.8% sparse support storage</div>
+     </div>
+     <div class="rgdesc-metric-card">
+       <div class="rgd-metric-value">5 Langs</div>
+       <div class="rgd-metric-label">Polyglot Zero-String ABI</div>
+       <div class="rgd-metric-sub">Rust, C11, C++20, Fortran 2008, Python with Cap'n Proto wire config</div>
+     </div>
    </div>
 #+end_export
 
 ~rgdesc~ computes rotationally and permutationally invariant atomistic structural
 descriptors together with exact analytic Cartesian derivatives across Rust, C, C++20,
 Fortran, and Python. Its core (~rgdesc-core~) builds with zero CMake and zero
-libtorch dependencies directly on [[https://lode-org.github.io/minimage][minimage]] and [[https://docs.rs/linkcell][linkcell]] for free clusters,
+libtorch dependencies directly on [[https://lode-org.github.io/minimage][minimage]], [[https://docs.rs/linkcell][linkcell]], and [[https://rgsafemath.rgoswami.me][rgsafemath]] for free clusters,
 orthorhombic boxes, general triclinic cells, and mixed periodic/open slab or wire
 geometries.
 
@@ -24,8 +60,8 @@ surrogate training, saddle-point searches, and multi-language runtimes.
 * Install
 
 #+begin_src console
-$ cargo add rgdesc-core                      # Pure-Rust core with faer SIMD backend
-$ cargo add rgdesc-conf                      # INI / TOML / JSON / rgconf adapters
+$ cargo add rgdesc-core                      # Pure-Rust core with faer SIMD + rgsafemath dot2
+$ cargo add rgdesc-conf                      # INI / TOML / JSON / rgconf Cap'n Proto adapters
 $ cargo cinstall --manifest-path crates/rgdesc-capi/Cargo.toml --prefix /usr/local
 $ pip install rgdesc                         # PyO3 abi3-py310 wheels (NumPy + DLPack + ASE)
 #+end_src
@@ -33,7 +69,7 @@ $ pip install rgdesc                         # PyO3 abi3-py310 wheels (NumPy + D
 * First minute
 
 Evaluate a species-resolved SOAP power spectrum, its exact analytic dense Jacobian,
-and a constrained Tikhonov geometry pullback on an HCN molecule:
+and a parameter-free OAS Riemannian geometry pullback on an HCN molecule:
 
 #+begin_src rust
 use ndarray::Array1;
@@ -65,7 +101,7 @@ let pb = regularized_pullback(
     weights.view(),
     None,
     &PullbackConstraints::unconstrained(3 * sys.n_moving()),
-    PullbackConfig::default(),
+    PullbackConfig::oas(0.05, 1.0),
 )?;
 #+end_src
 
