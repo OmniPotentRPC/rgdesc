@@ -1,8 +1,16 @@
 /target
+/crates/rgdesc-python/target
 /build
 /builddir
+/.venv
+/uv.lock
 /docs/_build
 /docs/source/api
+/docs/source/*.rst
+/docs/source/explanation/
+/docs/source/howto/
+/docs/source/reference/
+/docs/source/tutorials/
 /fortran/build
 /.pixi
 /__pycache__

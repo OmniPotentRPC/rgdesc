@@ -404,6 +404,24 @@ def test_pullback_constraints_and_clipping() -> None:
     )
     np.testing.assert_allclose(step_atom_frozen[:3], 0.0, atol=1e-15)
 
+    # Parameter-free OAS ridge (damping == 0.0) is finite and scale-invariant
+    step_oas, res_oas, _ = pullback(
+        jac,
+        desired,
+        remove_translation=True,
+        damping=0.0,
+        trust_radius=10.0,
+    )
+    step_oas_scaled, _, _ = pullback(
+        10.0 * jac,
+        10.0 * desired,
+        remove_translation=True,
+        damping=0.0,
+        trust_radius=10.0,
+    )
+    assert np.all(np.isfinite(step_oas)) and math.isfinite(res_oas)
+    np.testing.assert_allclose(step_oas, step_oas_scaled, rtol=1e-11, atol=1e-11)
+
 
 def test_active_atoms_detection() -> None:
     rng = np.random.default_rng(42)
