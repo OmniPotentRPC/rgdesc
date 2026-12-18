@@ -67,13 +67,46 @@ jobs:
         if: steps.check.outputs.tag != '' && steps.token_check.outputs.has_token == 'false'
       - name: Dry-run package check (untagged dispatch)
         if: steps.check.outputs.tag == ''
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
           cargo package -p rgdesc-core
-          cargo package --no-verify -p rgdesc-conf
-          cargo package --no-verify -p rgdesc-capi
-          cargo package --no-verify -p rgdesc-metatensor
+          echo "Skipping single-crate cargo package for downstream workspace crates (rgdesc-conf, rgdesc-capi, rgdesc-metatensor):"
+          echo "intra-workspace dependency rgdesc-core = \"${VERSION}\" is not yet published on crates.io."
+          echo "Validating workspace manifests, crates.io metadata, and topological publish order..."
+          cargo metadata --no-deps --format-version 1 | python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          meta = json.load(sys.stdin)
+          expected_order = ["rgdesc-core", "rgdesc-conf", "rgdesc-capi", "rgdesc-metatensor"]
+          expected_ver = os.environ["VERSION"]
+          pkgs = {p["name"]: p for p in meta["packages"]}
+          seen = set()
+          for name in expected_order:
+              assert name in pkgs, f"missing workspace package {name}"
+              p = pkgs[name]
+              ver = p["version"]
+              assert ver == expected_ver, f"{name}: version {ver} != {expected_ver}"
+              for field in ("description", "license", "repository", "homepage", "documentation", "readme"):
+                  assert p.get(field), f"{name}: missing crates.io metadata field {field}"
+              readme_path = os.path.join(os.path.dirname(p["manifest_path"]), p["readme"])
+              assert os.path.isfile(readme_path), f"{name}: readme not found at {readme_path}"
+              for dep in p["dependencies"]:
+                  dep_name = dep["name"]
+                  if dep_name in pkgs and dep.get("kind") != "dev":
+                      assert dep_name in seen, f"{name}: depends on {dep_name} out of publish order"
+                      assert dep.get("path"), f"{name}: intra-workspace dep {dep_name} missing path"
+                      dep_req = dep["req"]
+                      assert dep_req.lstrip("^=") == expected_ver, (
+                          f"{name}: dep {dep_name} req {dep_req} != {expected_ver}"
+                      )
+              seen.add(name)
+              print(f"OK manifest: {name} {ver}")
+          PY
       - name: Publish workspace crates in dependency order
         if: steps.check.outputs.tag != ''
         env:
