@@ -2,7 +2,7 @@ project(
     'rgdesc',
     'c',
     'cpp',
-    version: '0.1.3',
+    version: '0.2.0',
     license: 'MIT',
     meson_version: '>=1.1.0',
     default_options: [
@@ -147,9 +147,9 @@ if not meson.is_subproject()
     pkg = import('pkgconfig')
     pkg.generate(
         name: 'rgdesc',
-        description: 'Differentiable atomistic structural descriptors and analytic Jacobians',
+        description: 'Differentiable atomistic structural descriptors, exact 1st/2nd-order derivatives, and Riemannian pullback geometry',
         version: meson.project_version(),
-        url: 'https://github.com/OmniPotentRPC/rgdesc',
+        url: 'https://rgdesc.rgoswami.me',
         libraries: ['-lrgdesc'],
         libraries_private: _pc_priv_libs,
     )

@@ -10,12 +10,13 @@ authors:
 repository-code: "https://github.com/OmniPotentRPC/rgdesc"
 url: "https://rgdesc.rgoswami.me"
 license: MIT
-version: 0.1.3
+version: 0.2.0
 date-released: "2026-12-17"
 keywords:
   - atomistic descriptors
   - SOAP
   - ACE
   - Steinhardt order parameters
+  - Riemannian pullback geometry
   - nudged elastic band
   - computational chemistry
