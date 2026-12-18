@@ -25,7 +25,7 @@ categories = ["science", "mathematics"]
 [workspace.dependencies]
 rgdesc-core = { path = "crates/rgdesc-core", version = "0.2.0" }
 rgdesc-conf = { path = "crates/rgdesc-conf", version = "0.2.0" }
-rgconf = { version = "0.3.0", features = ["capnp-wire"] }
+rgconf = { version = "0.6.0", features = ["capnp-wire"] }
 ndarray = "0.17"
 faer = { version = "0.24.4", default-features = false, features = ["std", "linalg"] }
 minimage = "=0.2.3"
