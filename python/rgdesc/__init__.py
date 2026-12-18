@@ -8,16 +8,19 @@ from typing import Any, Sequence
 import numpy as np
 
 from . import _rgdesc
-from ._rgdesc import PyPlan
+from ._rgdesc import PyPlan, PyPullbackMetric
 
-__version__ = "0.1.3"
+__version__ = "0.2.0"
 
 __all__ = [
     "__version__",
     "DLPackTensor",
     "Plan",
+    "PullbackMetric",
     "PyPlan",
+    "PyPullbackMetric",
     "active_atoms",
+    "certified_weighted_gram",
     "eval_atoms",
     "fast_matmul",
     "from_ase",
@@ -41,6 +44,15 @@ def _as_atomic_numbers(atomic_numbers: Any | None) -> np.ndarray | None:
     if arr.ndim != 1:
         raise ValueError(f"atomic_numbers must be 1D, got shape {arr.shape}")
     return arr
+
+
+def _resolve_atomic_numbers(
+    atomic_numbers: Any | None,
+    species: Any | None,
+) -> np.ndarray | None:
+    if atomic_numbers is not None and species is not None:
+        raise ValueError("pass either atomic_numbers or species, not both")
+    return _as_atomic_numbers(species if atomic_numbers is None else atomic_numbers)
 
 
 def _as_cell(cell: Any | None) -> np.ndarray | None:
@@ -321,8 +333,255 @@ class Plan:
             moving_mask=_as_mask(moving_mask),
         )
 
+    def supports_second_order(self) -> bool:
+        """Return ``True`` if this descriptor implements exact analytic second-order derivatives."""
+        return self._plan.supports_second_order()
+
+    def directional_second_derivative(
+        self,
+        positions: Any,
+        u: Any,
+        v: Any,
+        atomic_numbers: Any | None = None,
+        cell: Any | None = None,
+        pbc: Sequence[bool] | bool | None = None,
+        moving_mask: Any | None = None,
+        *,
+        species: Any | None = None,
+    ) -> np.ndarray:
+        """Evaluate the exact analytic second directional derivative ``D^2 p(x)[u, v]``."""
+        return self._plan.directional_second_derivative(
+            _as_positions(positions),
+            _as_f64_1d(u),
+            _as_f64_1d(v),
+            atomic_numbers=_resolve_atomic_numbers(atomic_numbers, species),
+            cell=_as_cell(cell),
+            pbc=_as_pbc(pbc),
+            moving_mask=_as_mask(moving_mask),
+        )
+
+    def weighted_hessian_vec(
+        self,
+        positions: Any,
+        w: Any,
+        v: Any,
+        atomic_numbers: Any | None = None,
+        cell: Any | None = None,
+        pbc: Sequence[bool] | bool | None = None,
+        moving_mask: Any | None = None,
+        *,
+        species: Any | None = None,
+    ) -> np.ndarray:
+        """Evaluate the exact analytic weighted Hessian-vector product ``(D_v J(x))^T w``."""
+        return self._plan.weighted_hessian_vec(
+            _as_positions(positions),
+            _as_f64_1d(w),
+            _as_f64_1d(v),
+            atomic_numbers=_resolve_atomic_numbers(atomic_numbers, species),
+            cell=_as_cell(cell),
+            pbc=_as_pbc(pbc),
+            moving_mask=_as_mask(moving_mask),
+        )
+
+    def pullback_metric(
+        self,
+        positions: Any,
+        atomic_numbers: Any | None = None,
+        cell: Any | None = None,
+        pbc: Sequence[bool] | bool | None = None,
+        moving_mask: Any | None = None,
+        *,
+        species: Any | None = None,
+        weights: Any | None = None,
+        frozen_mask: Any | None = None,
+        rigid_group_labels: Sequence[int] | None = None,
+        remove_translation: bool = False,
+        damping: float = 0.0,
+        certified_gram: bool = False,
+    ) -> PullbackMetric:
+        """Construct a pre-factored :class:`PullbackMetric` for this plan at ``positions``."""
+        return PullbackMetric(
+            self,
+            positions,
+            atomic_numbers=atomic_numbers,
+            cell=cell,
+            pbc=pbc,
+            moving_mask=moving_mask,
+            species=species,
+            weights=weights,
+            frozen_mask=frozen_mask,
+            rigid_group_labels=rigid_group_labels,
+            remove_translation=remove_translation,
+            damping=damping,
+            certified_gram=certified_gram,
+        )
+
     def __repr__(self) -> str:
         return f"Plan(family={self.family!r}, digest={self.digest_hex()[:12]!r})"
+
+
+class PullbackMetric:
+    """Pre-factored constrained Riemannian pullback metric ``G_lambda`` at configuration ``x``.
+
+    Wraps :class:`PyPullbackMetric` with automatic NumPy coercion and accepts either
+    :class:`Plan` or :class:`PyPlan`. Setting ``damping=0.0`` (default) selects
+    parameter-free closed-form Oracle Approximating Shrinkage (OAS).
+    """
+
+    __slots__ = ("_metric",)
+
+    def __init__(
+        self,
+        plan: Plan | PyPlan,
+        positions: Any,
+        atomic_numbers: Any | None = None,
+        cell: Any | None = None,
+        pbc: Sequence[bool] | bool | None = None,
+        moving_mask: Any | None = None,
+        *,
+        species: Any | None = None,
+        weights: Any | None = None,
+        frozen_mask: Any | None = None,
+        rigid_group_labels: Sequence[int] | None = None,
+        remove_translation: bool = False,
+        damping: float = 0.0,
+        certified_gram: bool = False,
+    ) -> None:
+        if isinstance(plan, Plan):
+            raw_plan = plan._plan
+        elif isinstance(plan, PyPlan):
+            raw_plan = plan
+        else:
+            raise TypeError(f"expected Plan or PyPlan, got {type(plan).__name__}")
+        rigid_list: list[int] | None = None
+        if rigid_group_labels is not None:
+            rigid_list = [int(label) for label in rigid_group_labels]
+            if any(label < 0 for label in rigid_list):
+                raise ValueError("rigid_group_labels must contain non-negative integers")
+        self._metric = PyPullbackMetric(
+            raw_plan,
+            _as_positions(positions),
+            atomic_numbers=_resolve_atomic_numbers(atomic_numbers, species),
+            cell=_as_cell(cell),
+            pbc=_as_pbc(pbc),
+            moving_mask=_as_mask(moving_mask),
+            weights=_as_f64_1d(weights) if weights is not None else None,
+            frozen_mask=_as_mask(frozen_mask),
+            rigid_group_labels=rigid_list,
+            remove_translation=bool(remove_translation),
+            damping=float(damping),
+            certified_gram=bool(certified_gram),
+        )
+
+    @property
+    def dim(self) -> int:
+        return self._metric.dim
+
+    @property
+    def n_dof(self) -> int:
+        return self._metric.n_dof
+
+    @property
+    def free_dim(self) -> int:
+        return self._metric.free_dim
+
+    @property
+    def eff_damping(self) -> float:
+        return self._metric.eff_damping
+
+    @property
+    def oas_rho(self) -> float | None:
+        return self._metric.oas_rho
+
+    @property
+    def trace_gram(self) -> float:
+        return self._metric.trace_gram
+
+    @property
+    def jacobian(self) -> np.ndarray:
+        return self._metric.jacobian
+
+    @property
+    def reduced_jacobian(self) -> np.ndarray:
+        return self._metric.reduced_jacobian
+
+    @property
+    def gram_lambda(self) -> np.ndarray:
+        return self._metric.gram_lambda
+
+    @property
+    def values(self) -> np.ndarray | None:
+        return self._metric.values
+
+    @property
+    def gram_abs_bound(self) -> np.ndarray | None:
+        return self._metric.gram_abs_bound
+
+    def project_horizontal(self, v: Any) -> np.ndarray:
+        """Orthogonally project ``v`` onto the horizontal constraint subspace ``H``."""
+        return self._metric.project_horizontal(_as_f64_1d(v))
+
+    def metric_inner(self, u: Any, v: Any) -> float:
+        """Exact pullback metric inner product ``<u_H, v_H>_{G_lambda}``."""
+        return self._metric.metric_inner(_as_f64_1d(u), _as_f64_1d(v))
+
+    def metric_norm(self, v: Any) -> float:
+        """Overflow-safe pullback metric norm ``||v_H||_{G_lambda}``."""
+        return self._metric.metric_norm(_as_f64_1d(v))
+
+    def riemannian_gradient(self, euc_grad: Any) -> np.ndarray:
+        """Exact constrained Riemannian gradient ``Z G_lambda^{-1} Z^T euc_grad``."""
+        return self._metric.riemannian_gradient(_as_f64_1d(euc_grad))
+
+    def levi_civita_christoffel(self, u: Any, v: Any) -> np.ndarray:
+        """Exact Levi-Civita Christoffel contraction ``Gamma(x)[u_H, v_H]``."""
+        return self._metric.levi_civita_christoffel(_as_f64_1d(u), _as_f64_1d(v))
+
+    def geodesic_retraction(self, v: Any) -> dict[str, Any]:
+        """Exact second-order geodesic retraction ``R_x^{(2)}(v) = x + v_H - 0.5 * Gamma[v_H, v_H]``."""
+        return self._metric.geodesic_retraction(_as_f64_1d(v))
+
+    def parallel_transport(self, step_v: Any, vec_w: Any) -> np.ndarray:
+        """Exact first-order Levi-Civita parallel transport ``w_H - Gamma(x)[step_v_H, vec_w_H]``."""
+        return self._metric.parallel_transport(_as_f64_1d(step_v), _as_f64_1d(vec_w))
+
+    def riemannian_hvp(self, euc_grad: Any, euc_hvp: Any, v: Any) -> np.ndarray:
+        """Exact matrix-free Riemannian Hessian-vector product ``Hess_{G_lambda} E(x)[v_H]``."""
+        return self._metric.riemannian_hvp(
+            _as_f64_1d(euc_grad),
+            _as_f64_1d(euc_hvp),
+            _as_f64_1d(v),
+        )
+
+    def normal_curvature(self, v: Any) -> dict[str, Any]:
+        """Parameter-free directional normal / chart-fold curvature diagnostics along ``v``."""
+        return self._metric.normal_curvature(_as_f64_1d(v))
+
+    def sectional_curvature(self, u: Any, v: Any) -> dict[str, Any]:
+        """Exact intrinsic Riemannian sectional curvature ``K(u, v)`` via the Gauss equation."""
+        return self._metric.sectional_curvature(_as_f64_1d(u), _as_f64_1d(v))
+
+    def curvature_adaptive_retract(self, v: Any) -> dict[str, Any]:
+        """Parameter-free curvature-adaptive second-order geodesic trust-region retraction."""
+        return self._metric.curvature_adaptive_retract(_as_f64_1d(v))
+
+    def metric_orthonormal_basis(self) -> np.ndarray:
+        """Exact ``G_lambda``-orthonormal horizontal basis of shape ``(free_dim, n_dof)``."""
+        return self._metric.metric_orthonormal_basis()
+
+    def ricci_curvature(self, u: Any) -> dict[str, Any]:
+        """Exact intrinsic directional Ricci curvature along ``u_H`` via the contracted Gauss equation."""
+        return self._metric.ricci_curvature(_as_f64_1d(u))
+
+    def scalar_curvature(self) -> dict[str, Any]:
+        """Exact intrinsic Riemannian scalar curvature ``S(x)`` via the Gauss equation."""
+        return self._metric.scalar_curvature()
+
+    def __repr__(self) -> str:
+        return (
+            f"PullbackMetric(dim={self.dim}, n_dof={self.n_dof}, "
+            f"free_dim={self.free_dim}, eff_damping={self.eff_damping:.3e})"
+        )
 
 
 def from_ase(
@@ -419,6 +678,21 @@ def pullback(
         damping=damping,
         trust_radius=trust_radius,
         length_scale=length_scale,
+    )
+
+
+def certified_weighted_gram(
+    jacobian: Any,
+    weights: Any | None = None,
+) -> tuple[np.ndarray, np.ndarray, int]:
+    """Compute ``J.T @ diag(weights) @ J`` via Ozaki Scheme II certified modular arithmetic.
+
+    Returns ``(gram, abs_bound, moduli)`` where ``gram`` and ``abs_bound`` have
+    shape ``(k, k)`` and ``moduli`` is the number of CRT prime moduli used.
+    """
+    return _rgdesc.certified_weighted_gram(
+        _as_f64_2d(jacobian),
+        weights=_as_f64_1d(weights) if weights is not None else None,
     )
 
 

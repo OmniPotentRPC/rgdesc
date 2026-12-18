@@ -232,6 +232,9 @@ typedef struct rgdesc_pullback_config_t {
 /** Opaque precomputed descriptor evaluation plan. */
 typedef struct rgdesc_plan_t rgdesc_plan_t;
 
+/** Opaque pre-factored constrained Riemannian pullback metric handle. */
+typedef struct rgdesc_pullback_metric_t rgdesc_pullback_metric_t;
+
 /** Return default-initialized SOAP configuration matching `rgdesc-core`. */
 static inline rgdesc_soap_config_t rgdesc_soap_config_default(void) {
   rgdesc_soap_config_t cfg;
@@ -525,6 +528,314 @@ rgdesc_status_t rgdesc_eval_dlpack(
     const rgdesc_plan_t *plan,
     const rgdesc_system_t *sys,
     struct DLManagedTensor **out_tensor);
+
+/* ========================================================================= *
+ * Exact Second-Order Differentiation & Levi-Civita Pullback Geometry        *
+ * ========================================================================= */
+
+/**
+ * Return 1 if `plan` implements exact analytic second-order derivatives
+ * (`rgdesc_directional_second_derivative` and `rgdesc_weighted_hessian_vec`),
+ * or 0 otherwise (including if `plan == NULL`).
+ */
+int rgdesc_supports_second_order(const rgdesc_plan_t *plan);
+
+/**
+ * Evaluate the exact analytic second directional derivative
+ * `out[mu] = D^2 p_mu(x)[u, v] = u^T (nabla_x^2 p_mu(x)) v`.
+ *
+ * @param plan    Descriptor plan handle.
+ * @param sys     Atomic system configuration.
+ * @param u       First Cartesian tangent vector `[n_dof]`.
+ * @param v       Second Cartesian tangent vector `[n_dof]`.
+ * @param n_dof   Number of moving Cartesian DOFs (`3 * n_moving`).
+ * @param out     Output descriptor-space second derivative `[out_len]`.
+ * @param out_len Expected descriptor dimension `D`.
+ */
+rgdesc_status_t rgdesc_directional_second_derivative(
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    const double *u,
+    const double *v,
+    size_t n_dof,
+    double *out,
+    size_t out_len);
+
+/**
+ * Evaluate the exact analytic weighted Hessian-vector product (adjoint second derivative)
+ * `out = (D_v J(x))^T w = sum_{mu=1}^D w_mu (nabla_x^2 p_mu(x)) v`.
+ *
+ * @param plan    Descriptor plan handle.
+ * @param sys     Atomic system configuration.
+ * @param w       Descriptor-space weight vector `[w_len]`.
+ * @param w_len   Descriptor dimension `D`.
+ * @param v       Cartesian tangent vector `[n_dof]`.
+ * @param n_dof   Number of moving Cartesian DOFs (`3 * n_moving`).
+ * @param out     Output Cartesian weighted Hessian-vector product `[out_len]`.
+ * @param out_len Expected DOF length (`3 * n_moving`).
+ */
+rgdesc_status_t rgdesc_weighted_hessian_vec(
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    const double *w,
+    size_t w_len,
+    const double *v,
+    size_t n_dof,
+    double *out,
+    size_t out_len);
+
+/**
+ * Pre-factor the constrained Riemannian pullback metric
+ * `G_lambda = J_Z^T W J_Z + lambda I_k` at configuration `sys`.
+ *
+ * @param plan               Descriptor plan handle.
+ * @param sys                Atomic system configuration.
+ * @param weights            Optional positive descriptor weights `[weights_len]` (`NULL` = uniform 1.0).
+ * @param weights_len        Descriptor dimension `D` (or `0` when `weights == NULL`).
+ * @param frozen_mask        Optional coordinate freeze flags `[n_dof]` (`NULL` = unconstrained).
+ * @param n_dof              Number of moving Cartesian DOFs (`3 * n_moving`, or `0` when `frozen_mask == NULL`).
+ * @param remove_translation Non-zero to project out global 3D translation modes.
+ * @param damping            Tikhonov damping `>= 0.0` (`0.0` selects parameter-free closed-form OAS).
+ * @param status_out         Optional output status code (may be `NULL`).
+ * @return Owned metric handle on success, or `NULL` on failure (check `*status_out` / `rgdesc_last_error()`).
+ */
+rgdesc_pullback_metric_t *rgdesc_pullback_metric_create(
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    const double *weights,
+    size_t weights_len,
+    const uint8_t *frozen_mask,
+    size_t n_dof,
+    uint8_t remove_translation,
+    double damping,
+    rgdesc_status_t *status_out);
+
+/** Destroy a pullback metric handle created by `rgdesc_pullback_metric_create` (`NULL` is a safe no-op). */
+void rgdesc_pullback_metric_free(rgdesc_pullback_metric_t *metric);
+
+/** Return the effective Tikhonov damping `lambda > 0` (`0.0` if `metric == NULL`). */
+double rgdesc_pullback_metric_eff_damping(const rgdesc_pullback_metric_t *metric);
+
+/** Return the closed-form OAS shrinkage coefficient (`NaN` if explicit damping was used or `metric == NULL`). */
+double rgdesc_pullback_metric_oas_rho(const rgdesc_pullback_metric_t *metric);
+
+/** Return the unregularized weighted Gram trace `tr(J_Z^T W J_Z)` (`0.0` if `metric == NULL`). */
+double rgdesc_pullback_metric_trace_gram(const rgdesc_pullback_metric_t *metric);
+
+/** Return the constrained horizontal subspace dimension `k = dim(H)` (`0` if `metric == NULL`). */
+size_t rgdesc_pullback_metric_free_dim(const rgdesc_pullback_metric_t *metric);
+
+/** Return the ambient moving Cartesian DOF count `n_dof = 3 * n_moving` (`0` if `metric == NULL`). */
+size_t rgdesc_pullback_metric_n_dof(const rgdesc_pullback_metric_t *metric);
+
+/** Compute the exact pullback metric inner product `<u_H, v_H>_{G_lambda}`. */
+rgdesc_status_t rgdesc_pullback_metric_inner(
+    const rgdesc_pullback_metric_t *metric,
+    const double *u,
+    const double *v,
+    size_t n_dof,
+    double *inner_out);
+
+/** Compute the overflow-safe pullback metric norm `||v_H||_{G_lambda}`. */
+rgdesc_status_t rgdesc_pullback_metric_norm(
+    const rgdesc_pullback_metric_t *metric,
+    const double *v,
+    size_t n_dof,
+    double *norm_out);
+
+/** Compute the constrained Riemannian gradient `g_R = Z G_lambda^{-1} Z^T euc_grad`. */
+rgdesc_status_t rgdesc_pullback_metric_riemannian_gradient(
+    const rgdesc_pullback_metric_t *metric,
+    const double *euc_grad,
+    size_t n_dof,
+    double *rgrad_out);
+
+/**
+ * Compute the exact Levi-Civita Christoffel contraction `gamma_out = Gamma(x)[u_H, v_H]`.
+ */
+rgdesc_status_t rgdesc_pullback_metric_christoffel(
+    const rgdesc_pullback_metric_t *metric,
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    const double *u,
+    const double *v,
+    size_t n_dof,
+    double *gamma_out);
+
+/**
+ * Compute the exact second-order geodesic retraction displacement
+ * `step_out = v_H - 0.5 * Gamma(x)[v_H, v_H]`.
+ *
+ * @param metric           Pre-factored pullback metric handle.
+ * @param plan             Descriptor plan handle matching `metric`.
+ * @param sys              Atomic system view at configuration `x`.
+ * @param v                Input Cartesian tangent velocity `[n_dof]`.
+ * @param n_dof            Number of moving Cartesian DOFs.
+ * @param step_out         Output Cartesian displacement `[n_dof]`.
+ * @param kappa_normal_out Optional output normal curvature `||II(v, v)||_2 / ||v_H||_G^2` (may be `NULL`).
+ * @param accel_ratio_out  Optional output geodesic acceleration ratio `||Gamma[v, v]||_G / ||v_H||_G` (may be `NULL`).
+ */
+rgdesc_status_t rgdesc_pullback_metric_geodesic_retract(
+    const rgdesc_pullback_metric_t *metric,
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    const double *v,
+    size_t n_dof,
+    double *step_out,
+    double *kappa_normal_out,
+    double *accel_ratio_out);
+
+/**
+ * Compute exact first-order Levi-Civita parallel transport
+ * `out = w_H - Gamma(x)[v_H, w_H]` of tangent vector `w` along step `v`.
+ */
+rgdesc_status_t rgdesc_pullback_metric_parallel_transport(
+    const rgdesc_pullback_metric_t *metric,
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    const double *v,
+    const double *w,
+    size_t n_dof,
+    double *out);
+
+/**
+ * Compute the exact matrix-free Riemannian Hessian-vector product `Hess_{G_lambda} E(x)[v_H]`.
+ *
+ * @param metric   Pre-factored pullback metric handle.
+ * @param plan     Descriptor plan handle matching `metric`.
+ * @param sys      Atomic system view at configuration `x`.
+ * @param euc_grad Euclidean gradient `nabla E(x)` `[n_dof]`.
+ * @param euc_hvp  Euclidean Hessian-vector product `(nabla^2 E(x)) v_H` `[n_dof]`.
+ * @param v        Tangent direction `[n_dof]`.
+ * @param n_dof    Number of moving Cartesian DOFs.
+ * @param rhvp_out Output Riemannian Hessian-vector product `[n_dof]`.
+ */
+rgdesc_status_t rgdesc_pullback_metric_riemannian_hvp(
+    const rgdesc_pullback_metric_t *metric,
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    const double *euc_grad,
+    const double *euc_hvp,
+    const double *v,
+    size_t n_dof,
+    double *rhvp_out);
+
+/**
+ * Compute parameter-free directional normal curvature diagnostics along `v`.
+ *
+ * All three output pointers are optional (may be `NULL`).
+ */
+rgdesc_status_t rgdesc_pullback_metric_normal_curvature(
+    const rgdesc_pullback_metric_t *metric,
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    const double *v,
+    size_t n_dof,
+    double *kappa_normal_out,
+    double *curvature_radius_out,
+    double *accel_ratio_out);
+
+/**
+ * Compute exact intrinsic Riemannian sectional curvature `K(u, v)` of `span(u_H, v_H)`
+ * via the Gauss equation of the isometric graph immersion.
+ *
+ * @param metric      Pre-factored pullback metric handle.
+ * @param plan        Descriptor plan handle matching `metric`.
+ * @param sys         Atomic system view at configuration `x`.
+ * @param u           First Cartesian tangent vector `[n_dof]`.
+ * @param v           Second Cartesian tangent vector `[n_dof]`.
+ * @param n_dof       Number of moving Cartesian DOFs.
+ * @param k_out       Optional output sectional curvature `K(u, v)` (may be `NULL`).
+ * @param riemann_out Optional output Riemann contraction `R(u, v, v, u)` (may be `NULL`).
+ * @param area_sq_out Optional output squared parallelogram area `area_sq` (may be `NULL`).
+ */
+rgdesc_status_t rgdesc_pullback_metric_sectional_curvature(
+    const rgdesc_pullback_metric_t *metric,
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    const double *u,
+    const double *v,
+    size_t n_dof,
+    double *k_out,
+    double *riemann_out,
+    double *area_sq_out);
+
+/**
+ * Compute parameter-free curvature-adaptive second-order geodesic trust-region retraction.
+ *
+ * Scales the horizontal tangent step by `t_eff = min(1, 1 / (kappa_N * ||v_H||_G), 2 / eta)`
+ * and writes `step_out = t_eff * v_H - 0.5 * t_eff^2 * Gamma(x)[v_H, v_H]`.
+ *
+ * @param metric               Pre-factored pullback metric handle.
+ * @param plan                 Descriptor plan handle matching `metric`.
+ * @param sys                  Atomic system view at configuration `x`.
+ * @param v                    Input Cartesian tangent velocity `[n_dof]`.
+ * @param n_dof                Number of moving Cartesian DOFs.
+ * @param step_out             Output Cartesian displacement `[n_dof]`.
+ * @param step_scale_out       Optional output geometric step scale `t_eff` in `(0, 1]` (may be `NULL`).
+ * @param clipped_out          Optional output flag (`1` if `t_eff < 1`, `0` otherwise; may be `NULL`).
+ * @param kappa_normal_out     Optional output normal curvature `kappa_N` (may be `NULL`).
+ * @param curvature_radius_out Optional output normal curvature radius `1 / kappa_N` (may be `NULL`).
+ */
+rgdesc_status_t rgdesc_pullback_metric_curvature_adaptive_retract(
+    const rgdesc_pullback_metric_t *metric,
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    const double *v,
+    size_t n_dof,
+    double *step_out,
+    double *step_scale_out,
+    uint8_t *clipped_out,
+    double *kappa_normal_out,
+    double *curvature_radius_out);
+
+/**
+ * Compute exact intrinsic directional Ricci curvature along `u_H` via the
+ * contracted Gauss equation of the isometric graph immersion.
+ *
+ * All three output pointers are optional (may be `NULL`).
+ *
+ * @param metric                  Pre-factored pullback metric handle.
+ * @param plan                    Descriptor plan handle matching `metric`.
+ * @param sys                     Atomic system view at configuration `x`.
+ * @param u                       Cartesian tangent direction `[n_dof]`.
+ * @param n_dof                   Number of moving Cartesian DOFs.
+ * @param ricci_uu_out            Optional output unnormalized `Ric(u_H, u_H)` (may be `NULL`).
+ * @param normalized_ricci_out    Optional output `Ric(u_H, u_H) / ||u_H||_G^2` (may be `NULL`).
+ * @param mean_curvature_norm_out Optional output mean curvature vector norm `||H||_2` (may be `NULL`).
+ */
+rgdesc_status_t rgdesc_pullback_metric_ricci_curvature(
+    const rgdesc_pullback_metric_t *metric,
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    const double *u,
+    size_t n_dof,
+    double *ricci_uu_out,
+    double *normalized_ricci_out,
+    double *mean_curvature_norm_out);
+
+/**
+ * Compute exact intrinsic Riemannian scalar curvature `S(x)` via the Gauss
+ * equation of the isometric graph immersion.
+ *
+ * All four output pointers are optional (may be `NULL`).
+ *
+ * @param metric                      Pre-factored pullback metric handle.
+ * @param plan                        Descriptor plan handle matching `metric`.
+ * @param sys                         Atomic system view at configuration `x`.
+ * @param scalar_curvature_out        Optional output intrinsic scalar curvature `S(x)` (may be `NULL`).
+ * @param mean_curvature_norm_out     Optional output mean curvature vector norm `||H||_2` (may be `NULL`).
+ * @param frobenius_ii_sq_out         Optional output squared Frobenius norm `||II||_F^2` (may be `NULL`).
+ * @param mean_sectional_curvature_out Optional output average sectional curvature `S(x) / (k * (k - 1))` (may be `NULL`).
+ */
+rgdesc_status_t rgdesc_pullback_metric_scalar_curvature(
+    const rgdesc_pullback_metric_t *metric,
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    double *scalar_curvature_out,
+    double *mean_curvature_norm_out,
+    double *frobenius_ii_sq_out,
+    double *mean_sectional_curvature_out);
 
 #ifdef __cplusplus
 }

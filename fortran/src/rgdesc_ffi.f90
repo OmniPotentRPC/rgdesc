@@ -106,6 +106,21 @@ module rgdesc_ffi
     integer(c_int8_t) :: pad0(7) = 0_c_int8_t
   end type rgdesc_pair_config_t
 
+  type, bind(c) :: rgdesc_steinhardt_config_t
+    type(rgdesc_version_t) :: version = rgdesc_version_t(RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR)
+    integer(c_int64_t) :: flags = 0_c_int64_t
+    real(c_double) :: cutoff = 3.5_c_double
+    integer(c_int32_t) :: smoothing_kind = RGDESC_SMOOTHING_SHIFTED_COSINE
+    integer(c_int32_t) :: aggregation = RGDESC_AGG_PER_ATOM
+    real(c_double) :: smoothing_width = 0.4_c_double
+    real(c_double) :: norm_eps = 1.0e-16_c_double
+    integer(c_int32_t) :: normalization = RGDESC_NORM_NONE
+    integer(c_int8_t) :: averaged_qbar = 0_c_int8_t
+    integer(c_int8_t) :: pad0(3) = 0_c_int8_t
+    type(c_ptr) :: l_values = c_null_ptr
+    integer(c_size_t) :: n_l_values = 0_c_size_t
+  end type rgdesc_steinhardt_config_t
+
   type, bind(c) :: rgdesc_pullback_config_t
     type(rgdesc_version_t) :: version = rgdesc_version_t(RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR)
     integer(c_int64_t) :: flags = 0_c_int64_t
@@ -139,12 +154,28 @@ module rgdesc_ffi
       integer(c_int) :: rgdesc_plan_create_ace
     end function rgdesc_plan_create_ace
 
+    function rgdesc_plan_create_invdist(cfg, out_plan) &
+        bind(c, name="rgdesc_plan_create_invdist")
+      import :: c_int, c_ptr, rgdesc_pair_config_t
+      type(rgdesc_pair_config_t), intent(in) :: cfg
+      type(c_ptr), intent(out) :: out_plan
+      integer(c_int) :: rgdesc_plan_create_invdist
+    end function rgdesc_plan_create_invdist
+
     function rgdesc_plan_create_morse(cfg, out_plan) bind(c, name="rgdesc_plan_create_morse")
       import :: c_int, c_ptr, rgdesc_pair_config_t
       type(rgdesc_pair_config_t), intent(in) :: cfg
       type(c_ptr), intent(out) :: out_plan
       integer(c_int) :: rgdesc_plan_create_morse
     end function rgdesc_plan_create_morse
+
+    function rgdesc_plan_create_steinhardt(cfg, out_plan) &
+        bind(c, name="rgdesc_plan_create_steinhardt")
+      import :: c_int, c_ptr, rgdesc_steinhardt_config_t
+      type(rgdesc_steinhardt_config_t), intent(in) :: cfg
+      type(c_ptr), intent(out) :: out_plan
+      integer(c_int) :: rgdesc_plan_create_steinhardt
+    end function rgdesc_plan_create_steinhardt
 
     function rgdesc_plan_from_capnp(capnp_bytes, capnp_len, out_plan) bind(c, name="rgdesc_plan_from_capnp")
       import :: c_int, c_ptr, c_size_t
@@ -227,5 +258,266 @@ module rgdesc_ffi
       integer(c_int8_t), intent(out) :: out_clipped
       integer(c_int) :: rgdesc_pullback
     end function rgdesc_pullback
+
+    ! Exact Second-Order Differentiation & Levi-Civita Pullback Geometry
+
+    function rgdesc_supports_second_order(plan) &
+        bind(c, name="rgdesc_supports_second_order")
+      import :: c_int, c_ptr
+      type(c_ptr), value :: plan
+      integer(c_int) :: rgdesc_supports_second_order
+    end function rgdesc_supports_second_order
+
+    function rgdesc_directional_second_derivative(plan, sys, u, v, n_dof, out, &
+        out_len) bind(c, name="rgdesc_directional_second_derivative")
+      import :: c_int, c_ptr, c_double, c_size_t, rgdesc_system_t
+      type(c_ptr), value :: plan
+      type(rgdesc_system_t), intent(in) :: sys
+      real(c_double), intent(in) :: u(*)
+      real(c_double), intent(in) :: v(*)
+      integer(c_size_t), value :: n_dof
+      real(c_double), intent(out) :: out(*)
+      integer(c_size_t), value :: out_len
+      integer(c_int) :: rgdesc_directional_second_derivative
+    end function rgdesc_directional_second_derivative
+
+    function rgdesc_weighted_hessian_vec(plan, sys, w, w_len, v, n_dof, out, &
+        out_len) bind(c, name="rgdesc_weighted_hessian_vec")
+      import :: c_int, c_ptr, c_double, c_size_t, rgdesc_system_t
+      type(c_ptr), value :: plan
+      type(rgdesc_system_t), intent(in) :: sys
+      real(c_double), intent(in) :: w(*)
+      integer(c_size_t), value :: w_len
+      real(c_double), intent(in) :: v(*)
+      integer(c_size_t), value :: n_dof
+      real(c_double), intent(out) :: out(*)
+      integer(c_size_t), value :: out_len
+      integer(c_int) :: rgdesc_weighted_hessian_vec
+    end function rgdesc_weighted_hessian_vec
+
+    function rgdesc_pullback_metric_create(plan, sys, weights, weights_len, &
+        frozen_mask, n_dof, remove_translation, damping, status_out) &
+        bind(c, name="rgdesc_pullback_metric_create")
+      import :: c_int, c_int8_t, c_ptr, c_double, c_size_t, rgdesc_system_t
+      type(c_ptr), value :: plan
+      type(rgdesc_system_t), intent(in) :: sys
+      type(c_ptr), value :: weights
+      integer(c_size_t), value :: weights_len
+      type(c_ptr), value :: frozen_mask
+      integer(c_size_t), value :: n_dof
+      integer(c_int8_t), value :: remove_translation
+      real(c_double), value :: damping
+      integer(c_int), intent(out) :: status_out
+      type(c_ptr) :: rgdesc_pullback_metric_create
+    end function rgdesc_pullback_metric_create
+
+    subroutine rgdesc_pullback_metric_free(metric) &
+        bind(c, name="rgdesc_pullback_metric_free")
+      import :: c_ptr
+      type(c_ptr), value :: metric
+    end subroutine rgdesc_pullback_metric_free
+
+    function rgdesc_pullback_metric_eff_damping(metric) &
+        bind(c, name="rgdesc_pullback_metric_eff_damping")
+      import :: c_ptr, c_double
+      type(c_ptr), value :: metric
+      real(c_double) :: rgdesc_pullback_metric_eff_damping
+    end function rgdesc_pullback_metric_eff_damping
+
+    function rgdesc_pullback_metric_oas_rho(metric) &
+        bind(c, name="rgdesc_pullback_metric_oas_rho")
+      import :: c_ptr, c_double
+      type(c_ptr), value :: metric
+      real(c_double) :: rgdesc_pullback_metric_oas_rho
+    end function rgdesc_pullback_metric_oas_rho
+
+    function rgdesc_pullback_metric_trace_gram(metric) &
+        bind(c, name="rgdesc_pullback_metric_trace_gram")
+      import :: c_ptr, c_double
+      type(c_ptr), value :: metric
+      real(c_double) :: rgdesc_pullback_metric_trace_gram
+    end function rgdesc_pullback_metric_trace_gram
+
+    function rgdesc_pullback_metric_free_dim(metric) &
+        bind(c, name="rgdesc_pullback_metric_free_dim")
+      import :: c_ptr, c_size_t
+      type(c_ptr), value :: metric
+      integer(c_size_t) :: rgdesc_pullback_metric_free_dim
+    end function rgdesc_pullback_metric_free_dim
+
+    function rgdesc_pullback_metric_n_dof(metric) &
+        bind(c, name="rgdesc_pullback_metric_n_dof")
+      import :: c_ptr, c_size_t
+      type(c_ptr), value :: metric
+      integer(c_size_t) :: rgdesc_pullback_metric_n_dof
+    end function rgdesc_pullback_metric_n_dof
+
+    function rgdesc_pullback_metric_inner(metric, u, v, n_dof, inner_out) &
+        bind(c, name="rgdesc_pullback_metric_inner")
+      import :: c_int, c_ptr, c_double, c_size_t
+      type(c_ptr), value :: metric
+      real(c_double), intent(in) :: u(*)
+      real(c_double), intent(in) :: v(*)
+      integer(c_size_t), value :: n_dof
+      real(c_double), intent(out) :: inner_out
+      integer(c_int) :: rgdesc_pullback_metric_inner
+    end function rgdesc_pullback_metric_inner
+
+    function rgdesc_pullback_metric_norm(metric, v, n_dof, norm_out) &
+        bind(c, name="rgdesc_pullback_metric_norm")
+      import :: c_int, c_ptr, c_double, c_size_t
+      type(c_ptr), value :: metric
+      real(c_double), intent(in) :: v(*)
+      integer(c_size_t), value :: n_dof
+      real(c_double), intent(out) :: norm_out
+      integer(c_int) :: rgdesc_pullback_metric_norm
+    end function rgdesc_pullback_metric_norm
+
+    function rgdesc_pullback_metric_riemannian_gradient(metric, euc_grad, &
+        n_dof, rgrad_out) &
+        bind(c, name="rgdesc_pullback_metric_riemannian_gradient")
+      import :: c_int, c_ptr, c_double, c_size_t
+      type(c_ptr), value :: metric
+      real(c_double), intent(in) :: euc_grad(*)
+      integer(c_size_t), value :: n_dof
+      real(c_double), intent(out) :: rgrad_out(*)
+      integer(c_int) :: rgdesc_pullback_metric_riemannian_gradient
+    end function rgdesc_pullback_metric_riemannian_gradient
+
+    function rgdesc_pullback_metric_christoffel(metric, plan, sys, u, v, &
+        n_dof, gamma_out) bind(c, name="rgdesc_pullback_metric_christoffel")
+      import :: c_int, c_ptr, c_double, c_size_t, rgdesc_system_t
+      type(c_ptr), value :: metric
+      type(c_ptr), value :: plan
+      type(rgdesc_system_t), intent(in) :: sys
+      real(c_double), intent(in) :: u(*)
+      real(c_double), intent(in) :: v(*)
+      integer(c_size_t), value :: n_dof
+      real(c_double), intent(out) :: gamma_out(*)
+      integer(c_int) :: rgdesc_pullback_metric_christoffel
+    end function rgdesc_pullback_metric_christoffel
+
+    function rgdesc_pullback_metric_geodesic_retract(metric, plan, sys, v, &
+        n_dof, step_out, kappa_normal_out, accel_ratio_out) &
+        bind(c, name="rgdesc_pullback_metric_geodesic_retract")
+      import :: c_int, c_ptr, c_double, c_size_t, rgdesc_system_t
+      type(c_ptr), value :: metric
+      type(c_ptr), value :: plan
+      type(rgdesc_system_t), intent(in) :: sys
+      real(c_double), intent(in) :: v(*)
+      integer(c_size_t), value :: n_dof
+      real(c_double), intent(out) :: step_out(*)
+      type(c_ptr), value :: kappa_normal_out
+      type(c_ptr), value :: accel_ratio_out
+      integer(c_int) :: rgdesc_pullback_metric_geodesic_retract
+    end function rgdesc_pullback_metric_geodesic_retract
+
+    function rgdesc_pullback_metric_parallel_transport(metric, plan, sys, v, &
+        w, n_dof, out) &
+        bind(c, name="rgdesc_pullback_metric_parallel_transport")
+      import :: c_int, c_ptr, c_double, c_size_t, rgdesc_system_t
+      type(c_ptr), value :: metric
+      type(c_ptr), value :: plan
+      type(rgdesc_system_t), intent(in) :: sys
+      real(c_double), intent(in) :: v(*)
+      real(c_double), intent(in) :: w(*)
+      integer(c_size_t), value :: n_dof
+      real(c_double), intent(out) :: out(*)
+      integer(c_int) :: rgdesc_pullback_metric_parallel_transport
+    end function rgdesc_pullback_metric_parallel_transport
+
+    function rgdesc_pullback_metric_riemannian_hvp(metric, plan, sys, &
+        euc_grad, euc_hvp, v, n_dof, rhvp_out) &
+        bind(c, name="rgdesc_pullback_metric_riemannian_hvp")
+      import :: c_int, c_ptr, c_double, c_size_t, rgdesc_system_t
+      type(c_ptr), value :: metric
+      type(c_ptr), value :: plan
+      type(rgdesc_system_t), intent(in) :: sys
+      real(c_double), intent(in) :: euc_grad(*)
+      real(c_double), intent(in) :: euc_hvp(*)
+      real(c_double), intent(in) :: v(*)
+      integer(c_size_t), value :: n_dof
+      real(c_double), intent(out) :: rhvp_out(*)
+      integer(c_int) :: rgdesc_pullback_metric_riemannian_hvp
+    end function rgdesc_pullback_metric_riemannian_hvp
+
+    function rgdesc_pullback_metric_normal_curvature(metric, plan, sys, v, &
+        n_dof, kappa_normal_out, curvature_radius_out, accel_ratio_out) &
+        bind(c, name="rgdesc_pullback_metric_normal_curvature")
+      import :: c_int, c_ptr, c_double, c_size_t, rgdesc_system_t
+      type(c_ptr), value :: metric
+      type(c_ptr), value :: plan
+      type(rgdesc_system_t), intent(in) :: sys
+      real(c_double), intent(in) :: v(*)
+      integer(c_size_t), value :: n_dof
+      type(c_ptr), value :: kappa_normal_out
+      type(c_ptr), value :: curvature_radius_out
+      type(c_ptr), value :: accel_ratio_out
+      integer(c_int) :: rgdesc_pullback_metric_normal_curvature
+    end function rgdesc_pullback_metric_normal_curvature
+
+    function rgdesc_pullback_metric_sectional_curvature(metric, plan, sys, u, &
+        v, n_dof, k_out, riemann_out, area_sq_out) &
+        bind(c, name="rgdesc_pullback_metric_sectional_curvature")
+      import :: c_int, c_ptr, c_double, c_size_t, rgdesc_system_t
+      type(c_ptr), value :: metric
+      type(c_ptr), value :: plan
+      type(rgdesc_system_t), intent(in) :: sys
+      real(c_double), intent(in) :: u(*)
+      real(c_double), intent(in) :: v(*)
+      integer(c_size_t), value :: n_dof
+      type(c_ptr), value :: k_out
+      type(c_ptr), value :: riemann_out
+      type(c_ptr), value :: area_sq_out
+      integer(c_int) :: rgdesc_pullback_metric_sectional_curvature
+    end function rgdesc_pullback_metric_sectional_curvature
+
+    function rgdesc_pullback_metric_curvature_adaptive_retract(metric, plan, &
+        sys, v, n_dof, step_out, step_scale_out, clipped_out, &
+        kappa_normal_out, curvature_radius_out) &
+        bind(c, name="rgdesc_pullback_metric_curvature_adaptive_retract")
+      import :: c_int, c_ptr, c_double, c_size_t, rgdesc_system_t
+      type(c_ptr), value :: metric
+      type(c_ptr), value :: plan
+      type(rgdesc_system_t), intent(in) :: sys
+      real(c_double), intent(in) :: v(*)
+      integer(c_size_t), value :: n_dof
+      real(c_double), intent(out) :: step_out(*)
+      type(c_ptr), value :: step_scale_out
+      type(c_ptr), value :: clipped_out
+      type(c_ptr), value :: kappa_normal_out
+      type(c_ptr), value :: curvature_radius_out
+      integer(c_int) :: rgdesc_pullback_metric_curvature_adaptive_retract
+    end function rgdesc_pullback_metric_curvature_adaptive_retract
+
+    function rgdesc_pullback_metric_ricci_curvature(metric, plan, sys, u, &
+        n_dof, ricci_uu_out, normalized_ricci_out, mean_curvature_norm_out) &
+        bind(c, name="rgdesc_pullback_metric_ricci_curvature")
+      import :: c_int, c_ptr, c_double, c_size_t, rgdesc_system_t
+      type(c_ptr), value :: metric
+      type(c_ptr), value :: plan
+      type(rgdesc_system_t), intent(in) :: sys
+      real(c_double), intent(in) :: u(*)
+      integer(c_size_t), value :: n_dof
+      type(c_ptr), value :: ricci_uu_out
+      type(c_ptr), value :: normalized_ricci_out
+      type(c_ptr), value :: mean_curvature_norm_out
+      integer(c_int) :: rgdesc_pullback_metric_ricci_curvature
+    end function rgdesc_pullback_metric_ricci_curvature
+
+    function rgdesc_pullback_metric_scalar_curvature(metric, plan, sys, &
+        scalar_curvature_out, mean_curvature_norm_out, frobenius_ii_sq_out, &
+        mean_sectional_curvature_out) &
+        bind(c, name="rgdesc_pullback_metric_scalar_curvature")
+      import :: c_int, c_ptr, rgdesc_system_t
+      type(c_ptr), value :: metric
+      type(c_ptr), value :: plan
+      type(rgdesc_system_t), intent(in) :: sys
+      type(c_ptr), value :: scalar_curvature_out
+      type(c_ptr), value :: mean_curvature_norm_out
+      type(c_ptr), value :: frobenius_ii_sq_out
+      type(c_ptr), value :: mean_sectional_curvature_out
+      integer(c_int) :: rgdesc_pullback_metric_scalar_curvature
+    end function rgdesc_pullback_metric_scalar_curvature
   end interface
 end module rgdesc_ffi
