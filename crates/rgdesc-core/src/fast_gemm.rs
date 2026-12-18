@@ -10,6 +10,15 @@
 use crate::error::DescError;
 use ndarray::{Array2, ArrayView2};
 
+/// Default dimension crossover shared between Strassen-Winograd recursion
+/// (`MatmulBackend::default`) and the compensated-Gram fast path in
+/// `crate::analysis` (`COMPENSATED_GRAM_MAX_K`).
+///
+/// At or below this threshold, leaf GEMM (`faer` SIMD) and 106-bit compensated
+/// `rgsafemath_core::dot2` avoid recursion overhead and cancellation on stiff
+/// Jacobians; above it, recursive Strassen-Winograd engages.
+pub(crate) const STRASSEN_CROSSOVER: usize = 128;
+
 /// Matrix multiplication backend selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatmulBackend {
@@ -29,7 +38,7 @@ pub enum MatmulBackend {
 impl Default for MatmulBackend {
     fn default() -> Self {
         Self::StrassenWinograd {
-            crossover: 128,
+            crossover: STRASSEN_CROSSOVER,
             max_depth: 3,
             power_of_two_prescale: true,
         }

@@ -15,10 +15,11 @@ use serde::{Deserialize, Serialize};
 
 /// Exact normal-distribution consistency factor `1 / Phi^{-1}(3/4)` for MAD.
 const NORMAL_MAD_SCALE: f64 = 1.482_602_218_505_602;
-/// Crossover below which the normal-equations Gram matrix \(J_Z^T W J_Z\) is
+/// Crossover at or below which the normal-equations Gram matrix \(J_Z^T W J_Z\) is
 /// formed with 106-bit SIMD compensated `rgsafemath_core::dot2` instead of
 /// Strassen/faer GEMM, avoiding catastrophic cancellation on stiff Jacobians.
-const COMPENSATED_GRAM_MAX_K: usize = 128;
+/// Shares a single source of truth with `crate::fast_gemm::STRASSEN_CROSSOVER`.
+const COMPENSATED_GRAM_MAX_K: usize = crate::fast_gemm::STRASSEN_CROSSOVER;
 
 /// Derived machine epsilon \(2 u = \varepsilon_{\mathrm{mach}}\) from
 /// `rgsafemath_core::unit_roundoff()`.
