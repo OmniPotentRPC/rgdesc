@@ -1,0 +1,118 @@
+schema_version = 1
+
+[meta]
+software = "rgdesc"
+slug = "rgdesc"
+env_disable = "RGDESC_NO_CITE"
+bibtex_filename = "rgdesc_citations.bib"
+banner_header = "Please cite the following works for the descriptors and pullback geometry used in this rgdesc run:"
+
+[[entries]]
+key = "rgdesc_software"
+label = "rgdesc"
+own = true
+always = true
+doi = ""
+citation = "Goswami, rgdesc: Differentiable Atomistic Structural Descriptors and Jacobians (https://rgdesc.rgoswami.me)"
+trigger = "Base rgdesc library (always included)"
+bibtex = '''@software{goswami_rgdesc,
+  author = {Goswami, Rohit},
+  title  = {rgdesc: Differentiable Atomistic Structural Descriptors and Jacobians},
+  year   = {2026},
+  url    = {https://github.com/OmniPotentRPC/rgdesc}
+}'''
+
+[[entries]]
+key = "bartok_soap_2013"
+label = "Bartok, Kondor & Csanyi (2013)"
+own = false
+always = false
+doi = "10.1103/PhysRevB.87.184115"
+citation = "Bartok, Kondor, & Csanyi, Phys. Rev. B 87, 184115 (2013)"
+trigger = "SOAP power spectrum descriptor (SoapDescriptor)"
+bibtex = '''@article{bartokRepresentingChemicalEnvironments2013,
+  author  = {Bart{\'o}k, Albert P. and Kondor, Risi and Cs{\'a}nyi, G{\'a}bor},
+  title   = {On representing chemical environments},
+  journal = {Physical Review B},
+  volume  = {87},
+  number  = {18},
+  pages   = {184115},
+  year    = {2013},
+  doi     = {10.1103/PhysRevB.87.184115}
+}'''
+
+[[entries]]
+key = "drautz_ace_2019"
+label = "Drautz (2019)"
+own = false
+always = false
+doi = "10.1103/PhysRevB.99.014104"
+citation = "Drautz, Phys. Rev. B 99, 014104 (2019)"
+trigger = "Atomic Cluster Expansion nu=3 bispectrum (AceDescriptor)"
+bibtex = '''@article{drautzAtomicClusterExpansion2019,
+  author  = {Drautz, Ralf},
+  title   = {Atomic cluster expansion for accurate and transferable interatomic potentials},
+  journal = {Physical Review B},
+  volume  = {99},
+  number  = {1},
+  pages   = {014104},
+  year    = {2019},
+  doi     = {10.1103/PhysRevB.99.014104}
+}'''
+
+[[entries]]
+key = "steinhardt_1983"
+label = "Steinhardt, Nelson & Ronchetti (1983)"
+own = false
+always = false
+doi = "10.1103/PhysRevB.28.784"
+citation = "Steinhardt, Nelson, & Ronchetti, Phys. Rev. B 28, 784-805 (1983)"
+trigger = "Smooth local Steinhardt bond-orientational order parameters (SteinhardtDescriptor)"
+bibtex = '''@article{steinhardtBondorientationalOrderLiquids1983,
+  author  = {Steinhardt, Paul J. and Nelson, David R. and Ronchetti, Marco},
+  title   = {Bond-orientational order in liquids and glasses},
+  journal = {Physical Review B},
+  volume  = {28},
+  number  = {2},
+  pages   = {784--805},
+  year    = {1983},
+  doi     = {10.1103/PhysRevB.28.784}
+}'''
+
+[[entries]]
+key = "lechner_dellago_2008"
+label = "Lechner & Dellago (2008)"
+own = false
+always = false
+doi = "10.1063/1.2977970"
+citation = "Lechner & Dellago, J. Chem. Phys. 129, 114707 (2008)"
+trigger = "Locally averaged Steinhardt order parameters qbar_l (SteinhardtDescriptor)"
+bibtex = '''@article{lechnerAccurateDeterminationCrystal2008,
+  author  = {Lechner, Wolfgang and Dellago, Christoph},
+  title   = {Accurate determination of crystal structures based on averaged local bond order parameters},
+  journal = {Journal of Chemical Physics},
+  volume  = {129},
+  number  = {11},
+  pages   = {114707},
+  year    = {2008},
+  doi     = {10.1063/1.2977970}
+}'''
+
+[[entries]]
+key = "chen_oas_2010"
+label = "Chen, Wiesel, Eldar & Hero (2010)"
+own = false
+always = false
+doi = "10.1109/TSP.2010.2053029"
+citation = "Chen, Wiesel, Eldar, & Hero, IEEE Trans. Signal Process. 58(10), 5016-5029 (2010)"
+trigger = "Parameter-free Oracle Approximating Shrinkage pullback metric (PullbackConfig::oas)"
+bibtex = '''@article{chenShrinkageAlgorithmsMMSE2010,
+  author  = {Chen, Yilun and Wiesel, Ami and Eldar, Yonina C. and Hero, Alfred O.},
+  title   = {Shrinkage Algorithms for MMSE Covariance Estimation},
+  journal = {IEEE Transactions on Signal Processing},
+  volume  = {58},
+  number  = {10},
+  pages   = {5016--5029},
+  year    = {2010},
+  doi     = {10.1109/TSP.2010.2053029}
+}'''

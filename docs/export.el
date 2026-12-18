@@ -20,6 +20,22 @@
     (package-refresh-contents))
   (package-install 'ox-rst))
 (require 'ox-rst)
+(setq org-export-with-toc nil
+      org-export-with-section-numbers nil)
+(defun rgdesc-rst-anonymous-external-links (text backend _info)
+  (if (and (org-export-derived-backend-p backend 'rst)
+           (string-match-p "<https?://" text))
+      (replace-regexp-in-string ">`_" ">`__" text t t)
+    text))
+(add-to-list 'org-export-filter-link-functions #'rgdesc-rst-anonymous-external-links)
+(setq org-export-with-toc nil
+      org-export-with-section-numbers nil)
+(defun rgdesc-rst-anonymous-external-links (text backend _info)
+  (if (and (org-export-derived-backend-p backend 'rst)
+           (string-match-p "<https?://" text))
+      (replace-regexp-in-string ">`_" ">`__" text t t)
+    text))
+(add-to-list 'org-export-filter-link-functions #'rgdesc-rst-anonymous-external-links)
 (unless (fboundp 'org-element-type-p)
   (error "org-element-type-p is missing from Org %s (%s)"
          (org-version)

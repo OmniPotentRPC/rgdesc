@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "updated_utc": "2026-12-18T10:42:22Z",
+  "project": {
+    "name": "rgdesc",
+    "slug": "rgdesc",
+    "docs_url": "https://rgdesc.rgoswami.me",
+    "repo": "OmniPotentRPC/rgdesc"
+  },
+  "crates": {
+    "rgdesc-core": {
+      "name": "rgdesc-core",
+      "latest_version": "0.2.0",
+      "downloads": 495,
+      "recent_downloads": 495,
+      "versions": 4,
+      "url": "https://crates.io/crates/rgdesc-core",
+      "status": "ok",
+      "fetched_at": "2026-12-18T10:42:22Z"
+    },
+    "rgdesc-conf": {
+      "name": "rgdesc-conf",
+      "latest_version": "0.2.0",
+      "downloads": 118,
+      "recent_downloads": 118,
+      "versions": 4,
+      "url": "https://crates.io/crates/rgdesc-conf",
+      "status": "ok",
+      "fetched_at": "2026-12-18T10:42:22Z"
+    },
+    "rgdesc-capi": {
+      "name": "rgdesc-capi",
+      "latest_version": "0.2.0",
+      "downloads": 8,
+      "recent_downloads": 8,
+      "versions": 4,
+      "url": "https://crates.io/crates/rgdesc-capi",
+      "status": "ok",
+      "fetched_at": "2026-12-18T10:42:22Z"
+    },
+    "rgdesc-metatensor": {
+      "name": "rgdesc-metatensor",
+      "latest_version": "0.2.0",
+      "downloads": 8,
+      "recent_downloads": 8,
+      "versions": 4,
+      "url": "https://crates.io/crates/rgdesc-metatensor",
+      "status": "ok",
+      "fetched_at": "2026-12-18T10:42:22Z"
+    }
+  },
+  "pypi": {},
+  "conda_forge": {},
+  "npm": {},
+  "cran": {},
+  "github": {
+    "repo": "OmniPotentRPC/rgdesc",
+    "url": "https://github.com/OmniPotentRPC/rgdesc",
+    "stars": 0,
+    "forks": 0,
+    "watchers": 0,
+    "open_issues": 0,
+    "release_count": 3,
+    "latest_tag": "v0.2.0",
+    "release_downloads": 12,
+    "contributors": 1,
+    "status": "ok",
+    "fetched_at": "2026-12-18T10:42:22Z"
+  },
+  "scholarly": {
+    "works": [],
+    "zenodo": [],
+    "total_citations": 0,
+    "zenodo_downloads": 0,
+    "zenodo_views": 0,
+    "status": "ok",
+    "fetched_at": "2026-12-18T10:42:22Z"
+  },
+  "antics": {
+    "mode": "share",
+    "period": "30d",
+    "embed": false,
+    "domain": "rgdesc.rgoswami.me",
+    "dashboard_url": "https://antics.turtletech.us/share/45d23c2f-d01c-45cd-afd2-e397b0c63351",
+    "title": "rgdesc",
+    "visitor_days": 0,
+    "pageviews": 0,
+    "top_pages": [],
+    "top_sources": [],
+    "top_countries": [],
+    "status": "ok",
+    "fetched_at": "2026-12-18T10:42:22Z"
+  },
+  "ecosystems": [],
+  "totals": {
+    "all_downloads": 641,
+    "crates_downloads": 629,
+    "pypi_downloads": 0,
+    "conda_forge_downloads": 0,
+    "github_release_downloads": 12,
+    "zenodo_downloads": 0,
+    "citations": 0
+  },
+  "history": [
+    {
+      "date": "2026-12-18",
+      "all_downloads": 641,
+      "crates_downloads": 629,
+      "pypi_downloads": 0,
+      "conda_forge_downloads": 0,
+      "github_releases": 12,
+      "github_stars": 0,
+      "citations": 0,
+      "antics_visitor_days": 0,
+      "antics_pageviews": 0
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+#+TITLE: Citation and license
+#+OPTIONS: toc:nil num:nil
+
+=rgdesc= is released under the MIT license. Machine-readable citation and
+software metadata live in =CITATION.cff= and =citations.toml= at the root of
+the repository.
+
+* BibTeX
+
+#+BEGIN_SRC bibtex
+@software{goswami_rgdesc_2026,
+  author       = {Goswami, Rohit},
+  title        = {{rgdesc}: Differentiable Atomistic Structural Descriptors and Jacobians},
+  version      = {0.2.0},
+  year         = {2026},
+  month        = dec,
+  license      = {MIT},
+  url          = {https://rgdesc.rgoswami.me},
+  repository   = {https://github.com/OmniPotentRPC/rgdesc}
+}
+#+END_SRC
+
+* Packages and repositories
+
+| Surface | Distribution |
+|---------+--------------|
+| Source repository | =https://github.com/OmniPotentRPC/rgdesc= |
+| Documentation | =https://rgdesc.rgoswami.me/= |
+| Rust crates | =rgdesc-core=, =rgdesc-conf=, =rgdesc-capi=, =rgdesc-metatensor= on crates.io |
+| Public Antics dashboard | =https://antics.turtletech.us/share/45d23c2f-d01c-45cd-afd2-e397b0c63351= |
+| Research software catalog | =https://research.rgoswami.me/software/#rgdesc= |
+
+* Method references
+
+Method-aware citations are declared in =citations.toml= at the repository root:
+
+- SOAP power spectrum: Bartok, Kondor, & Csanyi, *Phys. Rev. B* 87, 184115 (2013), DOI =10.1103/PhysRevB.87.184115=.
+- Atomic Cluster Expansion (\(\nu=3\) bispectrum): Drautz, *Phys. Rev. B* 99, 014104 (2019), DOI =10.1103/PhysRevB.99.014104=.
+- Smooth Steinhardt bond-orientational order: Steinhardt, Nelson, & Ronchetti, *Phys. Rev. B* 28, 784 (1983), DOI =10.1103/PhysRevB.28.784=; Lechner & Dellago, *J. Chem. Phys.* 129, 114707 (2008), DOI =10.1063/1.2977970=.
+- Oracle Approximating Shrinkage pullback metric: Chen, Wiesel, Eldar, & Hero, *IEEE Trans. Signal Process.* 58(10), 5016 (2010), DOI =10.1109/TSP.2010.2053029=.

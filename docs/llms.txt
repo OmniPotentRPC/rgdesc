@@ -19,6 +19,9 @@
 
 ## Documentation
 - Site: https://rgdesc.rgoswami.me
+- Adoption stats (Meerkat): https://rgdesc.rgoswami.me/stats.html (`/_static/stats.json`)
+- Public analytics (Antics): https://antics.turtletech.us/share/45d23c2f-d01c-45cd-afd2-e397b0c63351
+- Citation: https://rgdesc.rgoswami.me/citation.html (`CITATION.cff`, `citations.toml`)
 - Tutorials: `docs/orgmode/tutorials/{getting_started_rust,riemannian_pullback_geometry,getting_started_python,getting_started_c_cpp_fortran}.org`
 - How-to guides: `docs/orgmode/howto/{periodic_slabs_and_triclinic,descriptor_space_neb_and_pullback,rgconf_and_ini_toml,enzyme_and_strassen_acceleration,custom_external_provider}.org`
 - Reference: `docs/orgmode/reference/{descriptors,c_abi,configuration}.org`

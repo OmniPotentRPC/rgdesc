@@ -104,8 +104,10 @@ intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),
     "numpy": ("https://numpy.org/doc/stable", None),
     "rgpot": ("https://rgpot.rgoswami.me", None),
+    "rgmin": ("https://rgmin.rgoswami.me", None),
     "rgsaddle": ("https://rgsaddle.rgoswami.me", None),
     "rgsafemath": ("https://rgsafemath.rgoswami.me", None),
+    "rgconf": ("https://rgconf.rgoswami.me", None),
     "eon": ("https://eondocs.org", None),
 }
 
@@ -206,8 +208,13 @@ html_theme_options = {
                 },
                 {
                     "title": "rgconf",
-                    "url": "https://github.com/OmniPotentRPC/rgconf",
+                    "url": "https://rgconf.rgoswami.me",
                     "summary": "Canonical Cap'n Proto configuration schemas and profile adapters",
+                },
+                {
+                    "title": "cpmdc",
+                    "url": "https://cpmdc.rgoswami.me",
+                    "summary": "C ABI for embedding OpenCPMD with Cap'n Proto parameters",
                 },
                 {
                     "title": "eOn",

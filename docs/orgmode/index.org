@@ -219,4 +219,11 @@ This documentation follows the [[https://diataxis.fr/][Diataxis]] framework:
    :caption: Explanation
 
    explanation/architecture_and_math
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Project
+
+   citation
+   stats
 #+end_export

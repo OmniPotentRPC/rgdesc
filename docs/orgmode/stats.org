@@ -1,0 +1,58 @@
+#+OPTIONS: author:nil
+#+TITLE: Usage & Adoption Statistics
+#+AUTHOR: Rohit Goswami
+
+Public, aggregate adoption and distribution metrics for ~rgdesc~ are refreshed automatically each week from public registry and scholarly APIs.
+Machine-readable snapshot (including longitudinal history): [[https://rgdesc.rgoswami.me/_static/stats.json][stats.json]].
+
+#+begin_export rst
+.. note::
+
+   **Privacy guarantee**: ``rgdesc``, ``rgdesc-core``, ``rgdesc-conf``, ``rgdesc-capi``, and ``rgdesc-metatensor`` contain **zero** runtime telemetry and never phone home. All figures below come exclusively from public package registries (crates.io), GitHub, and cookieless Antics documentation aggregates.
+
+.. list-table:: Adoption Summary
+   :header-rows: 1
+   :widths: auto
+
+   * - Metric
+     - Value
+     - Scope
+   * - **Total Downloads**
+     - **641**
+     - crates.io + GitHub
+   * - **GitHub Community**
+     - **0 stars | 0 forks**
+     - 3 releases (v0.2.0)
+   * - **Scholarly Citations**
+     - **0**
+     - 0 tracked DOI(s)
+   * - **Distribution Channels**
+     - **5 channels**
+     - crates.io + GitHub
+
+.. figure:: /_static/adoption_summary.svg
+   :alt: Bar chart of rgdesc cumulative downloads by distribution channel
+   :align: center
+   :width: 100%
+
+   Cumulative tracked downloads as of 2026-12-18 UTC (updated weekly via GitHub Actions).
+#+end_export
+
+* Package Registries & Releases
+
+| Channel | Package / Artifact | Latest | Total Downloads | Recent / Notes |
+|---------+--------------------+--------+-----------------+----------------|
+| [[https://crates.io/crates/rgdesc-core][crates.io]] | =rgdesc-core= | =0.2.0= | 495 | 495 (90d), 4 versions |
+| [[https://crates.io/crates/rgdesc-conf][crates.io]] | =rgdesc-conf= | =0.2.0= | 118 | 118 (90d), 4 versions |
+| [[https://crates.io/crates/rgdesc-capi][crates.io]] | =rgdesc-capi= | =0.2.0= | 8 | 8 (90d), 4 versions |
+| [[https://crates.io/crates/rgdesc-metatensor][crates.io]] | =rgdesc-metatensor= | =0.2.0= | 8 | 8 (90d), 4 versions |
+| [[https://github.com/OmniPotentRPC/rgdesc/releases][GitHub Releases]] | =Release assets & installers= | =v0.2.0= | 12 | 3 tagged releases |
+
+* Documentation Traffic
+
+Documentation pages on =rgdesc.rgoswami.me= use cookieless, privacy-respecting [[https://antics.turtletech.us/][Antics]] analytics. View the live read-only public dashboard: [[https://antics.turtletech.us/share/45d23c2f-d01c-45cd-afd2-e397b0c63351][Antics public dashboard]].
+
+* Updating These Statistics
+
+This page and =docs/source/_static/stats.json= are regenerated automatically each week by =.github/workflows/update_stats.yml= using =TurtleTech-ehf/meerkat=.
+Last updated: *2026-12-18T10:42:22Z*.
