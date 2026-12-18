@@ -4,19 +4,66 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing v* tag to build and publish to PyPI. Empty builds HEAD without publishing.
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
+  versions:
+    name: Tag, Cargo.toml and pyproject.toml agree
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.check.outputs.sha }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
+          persist-credentials: false
+      - name: Verify tag and package versions
+        id: check
+        shell: bash
+        env:
+          DISPATCH_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          tag="${DISPATCH_TAG}"
+          if [ -z "${tag}" ] && [ "${REF_TYPE}" = "tag" ]; then
+            tag="${REF_NAME}"
+          fi
+          TAG="${tag}" python3 - <<'PY'
+          import os, sys, tomllib
+          tag = os.environ["TAG"]
+          with open("Cargo.toml", "rb") as f:
+              cargo = tomllib.load(f)["workspace"]["package"]["version"]
+          with open("pyproject.toml", "rb") as f:
+              py_ver = tomllib.load(f)["project"]["version"]
+          if py_ver != cargo or (tag and tag != f"v{cargo}"):
+              sys.exit(f"::error::tag ({tag}), Cargo.toml ({cargo}), and pyproject.toml ({py_ver}) disagree")
+          PY
+          echo "sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+
   sdist:
+    needs: versions
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.versions.outputs.sha }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -30,6 +77,7 @@ jobs:
           path: dist/*.tar.gz
 
   wheels:
+    needs: versions
     strategy:
       fail-fast: false
       matrix:
@@ -45,6 +93,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.versions.outputs.sha }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -71,8 +122,8 @@ jobs:
           path: dist/*.whl
 
   publish:
-    needs: [sdist, wheels]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [versions, sdist, wheels]
+    if: needs.versions.outputs.tag != ''
     runs-on: ubuntu-latest
     environment: pypi
     permissions:

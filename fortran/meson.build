@@ -1,5 +1,5 @@
 project('rgdesc-fortran', 'fortran',
-  version: '0.1.0',
+  version: '0.1.3',
   license: 'MIT',
   default_options: ['warning_level=2', 'buildtype=release']
 )
