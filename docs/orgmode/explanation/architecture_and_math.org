@@ -276,6 +276,28 @@ strictly invariant, while \(\lambda_{\mathrm{eff}}\) scales as \(\alpha^2\),
 \(\kappa_{\mathrm{normal}}\) scales as \(\alpha^{-1}\), and \(K(u, v)\)
 scales as \(\alpha^{-2}\).
 
+When constructing a metric from a caller-supplied orthonormal horizontal basis
+\(Z\) (such as an \(\mathbb{R}^{3N}/SE(3)\) horizontal frame) via
+~PullbackMetric::from_jacobian_with_basis~ or
+~PullbackMetric::from_descriptor_with_basis~ with ~unit_trace == true~, the
+shrunk unit-trace metric
+
+\[
+  \hat{G} = \frac{1 - \rho}{\bar{\mu}} J_Z^T W J_Z + \rho I_k
+          = J_Z^T W_{\mathrm{eff}} J_Z + \lambda_{\mathrm{eff}} I_k,
+  \qquad \bar{\mu} = \frac{\operatorname{tr}(J_Z^T W J_Z)}{k},
+  \qquad \frac{\operatorname{tr}(\hat{G})}{k} = 1,
+\]
+
+stores \(W_{\mathrm{eff}} = \frac{1 - \rho}{\bar{\mu}} W\) and
+\(\lambda_{\mathrm{eff}} = \rho\) directly on ~PullbackMetric~ (falling back to
+\(W_{\mathrm{eff}} = 0, \rho = 1, \hat{G} = I_k\) whenever \(k = 0\) or
+\(\bar{\mu} \le u\)). This preserves the exact isometric graph immersion
+\(\tilde{\Phi}(x) = (W_{\mathrm{eff}}^{1/2}\Phi(x), \sqrt{\lambda_{\mathrm{eff}}}\, x)\)
+so \(\tilde{J}_Z^T \widetilde{\mathrm{II}} \equiv 0\) and both Christoffel
+contractions and Riemannian HVPs are strictly invariant under global positive
+weight rescaling \(W \mapsto \alpha W\).
+
 * Certified Numerics via ~rgsafemath~ 0.6.0 and OAS Shrinkage
 
 ~rgdesc-core~ depends directly on ~rgsafemath-core = "=0.6.0"~
@@ -341,3 +363,5 @@ kernel across the [[https://scimap.rgoswami.me][scimap.rgoswami.me]] stack:
 | ~landfold~ | Fingerprints conformational basins with ~DescriptorDigest~ and ~leader_cluster~ (DECAF), and monitors chart distortion via ~PullbackMetric::normal_curvature~, ~sectional_curvature~, ~ricci_curvature~, and ~scalar_curvature~. |
 | ~amsel~ | Uses scale-invariant auto-\(r_{\mathrm{nn}}\) SOAP (~AutoScaleParams~) and ~select_active_atoms~ (Wilson-Hilferty cube-root split-MAD z-scores) to isolate active regions from bulk spectators. |
 | ~anneal~ | Drives descriptor-space annealing and diversity sampling via ~regularized_pullback~, ~PairAngularChiralDescriptor~, ~Aggregation::SpeciesLeftover~, and pooled DECAF ~leader_cluster~. |
+| ~eindir~ (optional feature) | ~--features eindir~ exposes ~eindir_bridge::PullbackObjective~ coupling ~eindir_core::DifferentiableObjective~ over flat ~3N~ coordinates with ~PullbackMetric~ and ~curvature_adaptive_descent_step~. |
+| ~readcon~ (optional feature) | ~--features readcon~ exposes ~readcon_bridge::{OwnedSystem, system_from_con_frame, eval_con_frame, eval_con_frame_with_jacobian}~ for direct CON frame ingestion into ~SystemView~ and ~Descriptor~ evaluation. |

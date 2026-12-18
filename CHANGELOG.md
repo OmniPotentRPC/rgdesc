@@ -8,7 +8,8 @@ All notable changes to `rgdesc` are documented in this file.
 
 - Exact matrix-free analytic second-order derivatives (`directional_second_derivative` and `weighted_hessian_vec`, plus `supports_second_order` and allocating convenience helpers on `Descriptor`) across SOAP, ACE, Morse pair, inverse distance, `PairAngularChiral`, and Steinhardt ($q_l$ and Lechner-Dellago $\bar{q}_l$) descriptors via nonsingular solid-harmonic dual 1-jets (`real_spherical_harmonics_and_grad_jet`) and exact radial/cutoff second derivatives.
 - Exact isometric-graph Levi-Civita Riemannian pullback geometry (`PullbackMetric`) over any second-order differentiable `Descriptor`:
-  - Parameter-free Oracle Approximating Shrinkage (OAS) regularization (`damping == 0.0`, `oas_rho`) over constrained horizontal subspaces.
+  - Parameter-free Oracle Approximating Shrinkage (OAS) regularization (`damping == 0.0`, `oas_rho`) over constrained horizontal subspaces, plus caller-supplied orthonormal horizontal basis and unit-trace shrunk metric constructors (`from_jacobian_with_basis`, `from_descriptor_with_basis`) preserving the exact isometric graph immersion.
+  - Optional ecosystem bridges in `rgdesc-core`: `--features eindir` (`PullbackObjective`, `PullbackEvaluation`, `PullbackStepResult`, `curvature_adaptive_descent_step`, `curvature_adaptive_step_along`) and `--features readcon` (`OwnedSystem`, `system_from_con_frame`, `eval_con_frame`, `eval_con_frame_with_jacobian`).
   - Exact Levi-Civita Christoffel symbol contraction (`levi_civita_christoffel` / `christoffel_from_d2`).
   - $O(\|v\|^3)$ second-order geodesic retraction (`geodesic_retraction`, `GeodesicRetractionResult`) and single-pass curvature-adaptive geodesic trust-region retraction (`curvature_adaptive_geodesic_retraction`, `CurvatureAdaptiveRetraction`).
   - First-order Levi-Civita parallel transport (`parallel_transport`).

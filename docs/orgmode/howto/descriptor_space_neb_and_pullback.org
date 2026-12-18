@@ -236,10 +236,14 @@ fn riemannian_step_and_diagnostics(
 #+end_src
 
 See @@rst::doc:`../tutorials/riemannian_pullback_geometry`@@ for an end-to-end
-walkthrough covering ~curvature_adaptive_geodesic_retraction~,
-~ricci_curvature~, ~scalar_curvature~, and ~riemannian_newton_cg~, and see
-@@rst::doc:`../explanation/architecture_and_math`@@ for the full derivation of
-the Exact Isometric Graph Immersion Theorem and Gauss equation.
+walkthrough covering ~PullbackMetric::from_descriptor_with_basis~ (caller-supplied
+horizontal bases with exact unit-trace shrinkage),
+~curvature_adaptive_geodesic_retraction~, ~ricci_curvature~, ~scalar_curvature~,
+~riemannian_newton_cg~, and the optional ~eindir~ (~PullbackObjective::curvature_adaptive_descent_step~)
+and ~readcon~ (~system_from_con_frame~, ~eval_con_frame~, ~eval_con_frame_with_jacobian~)
+feature bridges, and see @@rst::doc:`../explanation/architecture_and_math`@@ for
+the full derivation of the Exact Isometric Graph Immersion Theorem and Gauss
+equation.
 
 * Enforcing frozen atoms and rigid molecular groups
 

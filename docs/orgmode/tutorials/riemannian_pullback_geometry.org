@@ -213,6 +213,50 @@ Under OAS regularization (~damping == 0.0~), uniformly rescaling
 Christoffel contraction \(\Gamma(x)[u, v]\), geodesic retractions, and parallel
 transport strictly invariant.
 
+** Custom horizontal bases and unit-trace shrinkage (~from_descriptor_with_basis~)
+
+When a caller already maintains an orthonormal horizontal frame \(Z\) (for
+example, an \(\mathbb{R}^{3N}/SE(3)\) horizontal basis orthogonal to both
+translations and infinitesimal rigid rotations) or requires a dimensionless
+unit-trace metric \(\operatorname{tr}(\hat{G}) / k = 1\) invariant under global
+weight scaling \(W \mapsto \alpha W\), construct ~PullbackMetric~ via
+~from_descriptor_with_basis~ (or ~from_jacobian_with_basis~) with
+~unit_trace = true~:
+
+\[
+  \hat{G} = \frac{1 - \rho}{\bar{\mu}} J_Z^T W J_Z + \rho I_k
+          = J_Z^T W_{\mathrm{eff}} J_Z + \lambda_{\mathrm{eff}} I_k,
+  \qquad \bar{\mu} = \frac{\operatorname{tr}(J_Z^T W J_Z)}{k},
+  \qquad \frac{\operatorname{tr}(\hat{G})}{k} = 1.
+\]
+
+Because the rescaled weights \(W_{\mathrm{eff}} = \frac{1 - \rho}{\bar{\mu}} W\)
+and effective damping \(\lambda_{\mathrm{eff}} = \rho\) are stored directly on
+the metric, the exact isometric graph immersion
+\(\tilde{\Phi}(x) = (W_{\mathrm{eff}}^{1/2}\Phi(x), \sqrt{\lambda_{\mathrm{eff}}}\, x)\)
+is preserved identically across ~levi_civita_christoffel~, ~riemannian_hvp~,
+~second_fundamental_form~ (\(\tilde{J}_Z^T \widetilde{\mathrm{II}} \equiv 0\)),
+and all curvature diagnostics:
+
+#+begin_src rust
+// Reuse a caller-supplied orthonormal horizontal basis `z_basis` (k columns of length n_dof)
+let frozen = vec![false; 3 * sys.n_moving()];
+let unit_trace_metric = PullbackMetric::from_descriptor_with_basis(
+    &soap,
+    &sys,
+    weights.view(),
+    metric.z_basis().to_vec(),
+    frozen,
+    0.0,  // damping == 0.0 -> rho = rho_OAS
+    true, // unit_trace == true -> tr(G_hat) / k == 1
+    GramPrecision::AdaptiveCompensated,
+)?;
+let k = unit_trace_metric.free_dim();
+let g_hat = unit_trace_metric.gram_lambda();
+let mean_diag: f64 = (0..k).map(|i| g_hat[i * k + i]).sum::<f64>() / (k as f64);
+assert!((mean_diag - 1.0).abs() < 1e-13);
+#+end_src
+
 * Step 3: Exact second-order and curvature-adaptive geodesic retraction
 
 From tangential projection of the ambient Euclidean second derivative
@@ -409,6 +453,72 @@ println!(
     step_result.step_scale,
     step_result.retraction.velocity_metric_norm,
 );
+#+end_src
+
+** Optional ~eindir~ and ~readcon~ feature bridges
+
+Enable the optional ~eindir~ and/or ~readcon~ Cargo features on ~rgdesc-core~ to
+couple ~eindir_core::DifferentiableObjective~ objectives directly with
+~PullbackMetric~ or evaluate descriptors directly on ~readcon_core::types::ConFrame~
+structures:
+
+#+begin_src toml
+[dependencies]
+rgdesc-core = { version = "0.2", features = ["eindir", "readcon"] }
+#+end_src
+
+#+begin_src rust
+// Requires --features eindir
+use eindir_core::Rosenbrock;
+use rgdesc_core::{
+    CellSpec, MorsePairConfig, MorsePairDescriptor, PullbackConstraints, PullbackObjective,
+};
+
+let rosen = Rosenbrock::<9>::new();
+let morse = MorsePairDescriptor::new(MorsePairConfig::default())?;
+let moving_mask = vec![true, true, false]; // fix atom 2; 6 moving DOFs remain
+let constraints = PullbackConstraints::unconstrained(6);
+
+let bridge = PullbackObjective::new(
+    &rosen,
+    &morse,
+    None,
+    CellSpec::Free,
+    Some(moving_mask),
+    constraints,
+    0.0, // parameter-free OAS shrinkage
+)?;
+let x0 = [0.1, 0.2, 0.3, 1.3, 0.4, 0.2, -0.4, 1.1, 0.5];
+let step = bridge.curvature_adaptive_descent_step(&x0, 1e-3)?;
+println!(
+    "E: {:.4e} -> {:.4e}, ||g_R||_G = {:.4e}, t_eff = {:.4}",
+    step.evaluation.value,
+    step.next_value,
+    step.evaluation.riemannian_grad_norm,
+    step.retraction.step_scale,
+);
+#+end_src
+
+#+begin_src rust
+// Requires --features readcon
+use readcon_core::types::ConFrame;
+use rgdesc_core::{
+    eval_con_frame, eval_con_frame_with_jacobian, system_from_con_frame,
+    MorsePairConfig, MorsePairDescriptor,
+};
+
+let mut builder = ConFrame::builder([10.0, 10.0, 10.0], [90.0, 90.0, 90.0]);
+builder
+    .add_atom("C", 1.0, 1.0, 1.0, [false, false, false], 0, 12.011)
+    .add_atom("N", 2.15, 1.12, 0.95, [false, false, false], 1, 14.007)
+    .add_atom("H", 0.55, 2.02, 1.18, [true, true, true], 2, 1.008);
+let frame = builder.build().unwrap();
+
+let owned = system_from_con_frame(&frame)?;
+let morse = MorsePairDescriptor::new(MorsePairConfig::default())?;
+let vals = eval_con_frame(&morse, &frame)?;
+let (_vals_j, jac) = eval_con_frame_with_jacobian(&morse, &frame)?;
+assert_eq!(jac.ncols(), 3 * owned.as_view()?.n_moving());
 #+end_src
 
 * Polyglot equivalents: C++20, Fortran 2008, and Python

@@ -292,11 +292,39 @@ using the pre-computed compensated / Ruiz-equilibrated Cholesky factor.
 - Constructors:
   - ~PullbackMetric::from_descriptor(desc, sys, weights, constraints, damping)~
   - ~PullbackMetric::from_descriptor_with_precision(desc, sys, weights, constraints, damping, precision)~
+  - ~PullbackMetric::from_descriptor_with_basis(desc, sys, weights, z_basis, frozen_coordinates, damping, unit_trace, precision)~
   - ~PullbackMetric::from_jacobian(jacobian, weights, reference_coordinates, constraints, damping)~
   - ~PullbackMetric::from_jacobian_with_precision(jacobian, weights, reference_coordinates, constraints, damping, precision)~
+  - ~PullbackMetric::from_jacobian_with_basis(jacobian, weights, z_basis, frozen_coordinates, damping, unit_trace, precision)~
+- Caller-supplied horizontal bases and unit-trace shrinkage
+  (~from_jacobian_with_basis~, ~from_descriptor_with_basis~):
+  accepts a caller-supplied orthonormal horizontal basis ~z_basis~ (\(k\) columns
+  of length ~n_dof~ with \(Z^T Z = I_k\) vanishing on ~frozen_coordinates~, e.g.
+  an \(\mathbb{R}^{3N}/SE(3)\) horizontal frame) and non-negative weights
+  (\(w_\mu \ge 0\)).
+  - When ~unit_trace == false~, assembles \(G_\lambda = J_Z^T W J_Z + \lambda_{\mathrm{eff}} I_k\)
+    identically to ~from_jacobian_with_precision~.
+  - When ~unit_trace == true~, forms the exact unit-trace shrunk metric
+    \[
+      \hat{G} = \frac{1 - \rho}{\bar{\mu}} J_Z^T W J_Z + \rho I_k
+              = J_Z^T W_{\mathrm{eff}} J_Z + \lambda_{\mathrm{eff}} I_k,
+      \qquad \bar{\mu} = \frac{\operatorname{tr}(J_Z^T W J_Z)}{k},
+      \qquad \frac{\operatorname{tr}(\hat{G})}{k} = 1,
+    \]
+    with shrinkage \(\rho = \rho_{\mathrm{OAS}}\) when ~damping == 0.0~ and
+    \(\rho = \operatorname{clamp}(\lambda / (1 + \lambda), u, 1)\) when
+    ~damping > 0.0~ (falling back to \(\rho = 1\), \(W_{\mathrm{eff}} = 0\),
+    \(\hat{G} = I_k\) whenever \(k = 0\) or \(\bar{\mu} \le u\)). Storing
+    \(W_{\mathrm{eff}}\) and \(\lambda_{\mathrm{eff}} = \rho\) preserves the
+    exact isometric graph immersion
+    \(\tilde{\Phi}(x) = (W_{\mathrm{eff}}^{1/2}\Phi(x), \sqrt{\lambda_{\mathrm{eff}}}\, x)\)
+    across all Levi-Civita, curvature, and Riemannian Newton-CG queries and makes
+    Christoffel contractions and Riemannian HVPs strictly invariant under global
+    positive weight rescaling \(W \mapsto \alpha W\).
 - Accessors: ~dim()~, ~n_dof()~, ~free_dim()~, ~eff_damping()~, ~oas_rho()~,
   ~trace_gram()~, ~jacobian()~, ~reduced_jacobian()~, ~z_basis()~, ~values()~,
-  ~weights()~, ~gram_lambda()~, ~gram_abs_bound()~.
+  ~weights()~ (effective weights, scaled by \((1 - \rho)/\bar{\mu}\) when
+  ~unit_trace == true~), ~gram_lambda()~, ~gram_abs_bound()~.
 - Horizontal subspace and metric inner-product primitives:
   - ~to_reduced(v)~ (\(\hat{v} = Z^T v\)), ~lift_horizontal(v_hat)~ (\(v_H = Z \hat{v}\)),
     ~project_horizontal(v)~ (\(v_H = Z Z^T v\)), ~solve_metric_reduced(rhs_hat)~ (\(G_\lambda^{-1} \mathrm{rhs}\)).
@@ -392,6 +420,66 @@ All analysis routines in ~rgdesc_core::analysis~ are backed by
 - *~leader_cluster(rows, radius)~*: greedy radius-threshold DECAF leader
   clustering using compensated ~Sum2~ squared distances (~LeaderClustering~:
   ~centers~, ~assignments~, ~counts~).
+
+* Optional ecosystem bridges (~eindir~ and ~readcon~ features)
+
+~rgdesc-core~ ships two zero-overhead optional Cargo features for direct
+interoperability with ~eindir-core~ scalar optimization objectives and
+~readcon-core~ CON trajectory frames (neither feature is enabled by default).
+
+** ~eindir~ bridge (~--features eindir~, ~rgdesc_core::eindir_bridge~)
+
+Couples any ~eindir_core::DifferentiableObjective<f64>~ over flat ~3N~ Cartesian
+coordinates with a differentiable ~Descriptor~ and its constrained
+isometric-graph ~PullbackMetric~. Re-exported at the ~rgdesc_core~ crate root:
+
+- *~PullbackObjective::new(objective, descriptor, species, cell, moving_mask, constraints, damping)~*:
+  constructs the bridge after validating ~Objective::dim == Gradient::dim == 3 * N~,
+  ~moving_mask~ length ~N~ (atom-level fixed atoms excluded from the Jacobian),
+  ~constraints.frozen_coordinates~ length ~3 * n_moving~ (coordinate-level frozen
+  DOFs kept bit-exact unchanged), and finite non-negative ~damping~ (~0.0~ selects
+  parameter-free OAS shrinkage).
+- Builder & accessor methods: ~with_weights(weights)~ (strictly positive
+  descriptor weights, defaulting to ones), ~with_precision(precision)~
+  (~GramPrecision::AdaptiveCompensated~ or ~GramPrecision::OzakiCertified~),
+  ~objective()~, ~descriptor()~, ~damping()~, ~precision()~, ~constraints()~.
+- *~PullbackObjective::evaluate(x) -> Result<PullbackEvaluation, DescError>~*:
+  evaluates \(E(x)\) and \(\nabla E(x)\), pre-factors the constrained
+  ~PullbackMetric~, and returns ~PullbackEvaluation~ (~value~, ~euclid_grad~,
+  ~riemannian_grad~, ~riemannian_grad_norm~, ~metric~).
+- *~PullbackObjective::curvature_adaptive_descent_step(x, step_size) -> Result<PullbackStepResult, DescError>~*:
+  evaluates at ~x~, takes one parameter-free curvature-adaptive second-order
+  geodesic descent step along \(v = -\text{step\_size}\cdot g_R\), and returns
+  ~PullbackStepResult~ (~evaluation~, ~retraction: CurvatureAdaptiveRetraction~,
+  ~next_x~, ~next_value~). All atom-level fixed coordinates (~moving_mask~) and
+  coordinate-level frozen coordinates (~constraints.frozen_coordinates~) remain
+  bit-exact unchanged in ~next_x~.
+- *~PullbackObjective::curvature_adaptive_step_along(x, velocity) -> Result<CurvatureAdaptiveRetraction, DescError>~*:
+  pre-factors the constrained ~PullbackMetric~ at ~x~ and retracts along an
+  explicit moving-DOF tangent vector ~velocity~ (length ~3 * n_moving~) without
+  evaluating the scalar objective.
+
+** ~readcon~ bridge (~--features readcon~, ~rgdesc_core::readcon_bridge~)
+
+Converts ~readcon_core::types::ConFrame~ configurations directly into
+~OwnedSystem~ / ~SystemView~ and evaluates descriptors without intermediate
+copies. Re-exported at the ~rgdesc_core~ crate root:
+
+- *~OwnedSystem~*: owns ~positions: Vec<[f64; 3]>~, ~atomic_numbers: Vec<u32>~,
+  ~cell: CellSpec~, and ~moving_mask: Option<Vec<bool>>~, borrowable as a
+  zero-copy ~SystemView~ via ~OwnedSystem::as_view()~.
+- *~system_from_con_frame(frame: &ConFrame) -> Result<OwnedSystem, DescError>~*:
+  reads coordinates (preferring SoA ~frame.positions~ when populated), maps CON
+  element symbols via ~symbol_to_atomic_number~, converts CON header
+  ~lattice_vectors~ or ~boxl~ + ~angles~ with ~pbc_effective()~ into
+  ~CellSpec::Triclinic~ (or ~CellSpec::Free~ for non-periodic / zero-box frames,
+  rejecting non-positive lengths or angles outside \((0, 180)\) degrees), and
+  derives ~moving_mask~ from ~!atom.is_fixed()~ whenever any atom is fixed.
+- *~eval_con_frame(desc, frame) -> Result<Vec<f64>, DescError>~*: converts
+  ~frame~ and evaluates ~desc.compute(&view)~.
+- *~eval_con_frame_with_jacobian(desc, frame) -> Result<(Vec<f64>, Array2<f64>), DescError>~*:
+  converts ~frame~ and evaluates ~desc.compute_with_jacobian(&view)~, returning
+  the descriptor vector and dense \([D, 3 N_{\mathrm{mov}}]\) Jacobian.
 
 * Optional ~featomic~ parity and ~metatensor~ export (~rgdesc-metatensor~)
 

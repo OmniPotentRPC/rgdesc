@@ -34,8 +34,9 @@ Let `H = im(Z) subset R^{3N}` be the constrained horizontal subspace (`Z^T Z = I
 The augmented graph map `Phi_tilde(x) = (W^{1/2} Phi(x), sqrt(lambda) x)` into flat `R^{D + 3N}` with Jacobian `J_tilde_Z = (W^{1/2} J_Z, sqrt(lambda) Z)` (`J_Z = J(x) Z`) is an exact isometric immersion of `(H, G_lambda)` whose induced metric is identically `G_lambda = J_tilde_Z^T J_tilde_Z = J_Z^T W J_Z + lambda I_k > 0`.
 
 Pre-factored operator `PullbackMetric`:
-- Constructors: `from_descriptor`, `from_descriptor_with_precision`, `from_jacobian`, `from_jacobian_with_precision` (selecting `GramPrecision::AdaptiveCompensated` or `GramPrecision::OzakiCertified`).
-- Accessors: `dim`, `n_dof`, `free_dim`, `eff_damping`, `oas_rho`, `trace_gram`, `jacobian`, `reduced_jacobian`, `z_basis`, `values`, `weights`, `gram_lambda`, `gram_abs_bound`.
+- Constructors: `from_descriptor`, `from_descriptor_with_precision`, `from_descriptor_with_basis`, `from_jacobian`, `from_jacobian_with_precision`, `from_jacobian_with_basis` (selecting `GramPrecision::AdaptiveCompensated` or `GramPrecision::OzakiCertified`).
+  - `from_jacobian_with_basis` / `from_descriptor_with_basis` accept a caller-supplied orthonormal horizontal basis `z_basis` (e.g. an `R^{3N}/SE(3)` horizontal frame), `frozen_coordinates`, non-negative weights (`w >= 0`), and `unit_trace: bool`. When `unit_trace == true`, builds the exact unit-trace shrunk metric `G_hat = ((1 - rho) / mean_diag) * J_Z^T W J_Z + rho * I_k = J_Z^T W_eff J_Z + lambda_eff * I_k` (`tr(G_hat) / k == 1`, `rho = rho_OAS` when `damping == 0.0`, `rho = clamp(damping / (1 + damping), u, 1)` when `damping > 0.0`, fallback `W_eff = 0, rho = 1, G_hat = I_k` when `k == 0` or `mean_diag <= u`), storing `W_eff` and `lambda_eff = rho` to preserve the exact isometric graph immersion `Phi_tilde(x) = (W_eff^{1/2} Phi(x), sqrt(lambda_eff) x)` across all Levi-Civita, curvature, and Newton-CG queries with strict scale invariance under `W -> alpha W`.
+- Accessors: `dim`, `n_dof`, `free_dim`, `eff_damping`, `oas_rho`, `trace_gram`, `jacobian`, `reduced_jacobian`, `z_basis`, `values`, `weights` (effective weights when `unit_trace == true`), `gram_lambda`, `gram_abs_bound`.
 - Subspace & metric primitives: `to_reduced`, `lift_horizontal`, `project_horizontal`, `solve_metric_reduced`, `metric_inner` (`dot2` on augmented tangents, condition number `sqrt(kappa(G_lambda))`), `metric_norm` (`blue_norm2`), `metric_norm_sq`.
 - Exact geometric operations (`O(k^2)` solves using pre-factored compensated / Ruiz-equilibrated Cholesky):
   1. **Christoffel contraction** (`levi_civita_christoffel`, `christoffel_from_d2`):
@@ -73,6 +74,19 @@ Pre-factored operator `PullbackMetric`:
 - `ldexp_f64`: exact dyadic diagonal-jitter fallback schedule with zero mantissa rounding when numerical loss of SPD occurs.
 - `angle_rad`: Kahan's singularity-free angle for 2-plane parallelogram area in `sectional_curvature`.
 - `unit_roundoff`: IEEE-754 `u = 2^-53` deriving every numerical tolerance (GTO quadrature tail `sqrt(-2 ln u)` and Poisson-aliasing node count, Miller Bessel starting order, Spherical Bessel `eps_mach^(1/6)` Taylor switch, Jacobi & Weyl SPD bounds, ACE Racah zero tolerance, MGS2/Ruiz `sqrt(2u)`, OAS floor `2u`, `InverseDistanceConfig::default().eps = u^2`, `SteinhardtConfig::default().norm_eps = u`).
+
+## Optional Feature Bridges (`rgdesc-core`)
+- **`eindir` feature (`--features eindir`, `rgdesc_core::eindir_bridge`, re-exported at crate root)**:
+  Couples any `eindir_core::DifferentiableObjective<f64>` over flat `3N` Cartesian coordinates with a `Descriptor` and its constrained isometric-graph `PullbackMetric`.
+  - `PullbackObjective::new(objective, descriptor, species, cell, moving_mask, constraints, damping)` with builder methods `with_weights`, `with_precision` and accessors `objective`, `descriptor`, `damping`, `precision`, `constraints`. Supports both atom-level `moving_mask` (length `N`, excluded from Jacobian) and coordinate-level `constraints.frozen_coordinates` (length `3 * n_moving`, bit-exact zero displacement).
+  - `evaluate(&self, x) -> Result<PullbackEvaluation, DescError>` (`value`, `euclid_grad`, `riemannian_grad`, `riemannian_grad_norm`, `metric`).
+  - `curvature_adaptive_descent_step(&self, x, step_size) -> Result<PullbackStepResult, DescError>` (`evaluation`, `retraction`, `next_x`, `next_value`): takes one parameter-free curvature-adaptive second-order geodesic descent step along `-step_size * g_R`.
+  - `curvature_adaptive_step_along(&self, x, velocity) -> Result<CurvatureAdaptiveRetraction, DescError>`: retracts along an explicit moving-DOF tangent vector without evaluating the scalar objective.
+- **`readcon` feature (`--features readcon`, `rgdesc_core::readcon_bridge`, re-exported at crate root)**:
+  Converts `readcon_core::types::ConFrame` frames into `OwnedSystem` / `SystemView` and evaluates descriptors directly.
+  - `OwnedSystem` (`positions`, `atomic_numbers`, `cell`, `moving_mask`, `as_view()`).
+  - `system_from_con_frame(frame: &ConFrame) -> Result<OwnedSystem, DescError>` (maps CON `lattice_vectors` or `boxl` + `angles` + `pbc_effective()` to `CellSpec::Triclinic` or `CellSpec::Free`, maps symbols via `symbol_to_atomic_number`, and derives `moving_mask` from `!atom.is_fixed()`).
+  - `eval_con_frame(desc, frame) -> Result<Vec<f64>, DescError>` and `eval_con_frame_with_jacobian(desc, frame) -> Result<(Vec<f64>, Array2<f64>), DescError>`.
 
 ## Ecosystem (`https://scimap.rgoswami.me`)
 - `rgsafemath`: certified compensated arithmetic, MGS2, Ruiz equilibration, Ozaki Scheme II GEMM.
