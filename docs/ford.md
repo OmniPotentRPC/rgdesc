@@ -1,12 +1,12 @@
 ---
 project: rgdesc (Fortran bindings)
-summary: Idiomatic Fortran 2008+ wrapper and iso_c_binding FFI layer over the rgdesc C ABI v1.0.
+summary: Idiomatic Fortran 2008+ wrapper and iso_c_binding FFI layer over the rgdesc C ABI v1.0, including exact 2nd-order AD and Levi-Civita Riemannian pullback geometry.
 project_github: https://github.com/OmniPotentRPC/rgdesc
 project_website: https://rgdesc.rgoswami.me
 author: Rohit Goswami
-author_email: rgoswami@ieee.org
+email: rgoswami@ieee.org
 license: mit
-version: 0.1.3
+version: 0.2.0
 src_dir: ../fortran/src
 include: ../include
 output_dir: _build/ford
@@ -28,13 +28,15 @@ md_extensions: markdown.extensions.toc
 The Fortran bindings for `rgdesc` provide two cleanly layered modules under `fortran/src/`:
 
 1. **`rgdesc_ffi` (`fortran/src/rgdesc_ffi.f90`)**: Low-level `iso_c_binding` declarations
-   matching `include/rgdesc.h` (ABI v1.0) — versioned configuration structs, status codes,
-   opaque handle pointers, and direct C entry points (`rgdesc_soap_create`,
-   `rgdesc_eval`, `rgdesc_eval_with_jacobian`, `rgdesc_regularized_pullback`, etc.).
-2. **`rgdesc` (`fortran/src/rgdesc.f90`)**: High-level, memory-safe Fortran wrapper types
-   with `final` destructors, assumed-shape `real(real64)` array interfaces, column-major to
-   row-major transposition helpers for positions and dense Jacobians, and status-to-error
-   diagnostics.
+   matching `include/rgdesc.h` (ABI v1.0) -- versioned configuration structs, status codes,
+   opaque handle pointers, first- and second-order AD entry points
+   (`rgdesc_eval_jacobian`, `rgdesc_directional_second_derivative`,
+   `rgdesc_weighted_hessian_vec`), and `rgdesc_pullback_metric_*` Levi-Civita Riemannian
+   geometry bindings.
+2. **`rgdesc` (`fortran/src/rgdesc.f90`)**: High-level, memory-safe Fortran 2008 wrapper types
+   (`rgdesc_plan`, `rgdesc_pullback_metric`) with `final` destructors, assumed-shape
+   `real(real64)` array interfaces, zero-copy `(3, n_atoms)` coordinate handling, exact
+   2nd-order AD, geodesic retractions, Gauss curvatures, and status-to-error diagnostics.
 
 ## Building with `fpm` or Meson
 

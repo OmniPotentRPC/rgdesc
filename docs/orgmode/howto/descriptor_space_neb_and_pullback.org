@@ -1,17 +1,18 @@
-#+TITLE: Descriptor-space NEB and Riemannian pullback
+#+TITLE: Descriptor-space NEB and Riemannian pullback geometry
 #+OPTIONS: toc:nil num:nil
 
-Cartesian nudged elastic band (NEB) interpolation can suffer from atomic clashes,
-artificial rotational drift, and poor tangent alignment in flexible or
-surface-reconstructing systems. ~rgdesc~ provides the differentiable descriptor
-chart \(p(\mathbf{x})\), its analytic Jacobian \(J = \partial p / \partial \mathbf{x}\),
-and the constrained weighted Tikhonov pullback required to run NEB forces and
-tangent projections in descriptor space — matching both ~rgsaddle~ and ~eOn~'s
-~[SOAP NEB]~ workflow.
+Cartesian nudged elastic band (NEB) interpolation and local minimization can
+suffer from atomic clashes, artificial rotational drift, and poor tangent
+alignment in flexible or surface-reconstructing systems. ~rgdesc~ provides the
+differentiable descriptor chart \(\Phi(\mathbf{x})\), its exact analytic
+first- and second-order derivatives, constrained parameter-free OAS/Tikhonov
+pullback (~regularized_pullback~), and the full exact isometric-graph
+Levi-Civita Riemannian geometry operator (~PullbackMetric~) -- matching
+~rgsaddle~, ~rgmin~, and ~eOn~'s ~[SOAP NEB]~ workflows.
 
 * The Riemannian pullback metric
 
-Given a descriptor map \(p: \mathbb{R}^{3 N_{\mathrm{mov}}} \to \mathbb{R}^D\)
+Given a descriptor map \(\Phi: \mathbb{R}^{3 N_{\mathrm{mov}}} \to \mathbb{R}^D\)
 with Jacobian \(J(\mathbf{x}) \in \mathbb{R}^{D \times 3 N_{\mathrm{mov}}}\),
 positive diagonal feature weights \(W = \mathrm{diag}(w_1, \dots, w_D)\), and a
 linear constraint subspace \(C \Delta \mathbf{x} = \mathbf{0}\) (frozen
@@ -24,19 +25,35 @@ constraints), ~regularized_pullback~ solves:
 \]
 
 Let \(Z \in \mathbb{R}^{3 N_{\mathrm{mov}} \times k}\) be an orthonormal basis
-for \(\ker(C)\) constructed by modified Gram-Schmidt. Setting
+for \(\ker(C)\) constructed by two-pass Modified Gram-Schmidt (MGS2) with
+106-bit compensated ~rgsafemath_core::dot2~ and polished via
+~rgsafemath_core::mgs2_reorthogonalize~ so \(\|Z^T Z - I_k\|_F = O(u)\). Setting
 \(\Delta \mathbf{x} = Z \mathbf{y}\) and \(J_Z = J Z\) yields the symmetric
-positive-definite (SPD) regularized Riemannian metric:
+positive-definite (SPD) regularized Riemannian pullback metric:
 
 \[
 G_\lambda = J_Z^T W J_Z + \lambda I_k, \qquad G_\lambda \mathbf{y} = J_Z^T W \Delta p.
 \]
 
-~regularized_pullback~ forms \(J_Z^T W J_Z\) via ~fast_gemm::weighted_gram~
-(Strassen-Winograd with exact dyadic prescaling over ~faer~), solves the SPD
-system with Cholesky (~solve_spd~), lifts \(\Delta \mathbf{x} = Z \mathbf{y}\),
-enforces exact zero on frozen coordinates, and clips the step to
-\(\|\Delta \mathbf{x}\|_2 \le r_{\mathrm{trust}} \cdot \ell_{\mathrm{scale}}\).
+Under the hood, both ~regularized_pullback~ and ~PullbackMetric~ use certified
+~rgsafemath~ 0.6.0 numerics:
+
+- *Parameter-free OAS damping*: passing ~damping == 0.0~ (or
+  ~PullbackConfig::oas(trust_radius, length_scale)~) computes closed-form Oracle
+  Approximating Shrinkage (~oas_shrinkage~) over the constrained subspace \(Z\),
+  keeping steps scale-invariant under uniform rescaling of \((J, \Delta p)\).
+- *Adaptive or certified Gram assembly*: ~GramPrecision::AdaptiveCompensated~
+  forms \(J_Z^T W J_Z\) with 106-bit compensated ~dot2~ for \(k \le 128\) and
+  dyadic-prescaled Strassen-Winograd / ~faer~ GEMM above; selecting
+  ~GramPrecision::OzakiCertified~ (or calling ~certified_weighted_gram~) uses
+  Ozaki Scheme II modular CRT arithmetic (~ozaki2_gemm~) with outward-rounded
+  entrywise forward-error bounds.
+- *Ruiz-equilibrated Cholesky*: ~solve_spd~ and ~PullbackMetric~ apply symmetric
+  two-sided Ruiz \(\ell_\infty\) diagonal equilibration (~ruiz_equilibrate~)
+  with an exact dyadic (~ldexp_f64~) jitter fallback whenever direct Cholesky
+  encounters severe cross-scale conditioning, lifts \(\Delta \mathbf{x} = Z \mathbf{y}\)
+  with 106-bit ~Sum2~, enforces exact zero on frozen coordinates, and clips with
+  overflow-safe ~blue_norm2~ at \(r_{\mathrm{trust}} \cdot \ell_{\mathrm{scale}}\).
 
 * Manifold-tangent projection for descriptor-space NEB
 
@@ -44,19 +61,19 @@ For an interior NEB image \(i\) between images \(i-1\) and \(i+1\):
 
 1. Evaluate \((p_i, J_i) = \mathrm{eval\_with\_jacobian}(\mathbf{x}_i)\) and
    neighbouring descriptors \(p_{i-1}, p_{i+1}\).
-2. Form the energy-weighted Henkelman-Jónsson (or Mills-Jónsson-Schenter)
+2. Form the energy-weighted Henkelman-Jonsson (or Mills-Jonsson-Schenter)
    tangent \(\hat{\tau}_p\) in descriptor space from \(\Delta p_+ = p_{i+1} - p_i\)
    and \(\Delta p_- = p_i - p_{i-1}\).
 3. Pull back the descriptor-space spring displacement
    \(\Delta p_{\mathrm{spring}} = k_{\mathrm{spring}} (\|\Delta p_+\| - \|\Delta p_-\|) \hat{\tau}_p\)
    and the tangent direction \(\hat{\tau}_p\) itself onto Cartesian coordinates
-   via ~regularized_pullback~:
+   via ~regularized_pullback~ (using ~PullbackConfig::oas~ for parameter-free damping):
 
 #+begin_src rust
 use ndarray::Array1;
 use rgdesc_core::{
     regularized_pullback, CellSpec, Descriptor, PullbackConfig,
-    PullbackConstraints, SoapConfig, SoapDescriptor, SystemView,
+    PullbackConstraints, SoapDescriptor, SystemView,
 };
 
 fn pullback_tangent_and_spring(
@@ -130,6 +147,100 @@ fn pullback_tangent_and_spring(
    \]
    and hand it to ~rgsaddle~ / ~rgmin~'s host-controlled optimizer step.
 
+* Exact second-order Riemannian geometry with ~PullbackMetric~
+
+For any descriptor implementing exact matrix-free second derivatives
+(~SoapDescriptor~, ~AceDescriptor~, ~MorsePairDescriptor~,
+~InverseDistanceDescriptor~, ~PairAngularChiralDescriptor~,
+~SteinhardtDescriptor~), ~PullbackMetric~ pre-factors
+\(G_\lambda = J_Z^T W J_Z + \lambda I_k\) once and exposes all exact
+Levi-Civita operators of the isometric graph immersion
+\(\tilde{\Phi}(x) = (W^{1/2}\Phi(x), \sqrt{\lambda}\, x)\) with \(O(k^2)\)
+per-query solves:
+
+- *Geodesic retraction & parallel transport*: take curved manifold steps
+  \(R_x^{(2)}(v) = x + v_H - \tfrac{1}{2}\Gamma(x)[v_H, v_H]\) and transport
+  previous search directions, conjugate gradients, or dimer modes via
+  \(P_{x \to R_x(v)}(w) = w_H - \Gamma(x)[v_H, w_H]\).
+- *Matrix-free Riemannian gradient & HVP*: supply a scalar PES gradient
+  \(\nabla E(x)\) and Euclidean HVP \(H_E v_H\) to compute
+  \(\operatorname{Hess}_{G_\lambda} E(x)[v_H] = Z G_\lambda^{-1} Z^T (H_E v_H - (D_{v_H} J)^T W J g_R)\)
+  for ~rgmin~ Riemannian trust-region / Newton-CG or ~rgsaddle~ minimum-mode
+  curvature estimation.
+- *Parameter-free chart-fold and sectional curvature diagnostics*: monitor
+  normal curvature \(\kappa_N(x, v) = \|\widetilde{\mathrm{II}}(v, v)\|_2 / \|v_H\|_{G_\lambda}^2\)
+  (~kappa_normal~ in ~NormalCurvatureReport~, detecting descriptor chart folding
+  before steps leave the local chart) and intrinsic Gauss-equation sectional
+  curvature \(K(u, v)\) across reaction 2-planes.
+
+#+begin_src rust
+use ndarray::Array1;
+use rgdesc_core::{
+    Descriptor, GramPrecision, PullbackConstraints, PullbackMetric,
+    SoapDescriptor, SystemView,
+};
+
+fn riemannian_step_and_diagnostics(
+    soap: &SoapDescriptor,
+    sys: &SystemView<'_>,
+    euclid_grad: &[f64],
+    euclid_hvp_along_v: &[f64],
+    step_v: &[f64],
+    prev_dir_w: &[f64],
+    plane_u: &[f64],
+) -> Result<(), rgdesc_core::DescError> {
+    let d = soap.dim_for_system(sys)?;
+    let weights = Array1::ones(d);
+    let mut constraints = PullbackConstraints::unconstrained(3 * sys.n_moving());
+    constraints.remove_translation = true;
+
+    // Pre-factor G_lambda with parameter-free OAS shrinkage (damping == 0.0).
+    // Use GramPrecision::OzakiCertified for outward-rounded Gram error bounds.
+    let metric = PullbackMetric::from_descriptor_with_precision(
+        soap,
+        sys,
+        weights.view(),
+        &constraints,
+        0.0,
+        GramPrecision::OzakiCertified,
+    )?;
+
+    // 1. Exact Riemannian gradient & matrix-free Riemannian Hessian-vector product
+    let g_r = metric.riemannian_gradient(euclid_grad)?;
+    let hess_v = metric.riemannian_hvp(soap, sys, euclid_grad, step_v, euclid_hvp_along_v)?;
+
+    // 2. Exact 2nd-order geodesic retraction and 1st-order Levi-Civita parallel transport
+    let retr = metric.geodesic_retraction(soap, sys, step_v)?;
+    let transported_w = metric.parallel_transport(soap, sys, step_v, prev_dir_w)?;
+
+    // 3. Parameter-free normal/chart-fold curvature and Gauss sectional curvature
+    let nc = metric.normal_curvature(soap, sys, step_v)?;
+    let sc = metric.sectional_curvature(soap, sys, plane_u, step_v)?;
+
+    // Verify exact orthogonality J_tilde_Z^T II_tilde == 0 (to machine precision)
+    let res = metric.tangent_projection_residual(&nc.second_fundamental_form)?;
+    assert!(res.iter().all(|x| x.abs() < 1e-12));
+
+    let _ = (
+        g_r,
+        hess_v,
+        retr.retracted_positions,
+        retr.acceleration_ratio,
+        transported_w,
+        nc.kappa_normal,
+        nc.curvature_radius,
+        sc.sectional_curvature,
+    );
+    Ok(())
+}
+#+end_src
+
+See @@rst::doc:`../tutorials/riemannian_pullback_geometry`@@ for an end-to-end
+walkthrough covering ~curvature_adaptive_geodesic_retraction~,
+~ricci_curvature~, ~scalar_curvature~, and ~riemannian_newton_cg~, and see
+@@rst::doc:`../explanation/architecture_and_math`@@ for the full derivation of
+the Exact Isometric Graph Immersion Theorem and Gauss equation.
+
 * Enforcing frozen atoms and rigid molecular groups
 
 ~PullbackConstraints~ supports three orthogonal constraint classes simultaneously:
@@ -142,7 +253,9 @@ fn pullback_tangent_and_spring(
   distances within each rigid group to first order by adding the linearized bond
   vectors \((\mathbf{r}_j - \mathbf{r}_i) / \|\mathbf{r}_j - \mathbf{r}_i\|\)
   to the forbidden subspace. When ~rigid_group_labels~ is non-empty, pass the
-  current flattened coordinates in ~reference_coordinates~.
+  current flattened coordinates in ~reference_coordinates~ (for
+  ~PullbackMetric::from_descriptor~, moving reference coordinates are extracted
+  automatically from ~SystemView~).
 
 * Migrating from ~eOn~ ~[SOAP NEB]~
 
@@ -158,7 +271,7 @@ message passed to ~rgsaddle_descriptor_band_create_from_capnp~:
 | ~max_radial~           | ~SoapConfig::max_radial~                |
 | ~max_angular~          | ~SoapConfig::max_angular~               |
 | ~include_l0~           | ~SoapConfig::include_l0~                |
-| ~tikhonov_lambda~      | ~PullbackConfig::damping~               |
+| ~tikhonov_lambda~      | ~PullbackConfig::damping~ (~0.0~ enables OAS) |
 | ~max_move~             | ~PullbackConfig::trust_radius~          |
 | ~auto_scale_from_rnn~  | ~SoapConfig::auto_scale~                |
 

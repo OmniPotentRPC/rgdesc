@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import tomllib
 from pathlib import Path
 
@@ -112,6 +114,7 @@ html_theme = "shibuya"
 html_title = "rgdesc"
 html_baseurl = "https://rgdesc.rgoswami.me/"
 sitemap_url_scheme = "{link}"
+sitemap_excludes = ["search.html", "genindex.html"]
 
 html_static_path = ["source/_static"]
 html_css_files = ["custom.css"]
@@ -122,11 +125,11 @@ html_extra_path = [
     if p.exists()
 ]
 
+_SITE_ORIGIN = "https://rgdesc.rgoswami.me/"
+_DESCRIPTION_LIMIT = 155
 _DEFAULT_DESCRIPTION = (
-    "rgdesc: Pure-Rust differentiable atomistic structural descriptors (SOAP, ACE, "
-    "Morse-pair, Steinhardt) with exact analytic Jacobians, sparse support blocks, "
-    "JVP/VJP operators, and constrained OAS/Tikhonov Riemannian pullback across "
-    "Rust, C, C++20, Fortran, and Python."
+    "Pure-Rust differentiable descriptors (SOAP, ACE, Morse, Steinhardt) with "
+    "exact 1st/2nd-order AD, Levi-Civita pullback geometry, and rgsafemath numerics."
 )
 
 html_context = {
@@ -227,6 +230,11 @@ html_theme_options = {
                     "summary": "Publication-grade potential-energy and descriptor plotting",
                 },
                 {
+                    "title": "scimap",
+                    "url": "https://scimap.rgoswami.me",
+                    "summary": "Live scientific software dependency cross-section across the ecosystem",
+                },
+                {
                     "title": "Research Portal",
                     "url": "https://research.rgoswami.me",
                     "summary": "Publications, open-source software, and research notes",
@@ -254,14 +262,272 @@ linkcheck_ignore = [
 ]
 
 
+_PUNCT_TO_ASCII = str.maketrans(
+    {
+        "\u2014": "-",
+        "\u2013": "-",
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u2026": "...",
+        "\u00a0": " ",
+        "\u2212": "-",
+    }
+)
+
+_DANGLING_WORDS = {
+    "a",
+    "an",
+    "and",
+    "as",
+    "at",
+    "by",
+    "for",
+    "from",
+    "in",
+    "of",
+    "on",
+    "or",
+    "such",
+    "than",
+    "the",
+    "to",
+    "with",
+}
+
+# Grounded in docs/orgmode/explanation/architecture_and_math.org.
+_ARCHITECTURE_FAQ = (
+    (
+        "How does rgdesc achieve zero-CMake, zero-libtorch exact analytic first- and second-order derivatives?",
+        "rgdesc-core is written in pure Rust directly on minimage (free, "
+        "orthorhombic, triclinic, slab, and wire PBC), linkcell (CSR neighbor "
+        "lists), and rgsafemath-core 0.6.0 (dot2, Sum2, blue_norm2, "
+        "mgs2_reorthogonalize, ruiz_equilibrate, ozaki2_gemm, angle_rad, "
+        "unit_roundoff). Instead of polar-angle spherical harmonics or "
+        "reverse-mode tensor tape engines, it evaluates pole-free Cartesian "
+        "homogeneous solid harmonics and propagates first-order dual 1-jets "
+        "(real_spherical_harmonics_and_grad_jet) with exact radial and cutoff "
+        "second derivatives, computing dense Jacobians, sparse per-atom "
+        "support blocks, JVP/VJP, directional_second_derivative, and adjoint "
+        "weighted_hessian_vec in O(single eval) time across SOAP, ACE (nu=3), "
+        "Morse-pair, inverse-distance, pair-angular-chiral, and Steinhardt "
+        "descriptors.",
+    ),
+    (
+        "What does the Exact Isometric Graph Immersion Theorem provide for Levi-Civita geometry without magic constants?",
+        "Treating Phi_tilde(x) = (W^(1/2) Phi(x), sqrt(lambda) x) as an exact "
+        "isometric immersion of the constrained horizontal subspace "
+        "(H, G_lambda) into flat R^(D + 3N) induces "
+        "G_lambda = J_Z^T W J_Z + lambda I_k identically, with parameter-free "
+        "closed-form OAS shrinkage when damping == 0.0 and every numerical "
+        "tolerance derived from IEEE-754 unit_roundoff = 2^-53. Tangential and "
+        "normal splitting of ambient Euclidean derivatives gives exact "
+        "Levi-Civita Christoffel contractions, second-order and "
+        "curvature-adaptive geodesic retractions, first-order parallel "
+        "transport, matrix-free Riemannian gradients and Hessian-vector "
+        "products, Riemannian Newton-CG, Gauss second fundamental form normal "
+        "curvature, and exact Gauss-equation sectional, Ricci, and scalar "
+        "curvatures with zero approximations.",
+    ),
+    (
+        "How does rgdesc integrate across the scimap.rgoswami.me scientific software stack?",
+        "rgdesc is the unified structural-chart and Riemannian-geometry layer "
+        "of scimap.rgoswami.me: rgsafemath supplies 106-bit compensated "
+        "reductions, MGS2, Ruiz equilibration, and Ozaki Scheme II certified "
+        "Gram kernels; rgmin consumes PullbackMetric (riemannian_gradient, "
+        "riemannian_hvp, riemannian_newton_cg, geodesic_retraction, "
+        "parallel_transport) for intrinsic manifold optimization; rgsaddle "
+        "drives descriptor-space NEB, geodesic interpolation, minimum-mode "
+        "following, and IRC; gpridge consumes sparse SOAP environments, "
+        "InverseDistanceDescriptor, and SHA-256 DescriptorDigest keys for GP "
+        "surrogates; landfold uses DescriptorDigest, DECAF leader_cluster, "
+        "and normal/sectional/Ricci/scalar curvature diagnostics to detect "
+        "chart folding; amsel uses auto-r_nn SOAP and Wilson-Hilferty "
+        "select_active_atoms; and anneal uses PairAngularChiralDescriptor, "
+        "SpeciesLeftover, and leader_cluster for structural diversity sampling.",
+    ),
+)
+
+
+def _ascii_text(text: str) -> str:
+    """Collapse whitespace and keep the description in ASCII."""
+    text = text.translate(_PUNCT_TO_ASCII)
+    text = "".join(ch if ord(ch) < 128 else " " for ch in text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _tidy_clip(window: str) -> str:
+    """Drop an open parenthetical and a trailing function word."""
+    if window.count("(") > window.count(")"):
+        cut = window.rfind("(")
+        if cut >= 40:
+            window = window[:cut]
+    window = window.rstrip(" ,;:-")
+    words = window.split(" ")
+    while len(words) > 6 and words[-1].strip(" ,;:").casefold() in _DANGLING_WORDS:
+        words.pop()
+    return " ".join(words).rstrip(" ,;:-")
+
+
+def _clip_description(text: str, limit: int = _DESCRIPTION_LIMIT) -> str:
+    """Clip on a sentence boundary, else on a word boundary."""
+    text = _ascii_text(text)
+    if len(text) <= limit:
+        return text
+    window = text[:limit]
+    sentence_at = -1
+    for idx, ch in enumerate(window):
+        if ch in ".!?" and idx >= 40:
+            nxt = window[idx + 1] if idx + 1 < len(window) else " "
+            if nxt.isspace() or idx + 1 == len(window):
+                sentence_at = idx
+    if sentence_at >= 40:
+        return _tidy_clip(window[: sentence_at + 1].strip())
+    space = window.rfind(" ")
+    if space >= 40:
+        return _tidy_clip(window[:space])
+    return _tidy_clip(window)
+
+
+def _is_boilerplate(text: str) -> bool:
+    folded = text.casefold()
+    if not folded:
+        return False
+    if folded == _ascii_text(_DEFAULT_DESCRIPTION).casefold():
+        return True
+    markers = (
+        "rgdesc: pure-rust differentiable atomistic structural descriptors",
+        "pure-rust differentiable descriptors (soap, ace, morse, steinhardt)",
+    )
+    return any(folded.startswith(marker) for marker in markers)
+
+
+def _meta_description(context: dict) -> str:
+    meta = context.get("meta")
+    if not isinstance(meta, dict):
+        meta = {}
+        context["meta"] = meta
+    raw = meta.get("description", "")
+    if isinstance(raw, (list, tuple)):
+        raw = " ".join(str(part) for part in raw)
+    return _ascii_text(str(raw))
+
+
+def _first_paragraph(doctree) -> str:
+    if doctree is None:
+        return ""
+    from docutils import nodes
+
+    paragraphs = (
+        doctree.findall(nodes.paragraph)
+        if hasattr(doctree, "findall")
+        else doctree.traverse(nodes.paragraph)
+    )
+    for node in paragraphs:
+        parent = getattr(node, "parent", None)
+        if parent is not None and parent.__class__.__name__ in {
+            "caption",
+            "legend",
+            "list_item",
+            "topic",
+        }:
+            continue
+        text = _ascii_text(node.astext())
+        if len(text) < 40 or len(text.split()) < 6:
+            continue
+        return text
+    return ""
+
+
+def _software_jsonld() -> str:
+    payload = {
+        "@context": "https://schema.org",
+        "@type": "SoftwareSourceCode",
+        "name": "rgdesc",
+        "version": release,
+        "description": _DEFAULT_DESCRIPTION,
+        "codeRepository": "https://github.com/OmniPotentRPC/rgdesc",
+        "url": "https://rgdesc.rgoswami.me",
+        "license": "https://opensource.org/licenses/MIT",
+        "programmingLanguage": ["Rust", "C", "C++", "Fortran", "Python"],
+        "author": {
+            "@type": "Person",
+            "@id": "https://research.rgoswami.me/#person",
+            "name": "Rohit Goswami",
+            "url": "https://research.rgoswami.me/",
+            "sameAs": [
+                "https://orcid.org/0000-0002-2393-8056",
+                "https://github.com/HaoZeke",
+                "https://rgoswami.me/",
+            ],
+        },
+    }
+    return json.dumps(payload, ensure_ascii=True).replace("<", "\\u003c")
+
+
+def _faq_jsonld() -> str:
+    payload = {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+            {
+                "@type": "Question",
+                "name": question,
+                "acceptedAnswer": {"@type": "Answer", "text": answer},
+            }
+            for question, answer in _ARCHITECTURE_FAQ
+        ],
+    }
+    return json.dumps(payload, ensure_ascii=True).replace("<", "\\u003c")
+
+
 def _inject_seo_context(app, pagename, templatename, context, doctree) -> None:
-    """Populate canonical URL, meta description, and Org edit links per page."""
-    canonical = f"{html_baseurl}{'' if pagename == 'index' else pagename + '.html'}"
+    """Set canonical URL, clipped ASCII description, and structured JSON-LD."""
+    del app, templatename
+    if pagename == "index":
+        canonical = _SITE_ORIGIN
+    else:
+        canonical = f"{_SITE_ORIGIN}{pagename}.html"
+    paragraph = _first_paragraph(doctree)
+    meta_desc = _meta_description(context)
+    if paragraph and (not meta_desc or (pagename != "index" and _is_boilerplate(meta_desc))):
+        chosen = paragraph
+    elif meta_desc:
+        chosen = meta_desc
+    elif paragraph:
+        chosen = paragraph
+    else:
+        chosen = _DEFAULT_DESCRIPTION
+    description = _clip_description(chosen) or _clip_description(_DEFAULT_DESCRIPTION)
+    meta = context.get("meta")
+    if not isinstance(meta, dict):
+        meta = {}
+        context["meta"] = meta
+    meta["description"] = description
+    meta["canonical_url"] = canonical
+    context["rgdesc_description"] = description
     context["rgdesc_canonical_url"] = canonical
-    context["rgdesc_description"] = _DEFAULT_DESCRIPTION
-    org_file = _DOCS_DIR / "orgmode" / f"{pagename}.org"
-    if org_file.exists():
-        context["page_source_suffix"] = ".org"
+    if pagename == "index":
+        context["rgdesc_jsonld"] = _software_jsonld()
+    elif pagename == "explanation/architecture_and_math":
+        context["rgdesc_jsonld"] = _faq_jsonld()
+
+
+def _edit_org_source(app, pagename, templatename, context, doctree) -> None:
+    """Point 'Edit this page' to the Org-mode source rather than generated RST."""
+    del app, templatename, doctree
+    org = _DOCS_DIR / "orgmode" / f"{pagename}.org"
+    if not org.is_file():
+        context["edit_source_link"] = lambda filename: None
+        return
+    url = (
+        "https://github.com/"
+        f"{html_context['source_user']}/{html_context['source_repo']}/blob/"
+        f"{html_context['source_version']}{html_context['source_docs_path']}"
+        f"{pagename}.org"
+    )
+    context["edit_source_link"] = lambda filename: url
 
 
 def _sync_llms_files(app, exception) -> None:
@@ -279,4 +545,5 @@ def _sync_llms_files(app, exception) -> None:
 
 def setup(app) -> None:
     app.connect("html-page-context", _inject_seo_context)
+    app.connect("html-page-context", _edit_org_source, priority=900)
     app.connect("build-finished", _sync_llms_files)

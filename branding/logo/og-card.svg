@@ -1,5 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none" role="img" aria-labelledby="rgdOgTitle">
-  <title id="rgdOgTitle">rgdesc -- Differentiable Atomistic Structural Descriptors</title>
+  <title id="rgdOgTitle">rgdesc -- Differentiable Descriptors &amp; Riemannian Pullback Geometry</title>
+  <desc>Pure-Rust SOAP, ACE, Morse-pair, and Steinhardt descriptors with exact 1st and 2nd-order analytic AD, Levi-Civita pullback curvature, and rgsafemath certified numerics.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="630" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#0D0C18"/>
@@ -51,15 +52,15 @@
         font-size="64" font-weight="750" letter-spacing="-1.6"><tspan fill="#FBBF24">rg</tspan><tspan fill="#F8FAFC">desc</tspan></text>
   <rect x="466" y="108" width="96" height="34" rx="17" fill="#312E81" stroke="#FBBF24" stroke-width="1.2"/>
   <text x="514" y="131" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
-        font-size="16" font-weight="700" fill="#FDE68A">v0.1.3</text>
+        font-size="16" font-weight="700" fill="#FDE68A">v0.2.0</text>
 
   <text x="236" y="196" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
-        font-size="24" font-weight="600" fill="#C7D2FE">Differentiable Atomistic Structural Descriptors &amp; Pullback</text>
+        font-size="24" font-weight="600" fill="#C7D2FE">Differentiable Descriptors &amp; Riemannian Pullback Geometry</text>
 
   <text x="86" y="286" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
-        font-size="22" font-weight="400" fill="#E2E8F0">Pure-Rust SOAP, ACE, Morse-pair, and Steinhardt descriptors with exact</text>
+        font-size="21.5" font-weight="400" fill="#E2E8F0">Pure-Rust SOAP, ACE, Morse-pair, and Steinhardt descriptors with exact 1st &amp; 2nd-order</text>
   <text x="86" y="320" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
-        font-size="22" font-weight="400" fill="#E2E8F0">analytic Jacobians, sparse support blocks, JVP/VJP, and Riemannian pullback.</text>
+        font-size="21.5" font-weight="400" fill="#E2E8F0">analytic AD, Levi-Civita pullback curvature, and rgsafemath certified numerics.</text>
 
   <!-- 4 Verified Metric Cards -->
   <g transform="translate(86, 370)">
@@ -69,9 +70,9 @@
     <text x="20" y="100" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#A5B4FC">Machine-precision symmetry</text>
 
     <rect x="262" y="0" width="242" height="122" rx="14" fill="#1A1838" stroke="#3730A3" stroke-width="1.4"/>
-    <text x="282" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="32" font-weight="700" fill="#FBBF24">3.3e-10</text>
-    <text x="282" y="78" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="600" fill="#F8FAFC">Analytic Jacobian</text>
-    <text x="282" y="100" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#A5B4FC">Worst central-FD agreement</text>
+    <text x="282" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="32" font-weight="700" fill="#FBBF24">&lt; 1e-13</text>
+    <text x="282" y="78" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14.5" font-weight="600" fill="#F8FAFC">2nd-Order Adjoint &amp; Gauss</text>
+    <text x="282" y="100" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#A5B4FC">Exact Gauss curvature &amp; II</text>
 
     <rect x="524" y="0" width="242" height="122" rx="14" fill="#1A1838" stroke="#3730A3" stroke-width="1.4"/>
     <text x="544" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="32" font-weight="700" fill="#FBBF24">1.23x</text>
@@ -81,7 +82,7 @@
     <rect x="786" y="0" width="242" height="122" rx="14" fill="#1A1838" stroke="#3730A3" stroke-width="1.4"/>
     <text x="806" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="32" font-weight="700" fill="#FBBF24">5 Langs</text>
     <text x="806" y="78" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="600" fill="#F8FAFC">Zero-CMake Pure Core</text>
-    <text x="806" y="100" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#A5B4FC">Rust, C, C++20, Fortran, Python</text>
+    <text x="806" y="100" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" fill="#A5B4FC">Rust, C11, C++20, Fortran, Python</text>
   </g>
 
   <text x="86" y="556" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="600" fill="#FCD34D">https://rgdesc.rgoswami.me</text>

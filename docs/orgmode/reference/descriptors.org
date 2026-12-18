@@ -1,47 +1,110 @@
-#+TITLE: Descriptors and analysis reference
+#+TITLE: Descriptors, second-order AD, and Riemannian geometry reference
 #+OPTIONS: toc:nil num:nil
 
-All descriptor families in ~rgdesc-core~ implement the ~Descriptor~ trait,
-providing ~schema()~, ~dim_for_system(&sys)~, ~eval(&sys, out)~,
-~eval_with_jacobian(&sys, val_out, jac_out)~, ~jvp(&sys, v, out)~,
-~vjp(&sys, u, out)~, ~compute(&sys)~, and ~compute_with_jacobian(&sys)~.
+All descriptor families in ~rgdesc-core~ implement the ~Descriptor~ trait
+(~rgdesc_core::traits::Descriptor~):
+
+- *Schema & dimension*: ~schema(&self) -> &DescriptorSchema~,
+  ~dim_for_system(&self, sys) -> Result<usize, DescError>~.
+- *First-order evaluation & Jacobians*: ~eval(&self, sys, out)~,
+  ~eval_with_jacobian(&self, sys, val_out, jac_out)~,
+  ~compute(&self, sys)~, ~compute_with_jacobian(&self, sys)~.
+- *Matrix-free first-order operators*: ~jvp(&self, sys, v, out)~ (\(J v\)) and
+  ~vjp(&self, sys, u, out)~ (\(J^T u\)).
+- *Matrix-free exact analytic second-order operators*:
+  - ~supports_second_order(&self) -> bool~
+  - ~directional_second_derivative(&self, sys, u, v, out)~ /
+    ~compute_directional_second_derivative(&self, sys, u, v)~: evaluates
+    \(D^2 \Phi_\mu(x)[u, v] = u^T (\nabla_x^2 \Phi_\mu(x)) v\) for
+    \(\mu = 1, \dots, D\) in a single matrix-free forward pass without
+    materializing the \(D \times 3N \times 3N\) Hessian tensor.
+  - ~weighted_hessian_vec(&self, sys, w, v, out)~ /
+    ~compute_weighted_hessian_vec(&self, sys, w, v)~: evaluates the adjoint
+    second derivative
+    \((D_v J(x))^T w = \sum_{\mu=1}^D w_\mu (\nabla_x^2 \Phi_\mu(x)) v\)
+    in a single \(O(\text{single eval})\) adjoint pass, satisfying
+    \(\langle u,\ (D_v J(x))^T w \rangle = \langle w,\ D^2 \Phi(x)[u, v] \rangle\).
+
+* Descriptor family capability summary
+
+| Rust type | ~schema().family~ | Analytic Jacobian | Matrix-free 2nd-order AD | Notes |
+|-----------+-------------------+-------------------+--------------------------+-------|
+| ~SoapDescriptor~ | ~"soap"~ | Dense + sparse (~eval_sparse_environments~) | Yes (~true~) | Solid-harmonic dual 1-jets; all aggregations, normalizations, and auto-\(r_{\mathrm{nn}}\) |
+| ~AceDescriptor~ | ~"ace_nu3"~ | Dense | Yes (~true~) | Trilinear Clebsch-Gordan 2nd-order jets; all aggregations and normalizations |
+| ~InverseDistanceDescriptor~ | ~"inverse_distance"~ | Dense | Yes (~true~) | Closed-form radial Hessian-vector operator; MM+MF pairs |
+| ~MorsePairDescriptor~ | ~"morse_pair"~ | Dense | Yes (~true~) | Closed-form radial Hessian-vector operator; Zhu-Thompson-Martinez chart |
+| ~PairAngularChiralDescriptor~ | ~"pair_angular_chiral"~ | Dense | Yes (~true~) | Radial Hessian-vector + dual 1-jets of 3-body angular & chiral gradients |
+| ~SteinhardtDescriptor~ | ~"steinhardt"~ | Dense | Yes (~true~) | Local \(q_l\) and 2-hop Lechner-Dellago \(\bar{q}_l\) via solid-harmonic dual 1-jets; all aggregations & normalizations |
+| ~ExternalProvider~ | Caller-defined | Callback | No (~false~) | External MLIP / FFI / Python callback adapter |
 
 * Shared schema, aggregation, normalization, and cutoff types
 
 ** ~Aggregation~
 
-| Variant            | Output length               | Definition                                           |
-|--------------------+-----------------------------+------------------------------------------------------|
-| ~PerAtom~          | \(N \cdot D_{\mathrm{atom}}\) | Concatenated per-atom feature rows.                  |
-| ~SystemMean~       | \(D_{\mathrm{atom}}\)       | Arithmetic mean across all \(N\) atoms.              |
-| ~SystemSum~        | \(D_{\mathrm{atom}}\)       | Sum across all \(N\) atoms.                          |
+| Variant            | Output length                              | Definition                                                         |
+|--------------------+--------------------------------------------+--------------------------------------------------------------------|
+| ~PerAtom~          | \(N \cdot D_{\mathrm{atom}}\)              | Concatenated per-atom feature rows.                                |
+| ~SystemMean~       | \(D_{\mathrm{atom}}\)                      | Arithmetic mean across all \(N\) atoms.                            |
+| ~SystemSum~        | \(D_{\mathrm{atom}}\)                      | Sum across all \(N\) atoms.                                        |
 | ~SpeciesMean~      | \(N_{\mathrm{sp}} \cdot D_{\mathrm{atom}}\) | Per-species mean (or \(D_{\mathrm{atom}}\) when species-agnostic). |
-| ~SpeciesLeftover~  | \(N \cdot D_{\mathrm{atom}}\) | Per-atom residual relative to its species (or global) mean. |
+| ~SpeciesLeftover~  | \(N \cdot D_{\mathrm{atom}}\)              | Per-atom residual relative to its species (or global) mean.        |
 
 ** ~Normalization~
 
-| Variant         | Formula                                                | Jacobian chain rule                                                      |
-|-----------------+--------------------------------------------------------+--------------------------------------------------------------------------|
-| ~None~          | \(y = x\)                                              | \(J_y = J_x\)                                                            |
-| ~L2Unit~        | \(y = x / \lVert x \rVert_2\)                          | \(J_y = \frac{1}{\lVert x \rVert_2}(I - y y^T) J_x\)                     |
-| ~ContractiveL2~ | \(y = x / \sqrt{1 + \lVert x \rVert_2^2}\)             | \(J_y = \frac{1}{\sqrt{1 + \lVert x \rVert_2^2}}(I - y y^T) J_x\) (smooth at \(x=0\)) |
+Norms are computed with overflow- and underflow-free ~rgsafemath_core::blue_norm2~.
+Second-order descriptors propagate exact forward and adjoint second-order chain
+rules through all three variants:
+
+| Variant         | Formula                                    | First-order Jacobian chain rule                                                      |
+|-----------------+--------------------------------------------+--------------------------------------------------------------------------------------|
+| ~None~          | \(y = x\)                                  | \(J_y = J_x\)                                                                        |
+| ~L2Unit~        | \(y = x / \lVert x \rVert_2\)              | \(J_y = \frac{1}{\lVert x \rVert_2}(I - y y^T) J_x\)                                 |
+| ~ContractiveL2~ | \(y = x / \sqrt{1 + \lVert x \rVert_2^2}\) | \(J_y = \frac{1}{\sqrt{1 + \lVert x \rVert_2^2}}(I - y y^T) J_x\) (smooth at \(x=0\)) |
 
 ** ~CutoffSmoothing~
 
-| Variant                          | Switching function \(f_{\mathrm{cut}}(r)\) on \([r_c - w, r_c]\) | Smoothness at \(r_c\) |
-|----------------------------------+------------------------------------------------------------------+-----------------------|
-| ~ShiftedCosine { width }~        | \(\frac{1}{2}\left(1 + \cos(\pi u)\right)\), \(u = (r - (r_c - w))/w\) | \(C^1\)               |
-| ~PolynomialC2 { width }~         | \(1 - 10 u^3 + 15 u^4 - 6 u^5\)                                  | \(C^2\)               |
-| ~None~                           | \(1\) for \(r < r_c\), \(0\) otherwise                           | Discontinuous         |
+Exposes both ~eval_and_deriv(r, rc)~ and ~eval_deriv_and_second(r, rc)~:
 
-** ~RadialBasisKind~
+| Variant                   | Switching function \(f_{\mathrm{cut}}(r)\) on \([r_c - w, r_c]\)       | Smoothness at \(r_c\) |
+|---------------------------+------------------------------------------------------------------------+-----------------------|
+| ~ShiftedCosine { width }~ | \(\frac{1}{2}\left(1 + \cos(\pi u)\right)\), \(u = (r - (r_c - w))/w\) | \(C^1\)               |
+| ~PolynomialC2 { width }~  | \(1 - 10 u^3 + 15 u^4 - 6 u^5\)                                        | \(C^2\)               |
+| ~None~                    | \(1\) for \(r < r_c\), \(0\) otherwise                                 | Discontinuous         |
 
-- ~Gto~: Löwdin-orthogonalized Gaussian-Type Orbitals with 64-point
-  Gauss-Legendre radial Gaussian-density integral using exponentially scaled
-  modified spherical Bessel functions \(e^{-x} i_l(x)\) (matches ~featomic~).
-- ~Chebyshev~: Shifted Chebyshev polynomials of the first kind \(T_n(2r/r_c - 1)\).
+** ~RadialBasisKind~ and ~RadialBasis~
+
+~RadialBasis~ exposes ~eval_center_contribution~, ~eval_and_deriv~, and
+~eval_deriv_and_second~ (exact radial values, first derivatives, and second
+derivatives):
+
+- ~Gto~: Lowdin-orthogonalized Gaussian-Type Orbitals (matches ~featomic~)
+  integrated with adaptive Gauss-Legendre quadrature (64 to 512 nodes derived
+  from ~unit_roundoff()~ via the Poisson-summation aliasing bound on
+  \([0, r_c + \sqrt{-2 \ln u}\,\sigma]\)) using exponentially scaled modified
+  spherical Bessel functions \(f_l(x) = e^{-x} i_l(x)\)
+  (~scaled_mod_spherical_bessel_and_deriv~,
+  ~scaled_mod_spherical_bessel_deriv_and_second~: power series for \(x < 0.5\),
+  Miller downward recurrence plus the exact modified spherical Bessel ODE for
+  \(x \ge 0.5\)).
+- ~Chebyshev~: Shifted Chebyshev polynomials of the first kind
+  \(T_n(2r/r_c - 1)\) with exact three-term first and second derivative
+  recurrences.
 - ~SphericalBessel~: Normalized \(\sqrt{2 / r_c} \sin((n+1)\pi r / r_c) / r\)
-  with Taylor regularization at \(r \to 0\).
+  with 6th-order Taylor regularization below
+  \(kr_{\mathrm{switch}} = \varepsilon_{\mathrm{mach}}^{1/6}\).
+
+** Nonsingular Cartesian spherical harmonics
+
+~rgdesc_core::spherical~ provides pole-free homogeneous solid-harmonic evaluators
+(zero \(1/\sin\theta\) singularity at \(x = y = 0, z = \pm r\)):
+
+- ~real_spherical_harmonics_and_grad(vec, l_max, ylm, dylm)~: evaluates real
+  orthonormal \(Y_{lm}(\hat{r})\) and \(\nabla_{\mathbf{r}} Y_{lm}(\hat{r})\).
+- ~real_spherical_harmonics_and_grad_jet(vec, dvec, l_max, ylm, dylm, d_ylm_dot, d_dylm_dot)~:
+  propagates exact first-order dual 1-jets along ~dvec~ \(= \dot{\mathbf{r}}\),
+  producing \(\nabla_{\mathbf{r}} Y_{lm} \cdot \dot{\mathbf{r}}\) and
+  \((\nabla_{\mathbf{r}}^2 Y_{lm}) \dot{\mathbf{r}}\) to machine precision
+  (\(< 10^{-15}\)) everywhere including exact polar axes.
 
 ** ~DescriptorSchema~ and ~DescriptorDigest~
 
@@ -53,7 +116,7 @@ hex characters).
 
 * SOAP (\(\nu = 2\) power spectrum)
 
-- *Rust*: ~SoapConfig~, ~SoapDescriptor~ (~family = "soap"~)
+- *Rust*: ~SoapConfig~, ~SoapDescriptor~ (~family = "soap"~, ~supports_second_order() == true~)
 - *Python*: ~rgdesc.PyPlan.soap(...)~
 - *C / C++*: ~rgdesc_soap_config_t~, ~rgdesc_plan_create_soap~ / ~rgdesc::Plan::soap~
 
@@ -78,25 +141,36 @@ D_{\mathrm{atom}} = \frac{N_{\mathrm{chan}} (N_{\mathrm{chan}} + 1)}{2} \cdot (l
 
 Special methods on ~SoapDescriptor~:
 - ~atom_dim() -> usize~
+- ~config() -> &SoapConfig~
 - ~eval_per_atom_with_nl(sys, nl) -> Result<Array2<f64>, DescError>~
 - ~eval_sparse_environments(sys) -> Result<SparseAtomEnvironments, DescError>~
   (returns per-center feature rows, sorted moving-atom support indices, and
-  per-center derivative blocks ~[support.len(), 3, d_atom]~ for GP surrogates).
+  per-center derivative blocks ~[support.len(), 3, d_atom]~ for GP surrogates
+  such as ~gpridge~).
+
+Exact second-order derivatives: ~directional_second_derivative~ propagates
+\((c, D_u c, D_v c, D^2_{uv} c)\) in a single forward pass using
+~real_spherical_harmonics_and_grad_jet~, ~RadialBasis::eval_deriv_and_second~,
+and ~CutoffSmoothing::eval_deriv_and_second~; ~weighted_hessian_vec~ executes a
+single reverse-over-forward adjoint pass, supporting all 5 ~Aggregation~ modes,
+all 3 ~Normalization~ modes, and auto-scaling.
 
 Scale-invariant auto-scaling (~AutoScaleParams~): when ~auto_scale~ is set,
 ~cutoff~, ~gaussian_width~, and ~smoothing~ width are multiplied by the system's
 median nearest-neighbour distance \(r_{\mathrm{nn}}\)
-(defaults: ~cutoff_factor = 1.35~, ~gaussian_factor = 0.12~,
-~smoothing_factor = 0.15~).
+(~median_nearest_neighbor_distance~, filtering coincident atoms below
+\(16 u \cdot s_{\mathrm{pair}}\); defaults: ~cutoff_factor = 1.35~,
+~gaussian_factor = 0.12~, ~smoothing_factor = 0.15~).
 
 * ACE (\(\nu = 3\) scalar bispectrum)
 
-- *Rust*: ~AceConfig~, ~AceDescriptor~, ~ace_triples(l_max)~ (~family = "ace_nu3"~)
+- *Rust*: ~AceConfig~, ~AceDescriptor~, ~ace_triples(l_max)~ (~family = "ace_nu3"~, ~supports_second_order() == true~)
 - *Python*: ~rgdesc.PyPlan.ace(...)~
 - *C / C++*: ~rgdesc_ace_config_t~, ~rgdesc_plan_create_ace~ / ~rgdesc::Plan::ace~
 
 Contracts three spherical expansion coefficients per channel using precomputed
-sparse Clebsch-Gordan tables over all even-parity triples
+sparse Clebsch-Gordan tables (discarding accidental zeros below the Racah
+alternating-sum bound \(8(l_1 + l_2 + l_3 + 1) u\)) over all even-parity triples
 \((l_1, l_2, l_3)\) with \(l_1 \le l_2 \le l_3 \le l_1 + l_2\) and
 \((l_1 + l_2 + l_3) \equiv 0 \pmod 2\):
 
@@ -107,41 +181,51 @@ C^{(i)}_{c l_1 m_1}\, C^{(i)}_{c l_2 m_2}\, C^{(i)*}_{c l_3 m_3}.
 \]
 
 Per-atom feature dimension: \(D_{\mathrm{atom}} = N_{\mathrm{chan}} \cdot |\mathrm{ace\_triples}(l_{\max})|\).
-Supports full periodic multi-image neighbour lists and exact analytic Jacobians.
+Supports full periodic multi-image neighbour lists, exact analytic Jacobians,
+and exact matrix-free second-order forward and adjoint jets
+(~directional_second_derivative~, ~weighted_hessian_vec~) across all 5
+aggregations and 3 normalizations.
 
 * Inverse interatomic distance (~InverseDistanceDescriptor~)
 
-- *Rust*: ~InverseDistanceConfig~, ~InverseDistanceDescriptor~, ~build_pair_scheme~ (~family = "inverse_distance"~)
+- *Rust*: ~InverseDistanceConfig~, ~InverseDistanceDescriptor~, ~build_pair_scheme~ (~family = "inverse_distance"~, ~supports_second_order() == true~)
 - *Python*: ~rgdesc.PyPlan.invdist(eps=1e-18, include_moving_frozen=True)~
 - *C / C++*: ~rgdesc_pair_config_t~, ~rgdesc_plan_create_invdist~ / ~rgdesc::Plan::invdist~
 
-Computes \(q_{ij} = 1 / \sqrt{r_{ij}^2 + \epsilon}\) ordered as moving-moving
-upper-triangle pairs \((j < i)\) followed by moving-frozen pairs (when
-~include_moving_frozen = true~), matching ~ChemGP~ and ~gpr_optim~ conventions:
+Computes \(q_{ij} = 1 / \sqrt{r_{ij}^2 + \epsilon}\) (Rust default
+~InverseDistanceConfig::default().eps = unit_roundoff()^2~) ordered as
+moving-moving upper-triangle pairs \((j < i)\) followed by moving-frozen pairs
+(when ~include_moving_frozen = true~), matching ~gpridge~ / ~ChemGP~ conventions:
 
 \[
 D = \frac{N_{\mathrm{mov}}(N_{\mathrm{mov}} - 1)}{2} + N_{\mathrm{mov}} N_{\mathrm{fro}}.
 \]
 
+Implements exact closed-form radial Hessian-vector products for both
+~directional_second_derivative~ and ~weighted_hessian_vec~.
 ~build_pair_scheme(mov_species, fro_species)~ constructs the symmetric
 species-pair parameter map (~PairScheme~) for anisotropic pair GP kernels.
 
 * Morse pair coordinates (~MorsePairDescriptor~)
 
-- *Rust*: ~MorsePairConfig~, ~MorsePairDescriptor~ (~family = "morse_pair"~)
+- *Rust*: ~MorsePairConfig~, ~MorsePairDescriptor~ (~family = "morse_pair"~, ~supports_second_order() == true~)
 - *Python*: ~rgdesc.PyPlan.morse(alpha=1.7, r0=1.5, beta=0.01)~
 - *C / C++*: ~rgdesc_pair_config_t~, ~rgdesc_plan_create_morse~ / ~rgdesc::Plan::morse~
 
-Zhu-Thompson-Martínez Morse pair coordinate chart (matching ~rgsaddle::geodesic~):
+Zhu-Thompson-Martinez Morse pair coordinate chart (matching ~rgsaddle::geodesic~):
 
 \[
 q_{ij}(r) = \exp\!\left(-\alpha \frac{r - r_e}{r_e}\right) + \beta \frac{r_e}{r},
 \qquad D = \frac{N(N - 1)}{2}.
 \]
 
+Evaluates pair distances with overflow-safe ~blue_norm2~ and implements exact
+closed-form radial Hessian-vector products for ~directional_second_derivative~
+and ~weighted_hessian_vec~.
+
 * Pair + 3-body angular + chiral (~PairAngularChiralDescriptor~)
 
-- *Rust*: ~PairAngularChiralConfig~, ~PairAngularChiralDescriptor~ (~family = "pair_angular_chiral"~)
+- *Rust*: ~PairAngularChiralConfig~, ~PairAngularChiralDescriptor~ (~family = "pair_angular_chiral"~, ~supports_second_order() == true~)
 - *Python*: ~rgdesc.PyPlan.pair_angular_chiral(...)~
 
 Smooth permutation- and SO(3)-invariant descriptor concatenating:
@@ -153,15 +237,21 @@ Smooth permutation- and SO(3)-invariant descriptor concatenating:
    reflections O(3) \(\setminus\) SO(3).
 
 Dimension: \(D = n_{\mathrm{radial\_bins}} + n_{\mathrm{angular\_bins}} + \mathbb{1}_{\mathrm{chiral}}\).
+Implements exact matrix-free second-order ~directional_second_derivative~ and
+~weighted_hessian_vec~ via the exact radial Hessian-vector operator for radial
+bins and forward-over-reverse dual 1-jets of the 3-body angular and chiral
+triple gradients.
 
 * Steinhardt and tetrahedral order parameters
 
-- *Rust*: ~SteinhardtConfig~, ~SteinhardtDescriptor~, ~tetrahedral_order_parameter~ (~family = "steinhardt"~)
+- *Rust*: ~SteinhardtConfig~, ~SteinhardtDescriptor~, ~tetrahedral_order_parameter~ (~family = "steinhardt"~, ~supports_second_order() == true~)
 - *Python*: ~rgdesc.PyPlan.steinhardt(...)~
 - *C / C++*: ~rgdesc_steinhardt_config_t~, ~rgdesc_plan_create_steinhardt~ / ~rgdesc::Plan::steinhardt~
 
 Computes smooth-weighted local Steinhardt \(q_l\) or Lechner-Dellago averaged
-\(\bar{q}_l\) for any list of degrees ~l_values~ (default ~[4, 6]~):
+\(\bar{q}_l\) for any list of degrees ~l_values~ (default ~[4, 6]~,
+~norm_eps = unit_roundoff()~, neighbour weight sum tolerance
+\(8 u = 8 \cdot \mathrm{unit\_roundoff}()\), compensated ~Sum2~ norms):
 
 \[
 q_{lm}^{(i)} = \frac{\sum_{j \in \mathcal{N}(i)} w(r_{ij}) Y_{lm}(\hat{r}_{ij})}{\sum_{j \in \mathcal{N}(i)} w(r_{ij})},
@@ -172,7 +262,10 @@ q_l^{(i)} = \sqrt{\frac{4\pi}{2l + 1} \sum_{m=-l}^{l} \left|q_{lm}^{(i)}\right|^
 Set ~smoothing = CutoffSmoothing::None~ for exact parity with hard-cutoff
 ~d-SEAMS~ / ~seams-core~ Steinhardt order parameters, or use ~ShiftedCosine~ /
 ~PolynomialC2~ for differentiable collective variables with exact analytic
-Jacobians (including full indirect neighbour-chain terms for \(\bar{q}_l\)).
+Jacobians and exact matrix-free second-order derivatives
+(~directional_second_derivative~ and ~weighted_hessian_vec~, including full
+2-hop Lechner-Dellago \(\bar{q}_l\) dual 1-jets across all 5 aggregations and
+3 normalizations).
 
 ~tetrahedral_order_parameter(sys, cutoff)~ evaluates the Errington-Debenedetti
 tetrahedral order parameter over the 4 nearest neighbours of each atom:
@@ -183,20 +276,122 @@ q_{\mathrm{tet}, i} = 1 - \frac{3}{8} \sum_{j=1}^{3} \sum_{k=j+1}^{4} \left(\cos
 
 (returning ~NaN~ for atoms with fewer than 4 neighbours within ~cutoff~).
 
-* Analysis, pullback, and DECAF clustering
+* Exact isometric-graph Riemannian pullback geometry (~PullbackMetric~)
 
-- *~regularized_pullback~*: Constrained weighted Tikhonov Jacobian inversion
-  \((J_Z^T W J_Z + \lambda I)^{-1} J_Z^T W \Delta p\) supporting frozen
-  coordinates, translation removal, rigid-group bond constraints, and
-  trust-radius clipping. Returns ~PullbackResult~ (~step~,
-  ~requested_weighted_norm~, ~realized_weighted_residual~, ~clipped~).
-- *~solve_spd~*: SPD Cholesky solver (~faer~ LLT when enabled, pure-Rust
-  Cholesky fallback otherwise).
-- *~select_active_atoms~*: Coordinate-wise median reference spectrum +
-  Wilson-Hilferty cube-root transform + upper split-MAD robust z-score outlier
-  detector (~ActiveAtomReport~: ~deviations~, ~robust_z~, ~active_indices~).
-- *~leader_cluster~*: Greedy radius-threshold DECAF leader clustering over
-  descriptor rows (~LeaderClustering~: ~centers~, ~assignments~, ~counts~).
+~rgdesc_core::geometry::PullbackMetric~ pre-factors the constrained pullback
+metric \(G_\lambda = J_Z^T W J_Z + \lambda I_k\) induced by the exact isometric
+graph immersion
+\(\tilde{\Phi}(x) = (W^{1/2}\Phi(x), \sqrt{\lambda}\, x) \in \mathbb{R}^{D + 3N}\)
+of the horizontal subspace \(\mathcal{H} = \operatorname{im}(Z) \subset \mathbb{R}^{3N}\)
+(\(Z^T Z = I_k\)). Setting ~damping == 0.0~ selects parameter-free closed-form
+OAS regularization (~oas_shrinkage~). All per-query solves execute in \(O(k^2)\)
+using the pre-computed compensated / Ruiz-equilibrated Cholesky factor.
+
+** Constructors and accessors
+
+- Constructors:
+  - ~PullbackMetric::from_descriptor(desc, sys, weights, constraints, damping)~
+  - ~PullbackMetric::from_descriptor_with_precision(desc, sys, weights, constraints, damping, precision)~
+  - ~PullbackMetric::from_jacobian(jacobian, weights, reference_coordinates, constraints, damping)~
+  - ~PullbackMetric::from_jacobian_with_precision(jacobian, weights, reference_coordinates, constraints, damping, precision)~
+- Accessors: ~dim()~, ~n_dof()~, ~free_dim()~, ~eff_damping()~, ~oas_rho()~,
+  ~trace_gram()~, ~jacobian()~, ~reduced_jacobian()~, ~z_basis()~, ~values()~,
+  ~weights()~, ~gram_lambda()~, ~gram_abs_bound()~.
+- Horizontal subspace and metric inner-product primitives:
+  - ~to_reduced(v)~ (\(\hat{v} = Z^T v\)), ~lift_horizontal(v_hat)~ (\(v_H = Z \hat{v}\)),
+    ~project_horizontal(v)~ (\(v_H = Z Z^T v\)), ~solve_metric_reduced(rhs_hat)~ (\(G_\lambda^{-1} \mathrm{rhs}\)).
+  - ~metric_inner(u, v)~ (106-bit ~dot2~ on augmented tangents \(\tilde{u}, \tilde{v}\), condition number \(\sqrt{\kappa(G_\lambda)}\)),
+    ~metric_norm(v)~ (overflow-safe ~blue_norm2~), ~metric_norm_sq(v)~.
+
+** Exact Levi-Civita geometric operators
+
+| Method | Return type | Exact mathematical formula |
+|--------+-------------+----------------------------|
+| ~levi_civita_christoffel(desc, sys, u, v)~ / ~christoffel_from_d2(d2_phi)~ | ~Vec<f64>~ | \(\Gamma(x)[u, v] = Z G_\lambda^{-1} J_Z^T W\, D^2 \Phi(x)[u_H, v_H]\) |
+| ~geodesic_retraction(desc, sys, v)~ | ~GeodesicRetractionResult~ | \(R_x^{(2)}(v) = x + v_H - \tfrac{1}{2}\Gamma(x)[v_H, v_H] = \operatorname{Exp}_x(v_H) + O(\lVert v_H \rVert^3)\) |
+| ~curvature_adaptive_geodesic_retraction(desc, sys, v)~ | ~CurvatureAdaptiveRetraction~ | Parameter-free step scale \(t_{\mathrm{eff}} = \min(1, 1/(\kappa_N \lVert v_H \rVert_G), 2/\eta)\) with exact quadratic retraction |
+| ~parallel_transport(desc, sys, v, w)~ | ~Vec<f64>~ | \(P_{x \to R_x(v)}(w) = w_H - \Gamma(x)[v_H, w_H]\) |
+| ~riemannian_gradient(euclid_grad)~ | ~Vec<f64>~ | \(g_R = Z G_\lambda^{-1} Z^T \nabla E(x)\) |
+| ~riemannian_hvp(desc, sys, euclid_grad, v, euclid_hvp)~ | ~Vec<f64>~ | \(\operatorname{Hess}_{G_\lambda} E(x)[v_H] = Z G_\lambda^{-1} Z^T\big(H_E v_H - (D_{v_H} J)^T W J g_R\big)\) |
+| ~riemannian_newton_cg(desc, sys, euclid_grad, euclid_hvp_fn)~ | ~RiemannianNewtonCgResult~ | Matrix-free Steihaug-Toint truncated-Newton-CG solving \(\operatorname{Hess}_{G_\lambda} E[s] = -g_R\) in \(\langle\cdot,\cdot\rangle_{G_\lambda}\) with negative-curvature detection |
+| ~second_fundamental_form(desc, sys, u, v)~ / ~second_fundamental_form_from_d2(d2_phi)~ | ~SecondFundamentalForm~ | \(\widetilde{\mathrm{II}}(u, v) = (W^{1/2}(D^2\Phi[u_H, v_H] - J\Gamma[u_H, v_H]), -\sqrt{\lambda}\Gamma[u_H, v_H])\), \(\tilde{J}_Z^T \widetilde{\mathrm{II}} \equiv 0\) |
+| ~tangent_projection_residual(ii)~ | ~Vec<f64>~ | \(\tilde{J}_Z^T \widetilde{\mathrm{II}} \in \mathbb{R}^k\) (identically \(O(u)\)) |
+| ~normal_curvature(desc, sys, v)~ | ~NormalCurvatureReport~ | \(\kappa_N(x, v) = \lVert \widetilde{\mathrm{II}}(v, v) \rVert_2 / \lVert v_H \rVert_{G_\lambda}^2\) (~kappa_normal~), \(r_{\mathrm{curv}} = 1 / \kappa_N\) |
+| ~sectional_curvature(desc, sys, u, v)~ | ~SectionalCurvatureReport~ | \(R(u,v,v,u) = \langle\widetilde{\mathrm{II}}(u,u), \widetilde{\mathrm{II}}(v,v)\rangle - \lVert \widetilde{\mathrm{II}}(u,v) \rVert_2^2\), \(K(u,v) = R(u,v,v,u) / \mathrm{area\_sq}\) |
+| ~metric_orthonormal_basis()~ | ~Vec<Vec<f64>>~ | \(G_\lambda\)-orthonormal horizontal frame \(\{e_1, \dots, e_k\} \subset \mathcal{H}\) via Cholesky \(L^T y_a = \hat{e}_a\) |
+| ~ricci_curvature(desc, sys, u)~ | ~RicciCurvatureReport~ | \(\operatorname{Ric}(u_H, u_H) = \langle\widetilde{\mathrm{II}}(u_H, u_H), \mathbf{H}\rangle - \sum_{a=1}^k \lVert \widetilde{\mathrm{II}}(u_H, e_a) \rVert_2^2\) |
+| ~scalar_curvature(desc, sys)~ | ~ScalarCurvatureReport~ | \(S(x) = \lVert \mathbf{H} \rVert_2^2 - \sum_{a,b=1}^k \lVert \widetilde{\mathrm{II}}(e_a, e_b) \rVert_2^2\) |
+
+** Diagnostic report structs
+
+- *~GeodesicRetractionResult~*: ~horizontal_velocity~, ~christoffel_term~,
+  ~displacement~, ~retracted_positions~, ~velocity_metric_norm~,
+  ~acceleration_metric_norm~, ~acceleration_ratio~
+  (\(\|\Gamma(x)[v_H, v_H]\|_{G_\lambda} / \|v_H\|_{G_\lambda}\)).
+- *~CurvatureAdaptiveRetraction~*: ~step_scale~ (\(t_{\mathrm{eff}} \in (0, 1]\)),
+  ~clipped_by_curvature~, ~kappa_normal~, ~curvature_radius~, ~retraction~
+  (~GeodesicRetractionResult~ evaluated at \(t_{\mathrm{eff}} v_H\)).
+- *~SecondFundamentalForm~*: ~desc~ (\(\mathrm{II}_{\mathrm{desc}} \in \mathbb{R}^D\)),
+  ~reg~ (\(\mathrm{II}_{\mathrm{reg}} \in \mathbb{R}^{n_{\mathrm{dof}}}\)),
+  ~christoffel~, ~desc_norm~, ~reg_norm~, ~norm~, plus ~inner(&other)~ (106-bit
+  ~Sum2~) and ~norm_sq()~.
+- *~NormalCurvatureReport~*: ~second_fundamental_form~, ~velocity_metric_norm~,
+  ~kappa_normal~, ~curvature_radius~ (~f64::INFINITY~ when flat),
+  ~geodesic_acceleration_ratio~.
+- *~SectionalCurvatureReport~*: ~riemann_uvvu~ (accumulated in a single 106-bit
+  ~Sum2~), ~area_sq~ (via Kahan's singularity-free ~angle_rad~),
+  ~sectional_curvature~, ~angle_rad~, ~ii_uu~, ~ii_vv~, ~ii_uv~.
+- *~RicciCurvatureReport~*: ~ricci_uu~, ~tangent_metric_norm~,
+  ~normalized_ricci~ (\(\operatorname{Ric}(u_H, u_H) / \|u_H\|_{G_\lambda}^2\)),
+  ~mean_curvature_norm~, ~ii_uu~.
+- *~ScalarCurvatureReport~*: ~scalar_curvature~, ~mean_curvature_norm~,
+  ~mean_curvature_desc~, ~mean_curvature_reg~, ~frobenius_ii_sq~,
+  ~mean_sectional_curvature~ (\(S / (k(k-1))\)), ~free_dim~.
+- *~RiemannianNewtonCgResult~*: ~direction~, ~riemannian_grad~,
+  ~grad_metric_norm~, ~residual_metric_norm~, ~forcing_tol~, ~iterations~,
+  ~converged~, ~hit_negative_curvature~, ~negative_curvature_direction~,
+  ~model_reduction~.
+
+* Analysis, certified Gram, OAS pullback, and DECAF clustering
+
+All analysis routines in ~rgdesc_core::analysis~ are backed by
+~rgsafemath-core = "=0.6.0"~ with zero hardcoded magic tolerances:
+
+- *~oas_shrinkage(tr_a, tr_a2, k, n_samples) -> f64~*: closed-form Oracle
+  Approximating Shrinkage coefficient \(\rho_{\mathrm{OAS}} \in [\varepsilon_{\mathrm{mach}}, 1]\)
+  (Chen, Wiesel, Eldar, and Hero, 2010, Eq. 23).
+- *~GramPrecision~*:
+  - ~AdaptiveCompensated~ (default): 106-bit SIMD compensated ~dot2~ for
+    \(k \le 128\), and dyadic-prescaled Strassen-Winograd / ~faer~ GEMM above.
+  - ~OzakiCertified~: Ozaki Scheme II modular CRT matrix product
+    (~rgsafemath_core::ozaki2_gemm~ with ~OzakiMode::Certified~) with
+    outward-rounded entrywise absolute forward-error bounds.
+- *~certified_weighted_gram(j, weights) -> Result<CertifiedWeightedGram, DescError>~*:
+  computes symmetric \(G = J^T W J\) via Ozaki Scheme II certified modular
+  arithmetic, returning ~CertifiedWeightedGram~ (~matrix~, ~dim~, ~abs_bound~,
+  ~moduli~).
+- *~PullbackConfig~* and *~regularized_pullback~*: constrained weighted
+  Tikhonov Jacobian inversion
+  \((J_Z^T W J_Z + \lambda I_k)^{-1} J_Z^T W \Delta p\) supporting frozen
+  coordinates, global translation removal, and linearized rigid-group bond
+  constraints. Use ~PullbackConfig::oas(trust_radius, length_scale)~
+  (~damping = 0.0~) for parameter-free OAS regularization. Nullspace basis \(Z\)
+  is built by two-pass MGS2 + ~mgs2_reorthogonalize~; linear solves use
+  compensated Cholesky with symmetric two-sided ~ruiz_equilibrate~ and exact
+  dyadic (~ldexp_f64~) jitter fallback; trust-radius clipping uses ~blue_norm2~.
+  Returns ~PullbackResult~ (~step~, ~requested_weighted_norm~,
+  ~realized_weighted_residual~, ~clipped~).
+- *~solve_spd(n, a_row_major, rhs)~*: SPD Cholesky solver (~faer~ LLT when
+  enabled, 106-bit ~Sum2~ compensated Cholesky otherwise) with automatic
+  two-sided symmetric Ruiz \(\ell_\infty\) diagonal equilibration
+  (~ruiz_equilibrate~) fallback for extreme cross-scale matrices.
+- *~select_active_atoms(per_atom, z_threshold)~*: coordinate-wise median
+  reference spectrum + compensated ~Sum2~ deviations + Wilson-Hilferty cube-root
+  transform + upper split-MAD robust z-score outlier detector
+  (~ActiveAtomReport~: ~deviations~, ~robust_z~, ~active_indices~).
+- *~leader_cluster(rows, radius)~*: greedy radius-threshold DECAF leader
+  clustering using compensated ~Sum2~ squared distances (~LeaderClustering~:
+  ~centers~, ~assignments~, ~counts~).
 
 * Optional ~featomic~ parity and ~metatensor~ export (~rgdesc-metatensor~)
 

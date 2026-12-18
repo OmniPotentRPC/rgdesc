@@ -5,7 +5,7 @@
 consumes the single source-of-truth ~descriptor.capnp~ schema
 (~rgconf::descriptor_capnp::rg_desc_config~) via ~capnp-rust~. Configuration
 crosses Rust, C, C++, Fortran, and Python boundaries either as typed structs or
-as framed binary Cap'n Proto messages — never ad-hoc INI or JSON strings.
+as framed binary Cap'n Proto messages -- never ad-hoc INI or JSON strings.
 
 * Adding ~rgdesc-conf~
 

@@ -51,7 +51,7 @@ freedom.
 
 * Step 2: Compile a SOAP plan and inspect its schema digest
 
-Constructing a ~SoapDescriptor~ precomputes the Löwdin-orthogonalized radial
+Constructing a ~SoapDescriptor~ precomputes the Lowdin-orthogonalized radial
 basis, Gauss-Legendre quadrature nodes, and canonical ~DescriptorSchema~:
 
 #+begin_src rust
