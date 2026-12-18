@@ -13,7 +13,7 @@
        <span>Exact 1st &amp; 2nd-Order AD</span>
        <span>Isometric-Graph Riemannian Geometry</span>
        <span>Riemannian Newton-CG &amp; Gauss Curvature</span>
-       <span>rgsafemath 0.6 Certified Numerics</span>
+       <span>rgsafemath 0.6.0 Certified Numerics</span>
        <span>Rust | C11 | C++20 | Fortran 2008 | Python</span>
      </div>
      <div class="rgdesc-hero-actions">
