@@ -22,9 +22,9 @@
 //!    `riemannian_newton_cg` superlinear/quadratic Newton convergence + iter-0 and
 //!    iter-1 negative-curvature detection on real descriptor charts.
 
-use ndarray::{Array1, ArrayViewMut2};
+use ndarray::{Array1, Array2, ArrayViewMut2};
 use rgdesc_core::ace::{AceConfig, AceDescriptor};
-use rgdesc_core::analysis::PullbackConstraints;
+use rgdesc_core::analysis::{GramPrecision, PullbackConstraints};
 use rgdesc_core::error::DescError;
 use rgdesc_core::geometry::PullbackMetric;
 use rgdesc_core::order::{SteinhardtConfig, SteinhardtDescriptor};
@@ -1302,4 +1302,314 @@ fn curvature_adaptive_retraction_and_riemannian_newton_cg_on_real_descriptor_cha
         .unwrap();
     assert!(m_soap.metric_inner(nc1, &hp1).unwrap() < 0.0);
     assert!(m_soap.metric_inner(&res_sad.riemannian_grad, nc1).unwrap() < 0.0);
+}
+
+/// Build an exact orthonormal horizontal basis `Z` for `R^{3N} / SE(3)` (dimension `3N - 6`)
+/// orthogonal to global translations and infinitesimal rigid rotations about the centroid.
+fn build_se3_horizontal_basis(pos: &[[f64; 3]]) -> Vec<Vec<f64>> {
+    use rgsafemath_core::{blue_norm2, dot2, mgs2_reorthogonalize, unit_roundoff};
+
+    let n_atoms = pos.len();
+    let n_dof = 3 * n_atoms;
+    let eps = (2.0 * unit_roundoff()).sqrt();
+
+    let mut cm = [0.0_f64; 3];
+    for p in pos {
+        for (c, &pi) in cm.iter_mut().zip(p.iter()) {
+            *c += pi;
+        }
+    }
+    for c in &mut cm {
+        *c /= n_atoms as f64;
+    }
+
+    let mut forbidden: Vec<Vec<f64>> = Vec::with_capacity(6);
+    for ax in 0..3 {
+        let mut t = vec![0.0_f64; n_dof];
+        for a in 0..n_atoms {
+            t[3 * a + ax] = 1.0;
+        }
+        forbidden.push(t);
+    }
+    for ax in 0..3 {
+        let mut r = vec![0.0_f64; n_dof];
+        for (a, p) in pos.iter().enumerate() {
+            let d = [p[0] - cm[0], p[1] - cm[1], p[2] - cm[2]];
+            let cross = match ax {
+                0 => [0.0, -d[2], d[1]],
+                1 => [d[2], 0.0, -d[0]],
+                _ => [-d[1], d[0], 0.0],
+            };
+            r[3 * a] = cross[0];
+            r[3 * a + 1] = cross[1];
+            r[3 * a + 2] = cross[2];
+        }
+        forbidden.push(r);
+    }
+
+    let mut q_forb: Vec<Vec<f64>> = Vec::new();
+    for mut v in forbidden {
+        let nrm0 = blue_norm2(&v);
+        if nrm0 <= 0.0 {
+            continue;
+        }
+        for _ in 0..2 {
+            for q in &q_forb {
+                let d = dot2(&v, q);
+                for (vi, &qi) in v.iter_mut().zip(q.iter()) {
+                    *vi -= d * qi;
+                }
+            }
+        }
+        let nrm = blue_norm2(&v);
+        if nrm > eps * nrm0 {
+            let inv = 1.0 / nrm;
+            for vi in &mut v {
+                *vi *= inv;
+            }
+            q_forb.push(v);
+        }
+    }
+
+    let mut z_basis: Vec<Vec<f64>> = Vec::new();
+    for c in 0..n_dof {
+        let mut e = vec![0.0_f64; n_dof];
+        e[c] = 1.0;
+        for _ in 0..2 {
+            for q in &q_forb {
+                let d = dot2(&e, q);
+                for (ei, &qi) in e.iter_mut().zip(q.iter()) {
+                    *ei -= d * qi;
+                }
+            }
+            for z in &z_basis {
+                let d = dot2(&e, z);
+                for (ei, &zi) in e.iter_mut().zip(z.iter()) {
+                    *ei -= d * zi;
+                }
+            }
+        }
+        let nrm = blue_norm2(&e);
+        if nrm > eps {
+            let inv = 1.0 / nrm;
+            for ei in &mut e {
+                *ei *= inv;
+            }
+            z_basis.push(e);
+        }
+    }
+
+    let n_forb = q_forb.len();
+    let k = z_basis.len();
+    let total = n_forb + k;
+    let mut col_major = Vec::with_capacity(n_dof * total);
+    for q in &q_forb {
+        col_major.extend_from_slice(q);
+    }
+    for z in &z_basis {
+        col_major.extend_from_slice(z);
+    }
+    let rank = mgs2_reorthogonalize(&mut col_major, n_dof, total);
+    assert_eq!(rank, total);
+    for (j, col_dst) in z_basis.iter_mut().enumerate() {
+        let col = &col_major[(n_forb + j) * n_dof..(n_forb + j + 1) * n_dof];
+        col_dst.copy_from_slice(col);
+    }
+    z_basis
+}
+
+#[test]
+fn pullback_metric_with_basis_unit_trace_scale_invariance_and_se3_orthogonality() {
+    use rgsafemath_core::{dot2, unit_roundoff};
+
+    // 4-atom asymmetric cluster -> SE(3) horizontal subspace has dimension k = 3*4 - 6 = 6.
+    let pos = [
+        [0.00, 0.00, 0.00],
+        [1.34, 0.11, -0.07],
+        [-0.43, 1.39, 0.29],
+        [0.26, -0.54, 1.46],
+    ];
+    let sp = [6u32, 7, 1, 1];
+    let n_dof = 3 * pos.len();
+    let sys = SystemView::new(&pos, Some(&sp), CellSpec::Free, None).unwrap();
+    let z_se3 = build_se3_horizontal_basis(&pos);
+    assert_eq!(z_se3.len(), 6);
+    for (i, zi) in z_se3.iter().enumerate() {
+        for (j, zj) in z_se3.iter().enumerate() {
+            let target = if i == j { 1.0 } else { 0.0 };
+            assert!((dot2(zi, zj) - target).abs() < 1e-14);
+        }
+    }
+
+    let soap = SoapDescriptor::new(SoapConfig {
+        cutoff: 4.0,
+        smoothing: CutoffSmoothing::PolynomialC2 { width: 0.6 },
+        gaussian_width: 0.35,
+        max_radial: 3,
+        max_angular: 3,
+        radial_basis: RadialBasisKind::Gto,
+        species_vocab: vec![1, 6, 7],
+        aggregation: Aggregation::PerAtom,
+        normalization: Normalization::ContractiveL2,
+        ..Default::default()
+    })
+    .unwrap();
+    let morse = MorsePairDescriptor::new(MorsePairConfig::default()).unwrap();
+
+    let u: Vec<f64> = (0..n_dof)
+        .map(|k| ((k as f64) * 0.71 + 0.15).sin() * 0.1)
+        .collect();
+    let v: Vec<f64> = (0..n_dof)
+        .map(|k| ((k as f64) * 1.13 - 0.35).cos() * 0.1)
+        .collect();
+    let euclid_grad: Vec<f64> = (0..n_dof)
+        .map(|k| ((k as f64) * 0.53 + 0.4).cos() * 0.25)
+        .collect();
+    let euclid_hvp: Vec<f64> = v
+        .iter()
+        .enumerate()
+        .map(|(i, &vi)| (1.5 + 0.2 * (i as f64)) * vi)
+        .collect();
+    let frozen = vec![false; n_dof];
+
+    for (label, desc) in [
+        ("soap", &soap as &dyn Descriptor),
+        ("morse", &morse as &dyn Descriptor),
+    ] {
+        let d = desc.dim_for_system(&sys).unwrap();
+        let w_base = Array1::from_shape_fn(d, |r| {
+            // Exercise a non-uniform non-negative weight vector (including a zero entry).
+            if r == d - 1 && d > 2 {
+                0.0
+            } else {
+                0.4 + 0.17 * ((r as f64) * 0.9).sin().abs()
+            }
+        });
+
+        for &damping in &[0.0_f64, 0.25, 4.0] {
+            for precision in [
+                GramPrecision::AdaptiveCompensated,
+                GramPrecision::OzakiCertified,
+            ] {
+                let m1 = PullbackMetric::from_descriptor_with_basis(
+                    desc,
+                    &sys,
+                    w_base.view(),
+                    z_se3.clone(),
+                    frozen.clone(),
+                    damping,
+                    true,
+                    precision,
+                )
+                .unwrap();
+
+                // 1. Exact unit-trace normalization: tr(G_hat) / k == 1.0 to < 1e-13.
+                let k = m1.free_dim();
+                assert_eq!(k, 6);
+                let g_hat = m1.gram_lambda();
+                let tr_g_hat: f64 = (0..k).map(|i| g_hat[i * k + i]).sum();
+                let mean_tr = tr_g_hat / (k as f64);
+                assert!(
+                    (mean_tr - 1.0).abs() < 1e-13,
+                    "{label} (damping={damping}, {precision:?}): tr(G_hat)/k = {mean_tr}, err={:e}",
+                    (mean_tr - 1.0).abs()
+                );
+                if matches!(precision, GramPrecision::OzakiCertified) {
+                    let bnd = m1
+                        .gram_abs_bound()
+                        .expect("OzakiCertified must retain scaled gram_abs_bound");
+                    assert_eq!(bnd.len(), k * k);
+                    assert!(bnd.iter().all(|&b| b.is_finite() && b >= 0.0));
+                }
+
+                // 2. Exact tangent-projection orthogonality J_tilde_Z^T II_tilde(u, v) == 0
+                //    under unit_trace == true with an R^{3N}/SE(3) horizontal basis.
+                let ii = m1.second_fundamental_form(desc, &sys, &u, &v).unwrap();
+                let orth = m1.tangent_projection_residual(&ii).unwrap();
+                assert_eq!(orth.len(), k);
+                let scale = 1.0 + ii.norm;
+                for (c, &res) in orth.iter().enumerate() {
+                    assert!(
+                        res.abs() < 1e-12 * scale,
+                        "{label} (damping={damping}, {precision:?}): J_tilde_Z^T II_tilde[{c}] = {res:e}"
+                    );
+                }
+
+                // 3. Exact invariance of levi_civita_christoffel and riemannian_hvp under
+                //    global positive weight scaling w -> alpha * w when unit_trace == true.
+                let gamma1 = m1.levi_civita_christoffel(desc, &sys, &u, &v).unwrap();
+                let rhvp1 = m1
+                    .riemannian_hvp(desc, &sys, &euclid_grad, &v, &euclid_hvp)
+                    .unwrap();
+                if m1.eff_damping() < 1.0 - 2.0 * unit_roundoff() {
+                    assert!(
+                        ii.norm > 0.0 && gamma1.iter().any(|&x| x.abs() > 0.0),
+                        "{label} (damping={damping}, {precision:?}): expected non-zero curvature/Christoffel when rho < 1"
+                    );
+                }
+
+                for &alpha in &[1e-3_f64, 37.5, 1e5] {
+                    let w_scaled = &w_base * alpha;
+                    let m2 = PullbackMetric::from_descriptor_with_basis(
+                        desc,
+                        &sys,
+                        w_scaled.view(),
+                        z_se3.clone(),
+                        frozen.clone(),
+                        damping,
+                        true,
+                        precision,
+                    )
+                    .unwrap();
+
+                    let gamma2 = m2.levi_civita_christoffel(desc, &sys, &u, &v).unwrap();
+                    let rhvp2 = m2
+                        .riemannian_hvp(desc, &sys, &euclid_grad, &v, &euclid_hvp)
+                        .unwrap();
+
+                    for i in 0..n_dof {
+                        let g_err = (gamma1[i] - gamma2[i]).abs();
+                        assert!(
+                            g_err < 1e-12 * (1.0 + gamma1[i].abs()),
+                            "{label} (damping={damping}, alpha={alpha}): Christoffel not scale-invariant at {i}: {} vs {} (err={g_err:e})",
+                            gamma1[i],
+                            gamma2[i]
+                        );
+                        let h_err = (rhvp1[i] - rhvp2[i]).abs();
+                        assert!(
+                            h_err < 1e-12 * (1.0 + rhvp1[i].abs()),
+                            "{label} (damping={damping}, alpha={alpha}): riemannian_hvp not scale-invariant at {i}: {} vs {} (err={h_err:e})",
+                            rhvp1[i],
+                            rhvp2[i]
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Degenerate zero-Jacobian / zero-weight unit_trace fallback must produce exact I_k.
+    let zero_jac = Array2::<f64>::zeros((4, n_dof));
+    let zero_w = Array1::<f64>::zeros(4);
+    let m_deg = PullbackMetric::from_jacobian_with_basis(
+        zero_jac.view(),
+        zero_w.view(),
+        z_se3,
+        frozen,
+        0.0,
+        true,
+        GramPrecision::OzakiCertified,
+    )
+    .unwrap();
+    assert_eq!(m_deg.eff_damping(), 1.0);
+    assert_eq!(m_deg.oas_rho(), Some(1.0));
+    assert!(m_deg.weights().iter().all(|&w| w == 0.0));
+    let k = m_deg.free_dim();
+    let g_deg = m_deg.gram_lambda();
+    for i in 0..k {
+        for j in 0..k {
+            let expected = if i == j { 1.0 } else { 0.0 };
+            assert_eq!(g_deg[i * k + j], expected);
+        }
+    }
 }

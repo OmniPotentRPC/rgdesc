@@ -31,8 +31,8 @@ faer = { version = "0.24.4", default-features = false, features = ["std", "linal
 minimage = "=0.2.3"
 linkcell = { version = "=0.4.2", default-features = false }
 dlpk = { version = "0.1.5", features = ["ndarray"] }
-eindir-core = "0.6.0"
-readcon-core = "=0.17.1"
+eindir-core = { version = "0.6.0", default-features = false }
+readcon-core = { version = "=0.17.1", default-features = false }
 rayon = "1.12"
 thiserror = "2"
 sha2 = "0.10"

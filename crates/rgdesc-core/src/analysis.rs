@@ -92,7 +92,7 @@ pub fn certified_weighted_gram(
     j: ArrayView2<'_, f64>,
     weights: ArrayView1<'_, f64>,
 ) -> Result<CertifiedWeightedGram, DescError> {
-    let (d, k) = j.dim();
+    let (d, _) = j.dim();
     if weights.len() != d {
         return Err(DescError::DimensionMismatch {
             expected: d,
@@ -102,6 +102,27 @@ pub fn certified_weighted_gram(
     if j.iter().any(|x| !x.is_finite()) || weights.iter().any(|&w| !w.is_finite() || w <= 0.0) {
         return Err(DescError::InvalidConfig(
             "non-finite Jacobian or non-positive weight in certified_weighted_gram".into(),
+        ));
+    }
+    certified_weighted_gram_nonneg(j, weights)
+}
+
+/// Internal Ozaki Scheme II certified weighted Gram accepting finite non-negative weights
+/// (`w >= 0.0`), shared by [`certified_weighted_gram`] and [`assemble_raw_weighted_gram`].
+pub(crate) fn certified_weighted_gram_nonneg(
+    j: ArrayView2<'_, f64>,
+    weights: ArrayView1<'_, f64>,
+) -> Result<CertifiedWeightedGram, DescError> {
+    let (d, k) = j.dim();
+    if weights.len() != d {
+        return Err(DescError::DimensionMismatch {
+            expected: d,
+            got: weights.len(),
+        });
+    }
+    if j.iter().any(|x| !x.is_finite()) || weights.iter().any(|&w| !w.is_finite() || w < 0.0) {
+        return Err(DescError::InvalidConfig(
+            "non-finite Jacobian or negative weight in certified_weighted_gram".into(),
         ));
     }
     if k == 0 {
@@ -436,31 +457,75 @@ pub(crate) fn build_nullspace_basis(
     Ok(z_basis)
 }
 
-/// Assemble reduced horizontal Jacobian \(J_Z = J Z\), weighted Gram matrix
-/// \(G_\lambda = J_Z^T W J_Z + \lambda_{\mathrm{eff}} I_k\), optional RHS \(J_Z^T W \Delta p\),
-/// and parameter-free closed-form OAS damping when `damping == 0.0`.
-pub(crate) fn assemble_weighted_gram_and_oas(
+/// Pre-assembled unregularized reduced Jacobian \(J_Z = J Z\) and raw weighted Gram
+/// matrix \(A = J_Z^T W J_Z\) before diagonal damping or unit-trace shrinkage is applied.
+pub(crate) struct RawPullbackGram {
+    /// Reduced horizontal Jacobian \(J_Z = J Z\) of shape `[d, k]`.
+    pub jz: Array2<f64>,
+    /// Unregularized symmetric row-major `k x k` Gram matrix \(A = J_Z^T W J_Z\).
+    pub gram_raw: Vec<f64>,
+    /// Optional normal-equations RHS \(J_Z^T W \Delta p\) (length `k`).
+    pub rhs: Option<Vec<f64>>,
+    /// Unregularized Gram trace \(\operatorname{tr}(J_Z^T W J_Z)\).
+    pub trace_gram: f64,
+    /// Unregularized squared Frobenius trace \(\operatorname{tr}((J_Z^T W J_Z)^2)\).
+    pub trace_gram_sq: f64,
+    /// Mean diagonal \(\operatorname{tr}(J_Z^T W J_Z) / k\) (`0.0` when `k == 0`).
+    pub mean_diag: f64,
+    /// Optional Ozaki Scheme II outward-rounded entrywise error bounds (`k x k`, row-major).
+    pub gram_abs_bound: Option<Vec<f64>>,
+}
+
+/// Count descriptor rows whose weighted squared norm exceeds \(\varepsilon_{\mathrm{mach}} \bar{\mu}\).
+pub(crate) fn count_active_weighted_rows(
+    jz: ArrayView2<'_, f64>,
+    weights: ArrayView1<'_, f64>,
+    mean_diag: f64,
+) -> usize {
+    let (d, k) = jz.dim();
+    let eps = mach_eps();
+    let row_thresh = if mean_diag > 0.0 {
+        eps * mean_diag
+    } else {
+        eps * eps
+    };
+    let mut active_rows = 0usize;
+    for r in 0..d {
+        let mut rn2 = Sum2::new();
+        let wr = weights[r];
+        for col in 0..k {
+            let v = jz[[r, col]];
+            rn2.add_prod(wr * v, v);
+        }
+        if rn2.value() > row_thresh {
+            active_rows += 1;
+        }
+    }
+    active_rows
+}
+
+/// Assemble reduced horizontal Jacobian \(J_Z = J Z\), unregularized symmetric weighted Gram
+/// \(A = J_Z^T W J_Z\), exact traces \(\operatorname{tr}(A)\) and \(\operatorname{tr}(A^2)\),
+/// and optional normal-equations RHS \(J_Z^T W \Delta p\).
+pub(crate) fn assemble_raw_weighted_gram(
     jacobian: ArrayView2<'_, f64>,
     weights: ArrayView1<'_, f64>,
     z_basis: &[Vec<f64>],
     desired: Option<ArrayView1<'_, f64>>,
-    damping: f64,
     precision: GramPrecision,
-) -> Result<AssembledPullbackGram, DescError> {
+) -> Result<RawPullbackGram, DescError> {
     let d = jacobian.nrows();
     let n_dof = jacobian.ncols();
     let k = z_basis.len();
-    let eps = mach_eps();
 
     if k == 0 {
-        return Ok(AssembledPullbackGram {
+        return Ok(RawPullbackGram {
             jz: Array2::zeros((d, 0)),
-            gram_lambda: Vec::new(),
+            gram_raw: Vec::new(),
             rhs: desired.map(|_| Vec::new()),
             trace_gram: 0.0,
+            trace_gram_sq: 0.0,
             mean_diag: 0.0,
-            eff_damping: if damping == 0.0 { eps } else { damping },
-            oas_rho: (damping == 0.0).then_some(1.0),
             gram_abs_bound: matches!(precision, GramPrecision::OzakiCertified).then(Vec::new),
         });
     }
@@ -493,7 +558,7 @@ pub(crate) fn assemble_weighted_gram_and_oas(
 
     match precision {
         GramPrecision::OzakiCertified => {
-            let cert = certified_weighted_gram(jz.view(), weights)?;
+            let cert = certified_weighted_gram_nonneg(jz.view(), weights)?;
             a_mat = cert.matrix;
             gram_abs_bound = cert.abs_bound;
             for i in 0..k {
@@ -593,43 +658,72 @@ pub(crate) fn assemble_weighted_gram_and_oas(
     let tr_a = tr_a_acc.value().max(0.0);
     let tr_a2 = tr_a2_acc.value().max(0.0);
     let mean_diag = tr_a / (k as f64);
+
+    Ok(RawPullbackGram {
+        jz,
+        gram_raw: a_mat,
+        rhs,
+        trace_gram: tr_a,
+        trace_gram_sq: tr_a2,
+        mean_diag,
+        gram_abs_bound,
+    })
+}
+
+/// Assemble reduced horizontal Jacobian \(J_Z = J Z\), weighted Gram matrix
+/// \(G_\lambda = J_Z^T W J_Z + \lambda_{\mathrm{eff}} I_k\), optional RHS \(J_Z^T W \Delta p\),
+/// and parameter-free closed-form OAS damping when `damping == 0.0`.
+pub(crate) fn assemble_weighted_gram_and_oas(
+    jacobian: ArrayView2<'_, f64>,
+    weights: ArrayView1<'_, f64>,
+    z_basis: &[Vec<f64>],
+    desired: Option<ArrayView1<'_, f64>>,
+    damping: f64,
+    precision: GramPrecision,
+) -> Result<AssembledPullbackGram, DescError> {
+    let k = z_basis.len();
+    let eps = mach_eps();
+    let raw = assemble_raw_weighted_gram(jacobian, weights, z_basis, desired, precision)?;
+
+    if k == 0 {
+        return Ok(AssembledPullbackGram {
+            jz: raw.jz,
+            gram_lambda: raw.gram_raw,
+            rhs: raw.rhs,
+            trace_gram: 0.0,
+            mean_diag: 0.0,
+            eff_damping: if damping == 0.0 { eps } else { damping },
+            oas_rho: (damping == 0.0).then_some(1.0),
+            gram_abs_bound: raw.gram_abs_bound,
+        });
+    }
+
     let (eff_damping, oas_rho) = if damping == 0.0 {
-        let row_thresh = eps * mean_diag.max(eps);
-        let mut active_rows = 0usize;
-        for r in 0..d {
-            let mut rn2 = Sum2::new();
-            let wr = weights[r];
-            for col in 0..k {
-                let v = jz[[r, col]];
-                rn2.add_prod(wr * v, v);
-            }
-            if rn2.value() > row_thresh {
-                active_rows += 1;
-            }
-        }
-        let rho = oas_shrinkage(tr_a, tr_a2, k, active_rows);
+        let active_rows = count_active_weighted_rows(raw.jz.view(), weights, raw.mean_diag);
+        let rho = oas_shrinkage(raw.trace_gram, raw.trace_gram_sq, k, active_rows);
         let ratio = if rho >= 1.0 - eps {
             1.0
         } else {
             rho / (1.0 - rho)
         };
-        ((ratio * mean_diag).max(eps), Some(rho))
+        ((ratio * raw.mean_diag).max(eps), Some(rho))
     } else {
         (damping, None)
     };
+    let mut gram_lambda = raw.gram_raw;
     for i in 0..k {
-        a_mat[i * k + i] += eff_damping;
+        gram_lambda[i * k + i] += eff_damping;
     }
 
     Ok(AssembledPullbackGram {
-        jz,
-        gram_lambda: a_mat,
-        rhs,
-        trace_gram: tr_a,
-        mean_diag,
+        jz: raw.jz,
+        gram_lambda,
+        rhs: raw.rhs,
+        trace_gram: raw.trace_gram,
+        mean_diag: raw.mean_diag,
         eff_damping,
         oas_rho,
-        gram_abs_bound,
+        gram_abs_bound: raw.gram_abs_bound,
     })
 }
 
@@ -1456,7 +1550,7 @@ mod tests {
         // Congruent SPD matrix A = D * B * D spanning 400 orders of magnitude in diagonal entries.
         let s = 1e100_f64;
         let inv_s = 1e-100_f64;
-        let a = vec![
+        let a = [
             2.0 * inv_s * inv_s,
             0.5 * inv_s,
             -0.25,
@@ -1516,7 +1610,7 @@ mod tests {
         }
 
         // Indefinite matrix must still cleanly fail SPD factorization.
-        let indef = vec![1.0, 2.0, 2.0, 1.0];
+        let indef = [1.0, 2.0, 2.0, 1.0];
         assert!(solve_spd(2, &indef, &[1.0, 1.0]).is_err());
     }
 

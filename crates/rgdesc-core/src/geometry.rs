@@ -56,8 +56,9 @@
 //!    with Eisenstat-Walker forcing and negative-curvature detection.
 
 use crate::analysis::{
-    GramPrecision, PullbackConstraints, SpdFactor, assemble_weighted_gram_and_oas,
-    build_nullspace_basis,
+    GramPrecision, PullbackConstraints, SpdFactor, assemble_raw_weighted_gram,
+    assemble_weighted_gram_and_oas, build_nullspace_basis, count_active_weighted_rows,
+    oas_shrinkage,
 };
 use crate::error::DescError;
 use crate::system::SystemView;
@@ -407,50 +408,240 @@ impl PullbackMetric {
         }
 
         let z_basis = build_nullspace_basis(n_dof, reference_coordinates, constraints)?;
-        let k = z_basis.len();
-        let assembled = assemble_weighted_gram_and_oas(
+        Self::from_jacobian_with_basis(
             jacobian,
             weights,
-            &z_basis,
-            None,
+            z_basis,
+            constraints.frozen_coordinates.clone(),
             damping,
+            false,
             precision,
-        )?;
+        )
+    }
 
-        let mut gram_lambda = assembled.gram_lambda;
-        let mut eff_damping = assembled.eff_damping;
-        let (factor, added_bump) = SpdFactor::factor_with_fallback(
-            k,
-            &gram_lambda,
-            assembled.mean_diag,
-            eff_damping,
-        )?;
+    /// Pre-factor the pullback metric directly from a precomputed Jacobian `J`
+    /// of shape `[D, n_dof]` and a caller-supplied orthonormal horizontal basis
+    /// `z_basis` (`k` columns of length `n_dof`, satisfying \(Z^T Z = I_k\) and
+    /// vanishing on `frozen_coordinates`).
+    ///
+    /// - When `unit_trace == false`, assembles
+    ///   \(G_\lambda = J_Z^T W J_Z + \lambda_{\mathrm{eff}} I_k\) identically to
+    ///   [`PullbackMetric::from_jacobian_with_precision`], using `z_basis` in place
+    ///   of internally constructed constraint nullspaces.
+    /// - When `unit_trace == true`, forms the exact unit-trace shrunk metric
+    ///   \[
+    ///   \hat{G} = \frac{1 - \rho}{\bar{\mu}} J_Z^T W J_Z + \rho I_k
+    ///   = J_Z^T W_{\mathrm{eff}} J_Z + \lambda_{\mathrm{eff}} I_k,
+    ///   \qquad \bar{\mu} = \frac{\operatorname{tr}(J_Z^T W J_Z)}{k},
+    ///   \qquad \frac{\operatorname{tr}(\hat{G})}{k} = 1,
+    ///   \]
+    ///   with shrinkage \(\rho = \rho_{\mathrm{OAS}}\) when `damping == 0.0` and
+    ///   \(\rho = \operatorname{clamp}(\lambda / (1 + \lambda), u, 1)\) when
+    ///   `damping > 0.0` (falling back to \(\rho = 1\), \(W_{\mathrm{eff}} = 0\),
+    ///   \(\hat{G} = I_k\) whenever `k == 0` or \(\bar{\mu} \le u\)).
+    ///   Storing \(W_{\mathrm{eff}}\) and \(\lambda_{\mathrm{eff}} = \rho\) preserves
+    ///   the exact isometric graph immersion
+    ///   \(\tilde{\Phi}(x) = (W_{\mathrm{eff}}^{1/2}\Phi(x), \sqrt{\lambda_{\mathrm{eff}}}\, x)\)
+    ///   across all Levi-Civita, curvature, and Riemannian Newton-CG queries.
+    pub fn from_jacobian_with_basis(
+        jacobian: ArrayView2<'_, f64>,
+        weights: ArrayView1<'_, f64>,
+        z_basis: Vec<Vec<f64>>,
+        frozen_coordinates: Vec<bool>,
+        damping: f64,
+        unit_trace: bool,
+        precision: GramPrecision,
+    ) -> Result<Self, DescError> {
+        let (d, n_dof) = jacobian.dim();
+        if weights.len() != d {
+            return Err(DescError::DimensionMismatch {
+                expected: d,
+                got: weights.len(),
+            });
+        }
+        if frozen_coordinates.len() != n_dof {
+            return Err(DescError::DimensionMismatch {
+                expected: n_dof,
+                got: frozen_coordinates.len(),
+            });
+        }
+        for col in &z_basis {
+            if col.len() != n_dof {
+                return Err(DescError::DimensionMismatch {
+                    expected: n_dof,
+                    got: col.len(),
+                });
+            }
+            if col.iter().any(|x| !x.is_finite()) {
+                return Err(DescError::InvalidConfig(
+                    "non-finite entry in caller-supplied z_basis for PullbackMetric".into(),
+                ));
+            }
+        }
+        if !damping.is_finite() || damping < 0.0 {
+            return Err(DescError::InvalidConfig(
+                "pullback metric damping must be finite and non-negative".into(),
+            ));
+        }
+        if jacobian.iter().any(|x| !x.is_finite())
+            || weights.iter().any(|&w| !w.is_finite() || w < 0.0)
+        {
+            return Err(DescError::InvalidConfig(
+                "non-finite Jacobian or negative weight in PullbackMetric".into(),
+            ));
+        }
+
+        let k = z_basis.len();
+        if !unit_trace {
+            let assembled = assemble_weighted_gram_and_oas(
+                jacobian,
+                weights,
+                &z_basis,
+                None,
+                damping,
+                precision,
+            )?;
+
+            let mut gram_lambda = assembled.gram_lambda;
+            let mut eff_damping = assembled.eff_damping;
+            let (factor, added_bump) = SpdFactor::factor_with_fallback(
+                k,
+                &gram_lambda,
+                assembled.mean_diag,
+                eff_damping,
+            )?;
+            if added_bump > 0.0 {
+                eff_damping += added_bump;
+                for i in 0..k {
+                    gram_lambda[i * k + i] += added_bump;
+                }
+            }
+
+            let weights_vec: Vec<f64> = weights.iter().copied().collect();
+            let sqrt_weights: Vec<f64> = weights_vec.iter().map(|&w| w.sqrt()).collect();
+
+            return Ok(Self {
+                values: None,
+                jacobian: jacobian.to_owned(),
+                weights: weights_vec,
+                sqrt_weights,
+                frozen_coordinates,
+                z_basis,
+                jz: assembled.jz,
+                gram_lambda,
+                factor,
+                eff_damping,
+                sqrt_damping: eff_damping.sqrt(),
+                oas_rho: assembled.oas_rho,
+                trace_gram: assembled.trace_gram,
+                gram_abs_bound: assembled.gram_abs_bound,
+            });
+        }
+
+        let u = unit_roundoff();
+        let raw = assemble_raw_weighted_gram(jacobian, weights, &z_basis, None, precision)?;
+
+        let (eff_weights, mut eff_damping, mut gram_lambda, oas_rho, trace_gram, gram_abs_bound) =
+            if k == 0 || !(raw.mean_diag.is_finite() && raw.mean_diag > u) {
+                let mut eye = vec![0.0_f64; k * k];
+                for i in 0..k {
+                    eye[i * k + i] = 1.0;
+                }
+                let bounds = raw.gram_abs_bound.map(|b| vec![0.0_f64; b.len()]);
+                (
+                    vec![0.0_f64; d],
+                    1.0_f64,
+                    eye,
+                    (damping == 0.0).then_some(1.0),
+                    0.0_f64,
+                    bounds,
+                )
+            } else {
+                let (rho, oas_rho) = if damping == 0.0 {
+                    let active_rows =
+                        count_active_weighted_rows(raw.jz.view(), weights, raw.mean_diag);
+                    let r = oas_shrinkage(raw.trace_gram, raw.trace_gram_sq, k, active_rows)
+                        .clamp(u, 1.0);
+                    (r, Some(r))
+                } else {
+                    let r = (damping / (1.0 + damping)).clamp(u, 1.0);
+                    (r, None)
+                };
+                let scale = (1.0 - rho) / raw.mean_diag;
+                let eff_w: Vec<f64> = weights.iter().map(|&w| scale * w).collect();
+                let mut g_hat = vec![0.0_f64; k * k];
+                for i in 0..k {
+                    g_hat[i * k + i] = scale * raw.gram_raw[i * k + i] + rho;
+                    for j in (i + 1)..k {
+                        let v = scale * raw.gram_raw[i * k + j];
+                        g_hat[i * k + j] = v;
+                        g_hat[j * k + i] = v;
+                    }
+                }
+                let bounds = raw
+                    .gram_abs_bound
+                    .map(|b| b.into_iter().map(|v| scale * v).collect());
+                (eff_w, rho, g_hat, oas_rho, scale * raw.trace_gram, bounds)
+            };
+
+        let mean_diag_eff = if k == 0 { 0.0 } else { 1.0 };
+        let (factor, added_bump) =
+            SpdFactor::factor_with_fallback(k, &gram_lambda, mean_diag_eff, eff_damping)?;
         if added_bump > 0.0 {
             eff_damping += added_bump;
             for i in 0..k {
                 gram_lambda[i * k + i] += added_bump;
             }
         }
-
-        let weights_vec: Vec<f64> = weights.iter().copied().collect();
-        let sqrt_weights: Vec<f64> = weights_vec.iter().map(|&w| w.sqrt()).collect();
+        let sqrt_weights: Vec<f64> = eff_weights.iter().map(|&w| w.sqrt()).collect();
 
         Ok(Self {
             values: None,
             jacobian: jacobian.to_owned(),
-            weights: weights_vec,
+            weights: eff_weights,
             sqrt_weights,
-            frozen_coordinates: constraints.frozen_coordinates.clone(),
+            frozen_coordinates,
             z_basis,
-            jz: assembled.jz,
+            jz: raw.jz,
             gram_lambda,
             factor,
             eff_damping,
             sqrt_damping: eff_damping.sqrt(),
-            oas_rho: assembled.oas_rho,
-            trace_gram: assembled.trace_gram,
-            gram_abs_bound: assembled.gram_abs_bound,
+            oas_rho,
+            trace_gram,
+            gram_abs_bound,
         })
+    }
+
+    /// Evaluate `desc` with its dense Jacobian at `sys` and pre-factor the pullback
+    /// metric using a caller-supplied orthonormal horizontal basis `z_basis` and
+    /// optional unit-trace shrinkage normalization (`unit_trace`).
+    ///
+    /// See [`PullbackMetric::from_jacobian_with_basis`] for the exact mathematical
+    /// contract of `z_basis`, `frozen_coordinates`, `damping`, and `unit_trace`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_descriptor_with_basis(
+        desc: &dyn Descriptor,
+        sys: &SystemView<'_>,
+        weights: ArrayView1<'_, f64>,
+        z_basis: Vec<Vec<f64>>,
+        frozen_coordinates: Vec<bool>,
+        damping: f64,
+        unit_trace: bool,
+        precision: GramPrecision,
+    ) -> Result<Self, DescError> {
+        let (values, jacobian) = desc.compute_with_jacobian(sys)?;
+        let mut metric = Self::from_jacobian_with_basis(
+            jacobian.view(),
+            weights,
+            z_basis,
+            frozen_coordinates,
+            damping,
+            unit_trace,
+            precision,
+        )?;
+        metric.values = Some(values);
+        Ok(metric)
     }
 
     // =========================================================================
@@ -512,13 +703,15 @@ impl PullbackMetric {
         &self.z_basis
     }
 
-    /// Descriptor values \(\Phi(x)\) when constructed via [`PullbackMetric::from_descriptor`].
+    /// Descriptor values \(\Phi(x)\) when constructed via
+    /// [`PullbackMetric::from_descriptor`] or [`PullbackMetric::from_descriptor_with_basis`].
     #[inline]
     pub fn values(&self) -> Option<&[f64]> {
         self.values.as_deref()
     }
 
-    /// Positive descriptor weights \(w_1, \dots, w_D\).
+    /// Effective descriptor weights \(w_1, \dots, w_D\) (scaled by
+    /// \((1 - \rho) / \bar{\mu}\) when constructed with `unit_trace == true`).
     #[inline]
     pub fn weights(&self) -> &[f64] {
         &self.weights

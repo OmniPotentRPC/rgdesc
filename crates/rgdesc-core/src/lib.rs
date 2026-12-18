@@ -6,6 +6,8 @@
 
 pub mod ace;
 pub mod analysis;
+#[cfg(feature = "eindir")]
+pub mod eindir_bridge;
 pub mod enzyme;
 pub mod error;
 pub mod fast_gemm;
@@ -14,6 +16,8 @@ pub mod neighbors;
 pub mod order;
 pub mod pair;
 pub mod provider;
+#[cfg(feature = "readcon")]
+pub mod readcon_bridge;
 pub mod schema;
 pub mod soap;
 pub mod spherical;
@@ -26,6 +30,8 @@ pub use analysis::{
     select_active_atoms, solve_spd, ActiveAtomReport, CertifiedWeightedGram, GramPrecision,
     LeaderClustering, PullbackConfig, PullbackConstraints, PullbackResult,
 };
+#[cfg(feature = "eindir")]
+pub use eindir_bridge::{PullbackEvaluation, PullbackObjective, PullbackStepResult};
 pub use error::DescError;
 pub use geometry::{
     CurvatureAdaptiveRetraction, GeodesicRetractionResult, NormalCurvatureReport, PullbackMetric,
@@ -42,6 +48,10 @@ pub use pair::{
     MorsePairDescriptor, PairAngularChiralConfig, PairAngularChiralDescriptor, PairScheme,
 };
 pub use provider::ExternalProvider;
+#[cfg(feature = "readcon")]
+pub use readcon_bridge::{
+    eval_con_frame, eval_con_frame_with_jacobian, system_from_con_frame, OwnedSystem,
+};
 pub use schema::{Aggregation, DescriptorDigest, DescriptorSchema, Normalization};
 pub use soap::{AutoScaleParams, SoapConfig, SoapDescriptor};
 pub use spherical::{

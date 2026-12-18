@@ -1792,4 +1792,85 @@ mod tests {
             .compute_weighted_hessian_vec(&pol_sys, &[0.0; 1], &v12)
             .is_err());
     }
+
+    #[test]
+    fn steinhardt_isolated_atom_averaged_qbar_and_ql_derivatives_are_exact() {
+        // 4 bonded atoms near the origin + 1 isolated atom at (50, 50, 50) far beyond cutoff
+        // so w_sum[4] == 0.0 <= WEIGHT_SUM_TOL.
+        let pos = [
+            [0.0, 0.0, 0.0],
+            [1.1, 0.1, -0.2],
+            [-0.9, 0.8, 0.3],
+            [0.2, -1.0, 0.7],
+            [50.0, 50.0, 50.0],
+        ];
+        let u15 = [
+            0.18, -0.27, 0.14, -0.23, 0.31, -0.11, 0.15, 0.21, -0.19, -0.13, 0.25, 0.09, 0.37,
+            -0.29, 0.41,
+        ];
+        let v15 = [
+            -0.14, 0.22, -0.17, 0.26, -0.18, 0.21, -0.24, 0.12, 0.28, 0.19, -0.21, 0.11, -0.33,
+            0.27, -0.19,
+        ];
+        let sys = SystemView::new(&pos, None, CellSpec::Free, None).unwrap();
+
+        for averaged in [false, true] {
+            for norm_eps in [unit_roundoff(), 0.0] {
+                let desc = SteinhardtDescriptor::new(SteinhardtConfig {
+                    cutoff: 2.5,
+                    smoothing: CutoffSmoothing::PolynomialC2 { width: 0.7 },
+                    l_values: vec![4, 6],
+                    averaged_qbar: averaged,
+                    norm_eps,
+                    aggregation: Aggregation::PerAtom,
+                    normalization: Normalization::None,
+                })
+                .unwrap();
+
+                let (val, jac) = desc.compute_with_jacobian(&sys).unwrap();
+                assert!(val.iter().all(|x| x.is_finite()));
+                assert!(jac.iter().all(|x| x.is_finite()));
+
+                // Isolated atom (index 4 -> features 8, 9) has exact value sqrt(norm_eps)
+                // and identically zero Jacobian rows and columns.
+                for r in 8..10 {
+                    assert!(
+                        (val[r] - norm_eps.sqrt()).abs() <= 2.0 * unit_roundoff(),
+                        "isolated atom feature {r} mismatch (averaged={averaged}, norm_eps={norm_eps}): {}",
+                        val[r]
+                    );
+                    for c in 0..15 {
+                        assert_eq!(jac[[r, c]], 0.0);
+                    }
+                }
+                for r in 0..10 {
+                    for c in 12..15 {
+                        assert_eq!(jac[[r, c]], 0.0);
+                    }
+                }
+
+                let d2 = desc
+                    .compute_directional_second_derivative(&sys, &u15, &v15)
+                    .unwrap();
+                assert!(d2.iter().all(|x| x.is_finite()));
+                assert_eq!(d2[8], 0.0);
+                assert_eq!(d2[9], 0.0);
+
+                let w = [1.0_f64; 10];
+                let hwv = desc.compute_weighted_hessian_vec(&sys, &w, &v15).unwrap();
+                assert!(hwv.iter().all(|x| x.is_finite()));
+                assert_eq!(hwv[12..15], [0.0, 0.0, 0.0]);
+
+                verify_steinhardt_second_order(
+                    &desc,
+                    &pos,
+                    CellSpec::Free,
+                    None,
+                    &u15,
+                    &v15,
+                    &format!("steinhardt_isolated(qbar={averaged},norm_eps={norm_eps:e})"),
+                );
+            }
+        }
+    }
 }
