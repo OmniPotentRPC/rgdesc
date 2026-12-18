@@ -9,6 +9,7 @@ pub mod analysis;
 pub mod enzyme;
 pub mod error;
 pub mod fast_gemm;
+pub mod geometry;
 pub mod neighbors;
 pub mod order;
 pub mod pair;
@@ -21,10 +22,16 @@ pub mod traits;
 
 pub use ace::{ace_triples, AceConfig, AceDescriptor};
 pub use analysis::{
-    leader_cluster, oas_shrinkage, regularized_pullback, select_active_atoms, solve_spd,
-    ActiveAtomReport, LeaderClustering, PullbackConfig, PullbackConstraints, PullbackResult,
+    certified_weighted_gram, leader_cluster, oas_shrinkage, regularized_pullback,
+    select_active_atoms, solve_spd, ActiveAtomReport, CertifiedWeightedGram, GramPrecision,
+    LeaderClustering, PullbackConfig, PullbackConstraints, PullbackResult,
 };
 pub use error::DescError;
+pub use geometry::{
+    CurvatureAdaptiveRetraction, GeodesicRetractionResult, NormalCurvatureReport, PullbackMetric,
+    RicciCurvatureReport, RiemannianNewtonCgResult, ScalarCurvatureReport, SecondFundamentalForm,
+    SectionalCurvatureReport,
+};
 pub use neighbors::{
     build_neighbor_list, median_nearest_neighbor_distance, mic_displacement, NeighborList,
     NeighborPair,

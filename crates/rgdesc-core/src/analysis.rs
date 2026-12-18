@@ -7,12 +7,12 @@
 
 use crate::error::DescError;
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
-use rgsafemath_core::{Sum2, dot2};
+use rgsafemath_core::{
+    OzakiMode, Sum2, blue_norm2, dot2, ldexp_f64, mgs2_reorthogonalize, ozaki2_gemm,
+    ruiz_equilibrate, unit_roundoff,
+};
 use serde::{Deserialize, Serialize};
 
-/// Orthogonality threshold `sqrt(f64::EPSILON) ~ 1.49e-8` (half the binary64
-/// significand digits) for modified Gram-Schmidt constraint nullspace construction.
-const CONSTRAINT_EPS: f64 = 1.490_116_119_384_765_6e-8;
 /// Exact normal-distribution consistency factor `1 / Phi^{-1}(3/4)` for MAD.
 const NORMAL_MAD_SCALE: f64 = 1.482_602_218_505_602;
 /// Crossover below which the normal-equations Gram matrix \(J_Z^T W J_Z\) is
@@ -20,19 +20,35 @@ const NORMAL_MAD_SCALE: f64 = 1.482_602_218_505_602;
 /// Strassen/faer GEMM, avoiding catastrophic cancellation on stiff Jacobians.
 const COMPENSATED_GRAM_MAX_K: usize = 128;
 
+/// Derived machine epsilon \(2 u = \varepsilon_{\mathrm{mach}}\) from
+/// `rgsafemath_core::unit_roundoff()`.
+#[inline]
+pub(crate) fn mach_eps() -> f64 {
+    2.0 * unit_roundoff()
+}
+
+/// Derived orthogonality threshold \(\sqrt{2 u} = \sqrt{\varepsilon_{\mathrm{mach}}}\)
+/// (half the binary64 significand digits) for MGS2 constraint nullspace construction
+/// and Ruiz equilibration convergence.
+#[inline]
+pub(crate) fn constraint_eps() -> f64 {
+    mach_eps().sqrt()
+}
+
 /// Closed-form Oracle Approximating Shrinkage (OAS) coefficient
 /// \(\rho_{\mathrm{OAS}} \in [\varepsilon_{\mathrm{mach}}, 1]\)
 /// (Chen, Wiesel, Eldar, and Hero, *IEEE Trans. Signal Process.* 58(10),
 /// 5016--5029, 2010, Eq. (23)).
 pub fn oas_shrinkage(tr_a: f64, tr_a2: f64, k: usize, n_samples: usize) -> f64 {
-    if k <= 1 || !(tr_a.is_finite() && tr_a > f64::EPSILON) || !tr_a2.is_finite() {
+    let eps = mach_eps();
+    if k <= 1 || !(tr_a.is_finite() && tr_a > eps) || !tr_a2.is_finite() {
         return 1.0;
     }
     let kf = k as f64;
     let nf = (n_samples.max(1)) as f64;
     let iso = (tr_a * tr_a) / kf;
     let excess = tr_a2 - iso;
-    if !(excess.is_finite() && excess > f64::EPSILON * iso) {
+    if !(excess.is_finite() && excess > eps * iso) {
         return 1.0;
     }
     let num = (1.0 - 2.0 / kf) * tr_a2 + tr_a * tr_a;
@@ -40,7 +56,100 @@ pub fn oas_shrinkage(tr_a: f64, tr_a2: f64, k: usize, n_samples: usize) -> f64 {
     if !(den.is_finite() && den > 0.0) {
         return 1.0;
     }
-    (num / den).clamp(f64::EPSILON, 1.0)
+    (num / den).clamp(eps, 1.0)
+}
+
+/// Accumulation precision mode for weighted Gram matrices \(G = J^T W J\).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GramPrecision {
+    /// Adaptive fast path: 106-bit SIMD compensated `rgsafemath_core::dot2` for
+    /// `k <= 128`, and dyadically-prescaled Strassen-Winograd / `faer` GEMM above.
+    #[default]
+    AdaptiveCompensated,
+    /// Certified Ozaki Scheme II modular CRT matrix product (`rgsafemath_core::ozaki2_gemm`
+    /// with `OzakiMode::Certified`), providing outward-rounded entrywise forward-error bounds.
+    OzakiCertified,
+}
+
+/// Symmetric weighted Gram matrix \(G = J^T W J\) with optional Ozaki Scheme II
+/// outward-rounded entrywise forward-error bounds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CertifiedWeightedGram {
+    /// Symmetric row-major `k x k` weighted Gram matrix `J^T W J`.
+    pub matrix: Vec<f64>,
+    /// Matrix dimension `k = J.ncols()`.
+    pub dim: usize,
+    /// Outward-rounded entrywise absolute forward-error bounds (`k x k`, row-major)
+    /// when computed via Ozaki Scheme II.
+    pub abs_bound: Option<Vec<f64>>,
+    /// Number of covering CRT prime moduli used (0 when not using Ozaki Scheme II).
+    pub moduli: usize,
+}
+
+/// Compute the symmetric weighted Gram matrix \(G = J^T W J\) using Ozaki Scheme II
+/// certified modular arithmetic (`rgsafemath_core::ozaki2_gemm` with `OzakiMode::Certified`).
+pub fn certified_weighted_gram(
+    j: ArrayView2<'_, f64>,
+    weights: ArrayView1<'_, f64>,
+) -> Result<CertifiedWeightedGram, DescError> {
+    let (d, k) = j.dim();
+    if weights.len() != d {
+        return Err(DescError::DimensionMismatch {
+            expected: d,
+            got: weights.len(),
+        });
+    }
+    if j.iter().any(|x| !x.is_finite()) || weights.iter().any(|&w| !w.is_finite() || w <= 0.0) {
+        return Err(DescError::InvalidConfig(
+            "non-finite Jacobian or non-positive weight in certified_weighted_gram".into(),
+        ));
+    }
+    if k == 0 {
+        return Ok(CertifiedWeightedGram {
+            matrix: Vec::new(),
+            dim: 0,
+            abs_bound: Some(Vec::new()),
+            moduli: 0,
+        });
+    }
+    let mut sqrt_w = vec![0.0_f64; d];
+    for r in 0..d {
+        sqrt_w[r] = weights[r].sqrt();
+    }
+    // A = (W^{1/2} J)^T (k x d, row-major), B = W^{1/2} J (d x k, row-major)
+    let mut a = vec![0.0_f64; k * d];
+    let mut b = vec![0.0_f64; d * k];
+    for r in 0..d {
+        let sw = sqrt_w[r];
+        let b_row = &mut b[r * k..(r + 1) * k];
+        for col in 0..k {
+            let v = sw * j[[r, col]];
+            a[col * d + r] = v;
+            b_row[col] = v;
+        }
+    }
+    let res = ozaki2_gemm(&a, &b, k, d, k, OzakiMode::Certified);
+    let mut matrix = res.value;
+    let mut abs_bound = res.abs_bound;
+    for i in 0..k {
+        matrix[i * k + i] = matrix[i * k + i].max(0.0);
+        for col in (i + 1)..k {
+            let sym = 0.5 * (matrix[i * k + col] + matrix[col * k + i]);
+            matrix[i * k + col] = sym;
+            matrix[col * k + i] = sym;
+            if let Some(ref mut bnd) = abs_bound {
+                let b_sym = bnd[i * k + col].max(bnd[col * k + i]);
+                bnd[i * k + col] = b_sym;
+                bnd[col * k + i] = b_sym;
+            }
+        }
+    }
+    Ok(CertifiedWeightedGram {
+        matrix,
+        dim: k,
+        abs_bound,
+        moduli: res.moduli,
+    })
 }
 
 /// Numerical parameters for one constrained regularized pullback.
@@ -108,6 +217,692 @@ pub struct PullbackResult {
     pub clipped: bool,
 }
 
+/// Pre-assembled reduced Jacobian, regularized weighted Gram matrix, and OAS diagnostics
+/// shared between [`regularized_pullback`] and [`crate::geometry::PullbackMetric`].
+pub(crate) struct AssembledPullbackGram {
+    /// Reduced horizontal Jacobian \(J_Z = J Z\) of shape `[d, k]`.
+    pub jz: Array2<f64>,
+    /// Regularized symmetric row-major `k x k` metric \(G_\lambda = J_Z^T W J_Z + \lambda I_k\).
+    pub gram_lambda: Vec<f64>,
+    /// Optional normal-equations RHS \(J_Z^T W \Delta p\) (length `k`).
+    pub rhs: Option<Vec<f64>>,
+    /// Unregularized Gram trace \(\operatorname{tr}(J_Z^T W J_Z)\).
+    pub trace_gram: f64,
+    /// Mean diagonal \(\operatorname{tr}(J_Z^T W J_Z) / k\) (`0.0` when `k == 0`).
+    pub mean_diag: f64,
+    /// Effective damping \(\lambda > 0\) added to the diagonal of `gram_lambda`.
+    pub eff_damping: f64,
+    /// Closed-form OAS shrinkage coefficient when `damping == 0.0`, or `None` for fixed damping.
+    pub oas_rho: Option<f64>,
+    /// Optional Ozaki Scheme II outward-rounded entrywise error bounds (`k x k`, row-major).
+    pub gram_abs_bound: Option<Vec<f64>>,
+}
+
+/// Build an orthonormal basis \(Z \in \mathbb{R}^{n_{\mathrm{dof}} \times k}\) for the
+/// horizontal subspace orthogonal to all active constraints (frozen coordinates,
+/// global translation removal, and linearized rigid-group bond constraints).
+///
+/// Uses two-pass Modified Gram-Schmidt (MGS2 / Kahan-Parlett reorthogonalization) with
+/// 106-bit compensated `dot2`, overflow-safe `blue_norm2`, and a final full-basis
+/// `rgsafemath_core::mgs2_reorthogonalize` polish pass so `||Z^T Z - I||_F = O(u)`
+/// and `||Q_forb^T Z||_F = O(u)` even on large constrained systems.
+pub(crate) fn build_nullspace_basis(
+    n_dof: usize,
+    reference_coordinates: Option<ArrayView1<'_, f64>>,
+    constraints: &PullbackConstraints,
+) -> Result<Vec<Vec<f64>>, DescError> {
+    if constraints.frozen_coordinates.len() != n_dof {
+        return Err(DescError::DimensionMismatch {
+            expected: n_dof,
+            got: constraints.frozen_coordinates.len(),
+        });
+    }
+
+    let eps = constraint_eps();
+    let mut forbidden_rows: Vec<Vec<f64>> = Vec::new();
+    for (c, &frozen) in constraints.frozen_coordinates.iter().enumerate() {
+        if frozen {
+            let mut e = vec![0.0_f64; n_dof];
+            e[c] = 1.0;
+            forbidden_rows.push(e);
+        }
+    }
+    if constraints.remove_translation {
+        if !n_dof.is_multiple_of(3) {
+            return Err(DescError::InvalidGeometry(
+                "remove_translation requires n_dof to be a multiple of 3".into(),
+            ));
+        }
+        let n_atoms = n_dof / 3;
+        for ax in 0..3 {
+            let mut t = vec![0.0_f64; n_dof];
+            for a in 0..n_atoms {
+                t[3 * a + ax] = 1.0;
+            }
+            forbidden_rows.push(t);
+        }
+    }
+    if !constraints.rigid_group_labels.is_empty() {
+        if !n_dof.is_multiple_of(3) || constraints.rigid_group_labels.len() != n_dof / 3 {
+            return Err(DescError::DimensionMismatch {
+                expected: n_dof / 3,
+                got: constraints.rigid_group_labels.len(),
+            });
+        }
+        let ref_x = reference_coordinates.ok_or_else(|| {
+            DescError::InvalidConfig("rigid_group_labels requires reference_coordinates".into())
+        })?;
+        if ref_x.len() != n_dof {
+            return Err(DescError::DimensionMismatch {
+                expected: n_dof,
+                got: ref_x.len(),
+            });
+        }
+        if ref_x.iter().any(|x| !x.is_finite()) {
+            return Err(DescError::InvalidConfig(
+                "non-finite reference_coordinates in constraint builder".into(),
+            ));
+        }
+        let n_atoms = n_dof / 3;
+        for i in 0..n_atoms {
+            for j in (i + 1)..n_atoms {
+                if constraints.rigid_group_labels[i] == constraints.rigid_group_labels[j] {
+                    let dx = [
+                        ref_x[3 * j] - ref_x[3 * i],
+                        ref_x[3 * j + 1] - ref_x[3 * i + 1],
+                        ref_x[3 * j + 2] - ref_x[3 * i + 2],
+                    ];
+                    let norm = blue_norm2(&dx);
+                    if !(norm.is_finite() && norm >= eps) {
+                        return Err(DescError::InvalidGeometry(format!(
+                            "coincident atoms {i} and {j} in same rigid group"
+                        )));
+                    }
+                    let inv_norm = 1.0 / norm;
+                    let mut row = vec![0.0_f64; n_dof];
+                    for ax in 0..3 {
+                        row[3 * j + ax] = dx[ax] * inv_norm;
+                        row[3 * i + ax] = -dx[ax] * inv_norm;
+                    }
+                    forbidden_rows.push(row);
+                }
+            }
+        }
+    }
+
+    // Fast exact canonical basis when no constraints are active.
+    if forbidden_rows.is_empty() {
+        let mut z_basis = Vec::with_capacity(n_dof);
+        for c in 0..n_dof {
+            let mut e = vec![0.0_f64; n_dof];
+            e[c] = 1.0;
+            z_basis.push(e);
+        }
+        return Ok(z_basis);
+    }
+
+    // Two-pass MGS2 (Kahan-Parlett / DGKS) orthonormalization of forbidden subspace Q_forb.
+    let mut q_forb: Vec<Vec<f64>> = Vec::new();
+    for mut v in forbidden_rows {
+        let nrm0 = blue_norm2(&v);
+        if !(nrm0.is_finite() && nrm0 > 0.0) {
+            continue;
+        }
+        for _pass in 0..2 {
+            for q in &q_forb {
+                let dot = dot2(&v, q);
+                if dot != 0.0 {
+                    for (vi, &qi) in v.iter_mut().zip(q.iter()) {
+                        *vi -= dot * qi;
+                    }
+                }
+            }
+        }
+        let nrm = blue_norm2(&v);
+        if nrm > eps * nrm0 {
+            let inv = 1.0 / nrm;
+            for vi in &mut v {
+                *vi *= inv;
+            }
+            q_forb.push(v);
+        }
+    }
+
+    // Two-pass MGS2 completion to horizontal nullspace basis Z (n_dof x k).
+    let mut z_basis: Vec<Vec<f64>> = Vec::new();
+    for c in 0..n_dof {
+        if constraints.frozen_coordinates[c] {
+            continue;
+        }
+        let mut e = vec![0.0_f64; n_dof];
+        e[c] = 1.0;
+        for _pass in 0..2 {
+            for q in &q_forb {
+                let dot = dot2(&e, q);
+                if dot != 0.0 {
+                    for (ei, &qi) in e.iter_mut().zip(q.iter()) {
+                        *ei -= dot * qi;
+                    }
+                }
+            }
+            for z in &z_basis {
+                let dot = dot2(&e, z);
+                if dot != 0.0 {
+                    for (ei, &zi) in e.iter_mut().zip(z.iter()) {
+                        *ei -= dot * zi;
+                    }
+                }
+            }
+        }
+        let nrm = blue_norm2(&e);
+        if nrm > eps {
+            let inv = 1.0 / nrm;
+            for ei in &mut e {
+                *ei *= inv;
+            }
+            z_basis.push(e);
+        }
+    }
+
+    // Final full-basis DGKS polish via rgsafemath_core::mgs2_reorthogonalize on [Q_forb | Z].
+    let n_forb = q_forb.len();
+    let k = z_basis.len();
+    if k > 0 && n_dof > 0 {
+        let total = n_forb + k;
+        let mut col_major = Vec::with_capacity(n_dof * total);
+        for q in &q_forb {
+            col_major.extend_from_slice(q);
+        }
+        for z in &z_basis {
+            col_major.extend_from_slice(z);
+        }
+        let rank = mgs2_reorthogonalize(&mut col_major, n_dof, total);
+        if rank != total {
+            return Err(DescError::LinearAlgebra(format!(
+                "MGS2 constraint nullspace polish rank drop: expected {total}, got {rank}"
+            )));
+        }
+        for j in 0..k {
+            let col = &col_major[(n_forb + j) * n_dof..(n_forb + j + 1) * n_dof];
+            z_basis[j].copy_from_slice(col);
+            for (m, &frozen) in constraints.frozen_coordinates.iter().enumerate() {
+                if frozen {
+                    z_basis[j][m] = 0.0;
+                }
+            }
+        }
+    }
+
+    Ok(z_basis)
+}
+
+/// Assemble reduced horizontal Jacobian \(J_Z = J Z\), weighted Gram matrix
+/// \(G_\lambda = J_Z^T W J_Z + \lambda_{\mathrm{eff}} I_k\), optional RHS \(J_Z^T W \Delta p\),
+/// and parameter-free closed-form OAS damping when `damping == 0.0`.
+pub(crate) fn assemble_weighted_gram_and_oas(
+    jacobian: ArrayView2<'_, f64>,
+    weights: ArrayView1<'_, f64>,
+    z_basis: &[Vec<f64>],
+    desired: Option<ArrayView1<'_, f64>>,
+    damping: f64,
+    precision: GramPrecision,
+) -> Result<AssembledPullbackGram, DescError> {
+    let d = jacobian.nrows();
+    let n_dof = jacobian.ncols();
+    let k = z_basis.len();
+    let eps = mach_eps();
+
+    if k == 0 {
+        return Ok(AssembledPullbackGram {
+            jz: Array2::zeros((d, 0)),
+            gram_lambda: Vec::new(),
+            rhs: desired.map(|_| Vec::new()),
+            trace_gram: 0.0,
+            mean_diag: 0.0,
+            eff_damping: if damping == 0.0 { eps } else { damping },
+            oas_rho: (damping == 0.0).then_some(1.0),
+            gram_abs_bound: matches!(precision, GramPrecision::OzakiCertified).then(Vec::new),
+        });
+    }
+
+    // Reduced Jacobian J_Z = J * Z (d x k) via compensated dot2 / Sum2.
+    let mut jz = Array2::<f64>::zeros((d, k));
+    for r in 0..d {
+        let j_row = jacobian.row(r);
+        if let Some(j_slice) = j_row.as_slice() {
+            for col in 0..k {
+                jz[[r, col]] = dot2(j_slice, &z_basis[col]);
+            }
+        } else {
+            for col in 0..k {
+                let mut acc = Sum2::new();
+                let zb = &z_basis[col];
+                for m in 0..n_dof {
+                    acc.add_prod(jacobian[[r, m]], zb[m]);
+                }
+                jz[[r, col]] = acc.value();
+            }
+        }
+    }
+
+    let mut a_mat: Vec<f64>;
+    let mut rhs = desired.map(|_| vec![0.0_f64; k]);
+    let mut tr_a_acc = Sum2::new();
+    let mut tr_a2_acc = Sum2::new();
+    let mut gram_abs_bound = None;
+
+    match precision {
+        GramPrecision::OzakiCertified => {
+            let cert = certified_weighted_gram(jz.view(), weights)?;
+            a_mat = cert.matrix;
+            gram_abs_bound = cert.abs_bound;
+            for i in 0..k {
+                let diag = a_mat[i * k + i].max(0.0);
+                a_mat[i * k + i] = diag;
+                tr_a_acc.add(diag);
+                tr_a2_acc.add_prod(diag, diag);
+                for j in (i + 1)..k {
+                    let g = a_mat[i * k + j];
+                    tr_a2_acc.add_prod(2.0 * g, g);
+                }
+            }
+            if let (Some(des), Some(rhs_vec)) = (desired, rhs.as_mut()) {
+                let mut rhs_acc = vec![Sum2::new(); k];
+                for r in 0..d {
+                    let w_dp = weights[r] * des[r];
+                    for i in 0..k {
+                        rhs_acc[i].add_prod(jz[[r, i]], w_dp);
+                    }
+                }
+                for i in 0..k {
+                    rhs_vec[i] = rhs_acc[i].value();
+                }
+            }
+        }
+        GramPrecision::AdaptiveCompensated if k <= COMPENSATED_GRAM_MAX_K => {
+            a_mat = vec![0.0_f64; k * k];
+            let mut wj_cols = vec![0.0_f64; k * d];
+            let mut sqrt_w = vec![0.0_f64; d];
+            let mut w_dp_sqrt = desired.map(|_| vec![0.0_f64; d]);
+            for r in 0..d {
+                let sw = weights[r].sqrt();
+                sqrt_w[r] = sw;
+                if let (Some(des), Some(buf)) = (desired, w_dp_sqrt.as_mut()) {
+                    buf[r] = sw * des[r];
+                }
+            }
+            for col in 0..k {
+                let dst = &mut wj_cols[col * d..(col + 1) * d];
+                for r in 0..d {
+                    dst[r] = sqrt_w[r] * jz[[r, col]];
+                }
+            }
+            for i in 0..k {
+                let ci = &wj_cols[i * d..(i + 1) * d];
+                let diag = dot2(ci, ci).max(0.0);
+                tr_a_acc.add(diag);
+                tr_a2_acc.add_prod(diag, diag);
+                a_mat[i * k + i] = diag;
+                if let (Some(buf), Some(rhs_vec)) = (w_dp_sqrt.as_deref(), rhs.as_mut()) {
+                    rhs_vec[i] = dot2(ci, buf);
+                }
+                for j in (i + 1)..k {
+                    let cj = &wj_cols[j * d..(j + 1) * d];
+                    let g = dot2(ci, cj);
+                    tr_a2_acc.add_prod(2.0 * g, g);
+                    a_mat[i * k + j] = g;
+                    a_mat[j * k + i] = g;
+                }
+            }
+        }
+        GramPrecision::AdaptiveCompensated => {
+            a_mat = vec![0.0_f64; k * k];
+            // Above crossover, use calibrated Strassen-Winograd / faer SIMD fast GEMM.
+            let gram = crate::fast_gemm::weighted_gram(
+                jz.view(),
+                weights,
+                crate::fast_gemm::MatmulBackend::default(),
+            )?;
+            for i in 0..k {
+                let diag = gram[[i, i]].max(0.0);
+                tr_a_acc.add(diag);
+                tr_a2_acc.add_prod(diag, diag);
+                a_mat[i * k + i] = diag;
+                for j in (i + 1)..k {
+                    let g = 0.5 * (gram[[i, j]] + gram[[j, i]]);
+                    tr_a2_acc.add_prod(2.0 * g, g);
+                    a_mat[i * k + j] = g;
+                    a_mat[j * k + i] = g;
+                }
+            }
+            if let (Some(des), Some(rhs_vec)) = (desired, rhs.as_mut()) {
+                let mut rhs_acc = vec![Sum2::new(); k];
+                for r in 0..d {
+                    let w_dp = weights[r] * des[r];
+                    for i in 0..k {
+                        rhs_acc[i].add_prod(jz[[r, i]], w_dp);
+                    }
+                }
+                for i in 0..k {
+                    rhs_vec[i] = rhs_acc[i].value();
+                }
+            }
+        }
+    }
+
+    let tr_a = tr_a_acc.value().max(0.0);
+    let tr_a2 = tr_a2_acc.value().max(0.0);
+    let mean_diag = tr_a / (k as f64);
+    let (eff_damping, oas_rho) = if damping == 0.0 {
+        let row_thresh = eps * mean_diag.max(eps);
+        let mut active_rows = 0usize;
+        for r in 0..d {
+            let mut rn2 = Sum2::new();
+            let wr = weights[r];
+            for col in 0..k {
+                let v = jz[[r, col]];
+                rn2.add_prod(wr * v, v);
+            }
+            if rn2.value() > row_thresh {
+                active_rows += 1;
+            }
+        }
+        let rho = oas_shrinkage(tr_a, tr_a2, k, active_rows);
+        let ratio = if rho >= 1.0 - eps {
+            1.0
+        } else {
+            rho / (1.0 - rho)
+        };
+        ((ratio * mean_diag).max(eps), Some(rho))
+    } else {
+        (damping, None)
+    };
+    for i in 0..k {
+        a_mat[i * k + i] += eff_damping;
+    }
+
+    Ok(AssembledPullbackGram {
+        jz,
+        gram_lambda: a_mat,
+        rhs,
+        trace_gram: tr_a,
+        mean_diag,
+        eff_damping,
+        oas_rho,
+        gram_abs_bound,
+    })
+}
+
+/// Symmetrize `a_row_major` and apply two-sided Ruiz `l_inf` diagonal equilibration
+/// (`rgsafemath_core::ruiz_equilibrate`), returning `(A_eq, d_scale)` such that
+/// `A_eq = diag(d_scale) * A_sym * diag(d_scale)` preserves SPD inertia identically.
+fn ruiz_equilibrate_symmetric(
+    n: usize,
+    a_row_major: &[f64],
+) -> Result<(Vec<f64>, Vec<f64>), DescError> {
+    let mut a_eq = a_row_major.to_vec();
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let s = 0.5 * (a_eq[i * n + j] + a_eq[j * n + i]);
+            a_eq[i * n + j] = s;
+            a_eq[j * n + i] = s;
+        }
+    }
+    let max_iters = f64::MANTISSA_DIGITS as usize;
+    let tol = constraint_eps();
+    let (dr, _dc) = ruiz_equilibrate(&mut a_eq, n, n, max_iters, tol);
+    if dr.iter().any(|&d| !(d.is_finite() && d > 0.0)) {
+        return Err(DescError::LinearAlgebra(
+            "Ruiz equilibration produced non-positive or non-finite scaling".into(),
+        ));
+    }
+    // Enforce exact bit-level symmetry after scaling.
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let s = 0.5 * (a_eq[i * n + j] + a_eq[j * n + i]);
+            a_eq[i * n + j] = s;
+            a_eq[j * n + i] = s;
+        }
+    }
+    Ok((a_eq, dr))
+}
+
+/// Exact dyadic (power-of-two) diagonal-jitter schedule for numerical loss of SPD
+/// when `||J^T W J|| >> eff_damping`. Uses exact `ldexp_f64` shifts (zero mantissa
+/// rounding, zero decimal magic constants).
+fn dyadic_jitter_schedule(mean_diag: f64, eff_damping: f64) -> Vec<f64> {
+    let base_bump = (mean_diag * constraint_eps())
+        .max(eff_damping)
+        .max(mach_eps());
+    let n_steps = (f64::MANTISSA_DIGITS as i32) / 2;
+    let mut bumps = Vec::with_capacity(n_steps as usize);
+    for step in 0..n_steps {
+        let bump = ldexp_f64(base_bump, 4 * step);
+        if !bump.is_finite() {
+            break;
+        }
+        bumps.push(bump);
+    }
+    bumps
+}
+
+/// Compensated (`Sum2`) lower-triangular Cholesky factorization `A = L L^T`.
+fn cholesky_factor_compensated(n: usize, a_row_major: &[f64]) -> Result<Vec<f64>, DescError> {
+    let mut l = vec![0.0_f64; n * n];
+    for i in 0..n {
+        let li = i * n;
+        for j in 0..=i {
+            let lj = j * n;
+            let mut acc = Sum2::from_value(a_row_major[li + j]);
+            for p in 0..j {
+                acc.add_prod(-l[li + p], l[lj + p]);
+            }
+            let sum = acc.value();
+            if i == j {
+                if !(sum.is_finite() && sum > 0.0) {
+                    return Err(DescError::LinearAlgebra(
+                        "SPD Cholesky factorization failed".into(),
+                    ));
+                }
+                l[li + j] = sum.sqrt();
+            } else {
+                l[li + j] = sum / l[lj + j];
+            }
+        }
+    }
+    Ok(l)
+}
+
+/// Compensated (`Sum2`) forward and backward triangular solve for `(L L^T) x = rhs`.
+fn cholesky_solve_from_factor(n: usize, l: &[f64], rhs: &[f64]) -> Vec<f64> {
+    let mut y = vec![0.0_f64; n];
+    for i in 0..n {
+        let li = i * n;
+        let mut acc = Sum2::from_value(rhs[i]);
+        for j in 0..i {
+            acc.add_prod(-l[li + j], y[j]);
+        }
+        y[i] = acc.value() / l[li + i];
+    }
+    let mut x = vec![0.0_f64; n];
+    for i in (0..n).rev() {
+        let mut acc = Sum2::from_value(y[i]);
+        for j in (i + 1)..n {
+            acc.add_prod(-l[j * n + i], x[j]);
+        }
+        x[i] = acc.value() / l[i * n + i];
+    }
+    x
+}
+
+/// Direct Cholesky solve without equilibration (`faer` when enabled, compensated fallback otherwise).
+fn cholesky_solve_raw(n: usize, a_row_major: &[f64], rhs: &[f64]) -> Result<Vec<f64>, DescError> {
+    #[cfg(feature = "faer")]
+    {
+        use faer::linalg::solvers::Solve;
+        use faer::{Mat, Side};
+        let a = Mat::from_fn(n, n, |i, j| a_row_major[i * n + j]);
+        let b = Mat::from_fn(n, 1, |i, _| rhs[i]);
+        let chol = a
+            .llt(Side::Lower)
+            .map_err(|_| DescError::LinearAlgebra("SPD Cholesky factorization failed".into()))?;
+        let x = chol.solve(&b);
+        Ok((0..n).map(|i| x[(i, 0)]).collect())
+    }
+    #[cfg(not(feature = "faer"))]
+    {
+        let l = cholesky_factor_compensated(n, a_row_major)?;
+        Ok(cholesky_solve_from_factor(n, &l, rhs))
+    }
+}
+
+/// Pre-factored symmetric positive-definite linear operator `A = D^{-1} (L L^T) D^{-1}`
+/// supporting `O(n^2)` repeated solves with optional Ruiz diagonal equilibration.
+#[derive(Debug, Clone)]
+pub(crate) struct SpdFactor {
+    n: usize,
+    l_lower: Vec<f64>,
+    ruiz_scale: Option<Vec<f64>>,
+}
+
+impl SpdFactor {
+    /// Factor an `n x n` SPD matrix via compensated Cholesky, falling back to symmetric
+    /// Ruiz equilibration (`rgsafemath_core::ruiz_equilibrate`) before declaring failure.
+    pub(crate) fn factor(n: usize, a_row_major: &[f64]) -> Result<Self, DescError> {
+        if a_row_major.len() != n * n {
+            return Err(DescError::DimensionMismatch {
+                expected: n * n,
+                got: a_row_major.len(),
+            });
+        }
+        if n == 0 {
+            return Ok(Self {
+                n: 0,
+                l_lower: Vec::new(),
+                ruiz_scale: None,
+            });
+        }
+        if let Ok(l_lower) = cholesky_factor_compensated(n, a_row_major) {
+            return Ok(Self {
+                n,
+                l_lower,
+                ruiz_scale: None,
+            });
+        }
+        let (a_eq, d_scale) = ruiz_equilibrate_symmetric(n, a_row_major)?;
+        let l_lower = cholesky_factor_compensated(n, &a_eq)?;
+        Ok(Self {
+            n,
+            l_lower,
+            ruiz_scale: Some(d_scale),
+        })
+    }
+
+    /// Factor `A`, trying raw Cholesky -> Ruiz-equilibrated Cholesky -> dyadic diagonal shifts.
+    /// Returns `(factor, added_diagonal_bump)` so callers can keep `eff_damping` exact.
+    pub(crate) fn factor_with_fallback(
+        n: usize,
+        a_row_major: &[f64],
+        mean_diag: f64,
+        eff_damping: f64,
+    ) -> Result<(Self, f64), DescError> {
+        if let Ok(fac) = Self::factor(n, a_row_major) {
+            return Ok((fac, 0.0));
+        }
+        for bump in dyadic_jitter_schedule(mean_diag, eff_damping) {
+            let mut retry = a_row_major.to_vec();
+            for i in 0..n {
+                retry[i * n + i] += bump;
+            }
+            if let Ok(fac) = Self::factor(n, &retry) {
+                return Ok((fac, bump));
+            }
+        }
+        Err(DescError::LinearAlgebra(
+            "SPD Cholesky factorization failed even after Ruiz equilibration and dyadic regularization"
+                .into(),
+        ))
+    }
+
+    /// Solve `A x = rhs` in `O(n^2)` using the pre-computed Cholesky factor.
+    pub(crate) fn solve(&self, rhs: &[f64]) -> Result<Vec<f64>, DescError> {
+        if rhs.len() != self.n {
+            return Err(DescError::DimensionMismatch {
+                expected: self.n,
+                got: rhs.len(),
+            });
+        }
+        if self.n == 0 {
+            return Ok(Vec::new());
+        }
+        match &self.ruiz_scale {
+            None => Ok(cholesky_solve_from_factor(self.n, &self.l_lower, rhs)),
+            Some(d) => {
+                let rhs_eq: Vec<f64> = (0..self.n).map(|i| d[i] * rhs[i]).collect();
+                let y = cholesky_solve_from_factor(self.n, &self.l_lower, &rhs_eq);
+                Ok((0..self.n).map(|i| d[i] * y[i]).collect())
+            }
+        }
+    }
+
+    /// Solve `L^T y = rhs` and apply symmetric Ruiz post-scaling `x = D y` when active,
+    /// returning `x = M^{-T} rhs` for `A = M M^T` (`M = D^{-1} L`).
+    ///
+    /// Solving against the canonical basis vectors `e_a` produces columns `c_a` satisfying
+    /// `c_a^T A c_b = delta_{ab}` to machine precision even under Ruiz equilibration.
+    pub(crate) fn solve_upper_transpose(&self, rhs: &[f64]) -> Result<Vec<f64>, DescError> {
+        if rhs.len() != self.n {
+            return Err(DescError::DimensionMismatch {
+                expected: self.n,
+                got: rhs.len(),
+            });
+        }
+        if self.n == 0 {
+            return Ok(Vec::new());
+        }
+        let mut y = vec![0.0_f64; self.n];
+        for i in (0..self.n).rev() {
+            let mut acc = Sum2::from_value(rhs[i]);
+            for j in (i + 1)..self.n {
+                acc.add_prod(-self.l_lower[j * self.n + i], y[j]);
+            }
+            y[i] = acc.value() / self.l_lower[i * self.n + i];
+        }
+        match &self.ruiz_scale {
+            None => Ok(y),
+            Some(d) => Ok((0..self.n).map(|i| d[i] * y[i]).collect()),
+        }
+    }
+}
+
+/// Solve an SPD normal-equations system with Ruiz equilibration and dyadic diagonal
+/// fallback if floating-point loss of SPD occurs when `||J^T W J|| >> eff_damping`.
+/// Returns `(solution, added_diagonal_bump)`.
+pub(crate) fn solve_spd_with_equilibration(
+    k: usize,
+    a_row_major: &[f64],
+    rhs: &[f64],
+    mean_diag: f64,
+    eff_damping: f64,
+) -> Result<(Vec<f64>, f64), DescError> {
+    if let Ok(sol) = solve_spd(k, a_row_major, rhs) {
+        return Ok((sol, 0.0));
+    }
+    for bump in dyadic_jitter_schedule(mean_diag, eff_damping) {
+        let mut retry = a_row_major.to_vec();
+        for i in 0..k {
+            retry[i * k + i] += bump;
+        }
+        if let Ok(sol) = solve_spd(k, &retry, rhs) {
+            return Ok((sol, bump));
+        }
+    }
+    Err(DescError::LinearAlgebra(
+        "SPD Cholesky factorization failed even after Ruiz equilibration and dyadic regularization"
+            .into(),
+    ))
+}
+
 /// Solve the constrained weighted Tikhonov pullback:
 /// \[
 ///   \Delta x = \arg\min_{C \Delta x = 0} \left( \|W^{1/2}(J \Delta x - \Delta p)\|_2^2 + \lambda \|\Delta x\|_2^2 \right)
@@ -159,122 +954,14 @@ pub fn regularized_pullback(
         ));
     }
 
-    let mut req_acc = Sum2::new();
-    for (&dp, &w) in desired.iter().zip(weights.iter()) {
-        req_acc.add_prod(w * dp, dp);
-    }
-    let req_norm = req_acc.value().max(0.0).sqrt();
+    let req_weighted: Vec<f64> = desired
+        .iter()
+        .zip(weights.iter())
+        .map(|(&dp, &w)| w.sqrt() * dp)
+        .collect();
+    let req_norm = blue_norm2(&req_weighted);
 
-    // Build orthonormal basis Q of forbidden Cartesian constraint subspace (frozen + translation + rigid groups).
-    let mut forbidden_rows: Vec<Vec<f64>> = Vec::new();
-    for (c, &frozen) in constraints.frozen_coordinates.iter().enumerate() {
-        if frozen {
-            let mut e = vec![0.0; n_dof];
-            e[c] = 1.0;
-            forbidden_rows.push(e);
-        }
-    }
-    if constraints.remove_translation {
-        if !n_dof.is_multiple_of(3) {
-            return Err(DescError::InvalidGeometry(
-                "remove_translation requires n_dof to be a multiple of 3".into(),
-            ));
-        }
-        let n_atoms = n_dof / 3;
-        for ax in 0..3 {
-            let mut t = vec![0.0; n_dof];
-            for a in 0..n_atoms {
-                t[3 * a + ax] = 1.0;
-            }
-            forbidden_rows.push(t);
-        }
-    }
-    if !constraints.rigid_group_labels.is_empty() {
-        if !n_dof.is_multiple_of(3) || constraints.rigid_group_labels.len() != n_dof / 3 {
-            return Err(DescError::DimensionMismatch {
-                expected: n_dof / 3,
-                got: constraints.rigid_group_labels.len(),
-            });
-        }
-        let ref_x = reference_coordinates.ok_or_else(|| {
-            DescError::InvalidConfig("rigid_group_labels requires reference_coordinates".into())
-        })?;
-        if ref_x.len() != n_dof {
-            return Err(DescError::DimensionMismatch {
-                expected: n_dof,
-                got: ref_x.len(),
-            });
-        }
-        let n_atoms = n_dof / 3;
-        for i in 0..n_atoms {
-            for j in (i + 1)..n_atoms {
-                if constraints.rigid_group_labels[i] == constraints.rigid_group_labels[j] {
-                    let dx = [
-                        ref_x[3 * j] - ref_x[3 * i],
-                        ref_x[3 * j + 1] - ref_x[3 * i + 1],
-                        ref_x[3 * j + 2] - ref_x[3 * i + 2],
-                    ];
-                    let norm = (dx[0] * dx[0] + dx[1] * dx[1] + dx[2] * dx[2]).sqrt();
-                    if norm < CONSTRAINT_EPS {
-                        return Err(DescError::InvalidGeometry(format!(
-                            "coincident atoms {i} and {j} in same rigid group"
-                        )));
-                    }
-                    let mut row = vec![0.0; n_dof];
-                    for ax in 0..3 {
-                        row[3 * j + ax] = dx[ax] / norm;
-                        row[3 * i + ax] = -dx[ax] / norm;
-                    }
-                    forbidden_rows.push(row);
-                }
-            }
-        }
-    }
-
-    // Orthonormalize forbidden_rows via modified Gram-Schmidt with compensated dot2,
-    // then form nullspace basis Z (n_dof x k_free).
-    let mut q_forb: Vec<Vec<f64>> = Vec::new();
-    for mut v in forbidden_rows {
-        for q in &q_forb {
-            let dot = dot2(&v, q);
-            for (vi, qi) in v.iter_mut().zip(q.iter()) {
-                *vi -= dot * qi;
-            }
-        }
-        let nrm = dot2(&v, &v).max(0.0).sqrt();
-        if nrm > CONSTRAINT_EPS {
-            for vi in &mut v {
-                *vi /= nrm;
-            }
-            q_forb.push(v);
-        }
-    }
-
-    let mut z_basis: Vec<Vec<f64>> = Vec::new();
-    for c in 0..n_dof {
-        let mut e = vec![0.0; n_dof];
-        e[c] = 1.0;
-        for q in &q_forb {
-            let dot = q[c];
-            for (ei, qi) in e.iter_mut().zip(q.iter()) {
-                *ei -= dot * qi;
-            }
-        }
-        for z in &z_basis {
-            let dot = dot2(&e, z);
-            for (ei, zi) in e.iter_mut().zip(z.iter()) {
-                *ei -= dot * zi;
-            }
-        }
-        let nrm = dot2(&e, &e).max(0.0).sqrt();
-        if nrm > CONSTRAINT_EPS {
-            for ei in &mut e {
-                *ei /= nrm;
-            }
-            z_basis.push(e);
-        }
-    }
-
+    let z_basis = build_nullspace_basis(n_dof, reference_coordinates, constraints)?;
     let k = z_basis.len();
     if k == 0 || config.trust_radius == 0.0 {
         return Ok(PullbackResult {
@@ -285,174 +972,41 @@ pub fn regularized_pullback(
         });
     }
 
-    // Reduced Jacobian J_z = J * Z (d x k) via compensated dot2 / Sum2
-    let mut jz = Array2::<f64>::zeros((d, k));
-    for r in 0..d {
-        let j_row = jacobian.row(r);
-        if let Some(j_slice) = j_row.as_slice() {
-            for col in 0..k {
-                jz[[r, col]] = dot2(j_slice, &z_basis[col]);
-            }
-        } else {
-            for col in 0..k {
-                let mut acc = Sum2::new();
-                let zb = &z_basis[col];
-                for m in 0..n_dof {
-                    acc.add_prod(jacobian[[r, m]], zb[m]);
-                }
-                jz[[r, col]] = acc.value();
-            }
-        }
-    }
+    let assembled = assemble_weighted_gram_and_oas(
+        jacobian,
+        weights,
+        &z_basis,
+        Some(desired),
+        config.damping,
+        GramPrecision::AdaptiveCompensated,
+    )?;
+    let rhs = assembled.rhs.as_deref().unwrap_or(&[]);
+    let (y, _bump) = solve_spd_with_equilibration(
+        k,
+        &assembled.gram_lambda,
+        rhs,
+        assembled.mean_diag,
+        assembled.eff_damping,
+    )?;
 
-    // Normal equations: A = J_z^T W J_z + lambda_eff I_k, rhs = J_z^T W desired.
-    // Below `COMPENSATED_GRAM_MAX_K`, form the symmetric Gram matrix and RHS with
-    // 106-bit SIMD compensated `rgsafemath_core::dot2` to prevent catastrophic
-    // cancellation in normal equations on stiff molecular/surface Jacobians.
-    let mut a_mat = vec![0.0; k * k];
-    let mut rhs = vec![0.0; k];
-    let mut tr_a_acc = Sum2::new();
-    let mut tr_a2_acc = Sum2::new();
-    if k <= COMPENSATED_GRAM_MAX_K {
-        let mut wj_cols = vec![0.0_f64; k * d];
-        let mut sqrt_w = vec![0.0_f64; d];
-        let mut w_dp_sqrt = vec![0.0_f64; d];
-        for r in 0..d {
-            let sw = weights[r].sqrt();
-            sqrt_w[r] = sw;
-            w_dp_sqrt[r] = sw * desired[r];
-        }
-        for col in 0..k {
-            let dst = &mut wj_cols[col * d..(col + 1) * d];
-            for r in 0..d {
-                dst[r] = sqrt_w[r] * jz[[r, col]];
-            }
-        }
-        for i in 0..k {
-            let ci = &wj_cols[i * d..(i + 1) * d];
-            let diag = dot2(ci, ci).max(0.0);
-            tr_a_acc.add(diag);
-            tr_a2_acc.add_prod(diag, diag);
-            a_mat[i * k + i] = diag;
-            rhs[i] = dot2(ci, &w_dp_sqrt);
-            for j in (i + 1)..k {
-                let cj = &wj_cols[j * d..(j + 1) * d];
-                let g = dot2(ci, cj);
-                tr_a2_acc.add_prod(2.0 * g, g);
-                a_mat[i * k + j] = g;
-                a_mat[j * k + i] = g;
-            }
-        }
-    } else {
-        // Above crossover, use calibrated Strassen-Winograd / faer SIMD fast GEMM.
-        let gram = crate::fast_gemm::weighted_gram(
-            jz.view(),
-            weights,
-            crate::fast_gemm::MatmulBackend::default(),
-        )?;
-        for i in 0..k {
-            let diag = gram[[i, i]].max(0.0);
-            tr_a_acc.add(diag);
-            tr_a2_acc.add_prod(diag, diag);
-            a_mat[i * k + i] = diag;
-            for j in (i + 1)..k {
-                let g = 0.5 * (gram[[i, j]] + gram[[j, i]]);
-                tr_a2_acc.add_prod(2.0 * g, g);
-                a_mat[i * k + j] = g;
-                a_mat[j * k + i] = g;
-            }
-        }
-        let mut rhs_acc = vec![Sum2::new(); k];
-        for r in 0..d {
-            let w_dp = weights[r] * desired[r];
-            for i in 0..k {
-                rhs_acc[i].add_prod(jz[[r, i]], w_dp);
-            }
-        }
-        for i in 0..k {
-            rhs[i] = rhs_acc[i].value();
-        }
-    }
-
-    let tr_a = tr_a_acc.value().max(0.0);
-    let tr_a2 = tr_a2_acc.value().max(0.0);
-    let mean_diag = tr_a / (k as f64);
-    let eff_damping = if config.damping == 0.0 {
-        let row_thresh = f64::EPSILON * mean_diag.max(f64::EPSILON);
-        let mut active_rows = 0usize;
-        for r in 0..d {
-            let mut rn2 = 0.0_f64;
-            let wr = weights[r];
-            for col in 0..k {
-                let v = jz[[r, col]];
-                rn2 += wr * v * v;
-            }
-            if rn2 > row_thresh {
-                active_rows += 1;
-            }
-        }
-        let rho = oas_shrinkage(tr_a, tr_a2, k, active_rows);
-        let ratio = if rho >= 1.0 - f64::EPSILON {
-            1.0
-        } else {
-            rho / (1.0 - rho)
-        };
-        (ratio * mean_diag).max(f64::EPSILON)
-    } else {
-        config.damping
-    };
-    for i in 0..k {
-        a_mat[i * k + i] += eff_damping;
-    }
-
-    let mut y = solve_spd(k, &a_mat, &rhs);
-    if y.is_err() {
-        // Floating-point loss of SPD when ||J^T W J|| >> eff_damping (e.g. close atomic pairs).
-        let base_bump = (mean_diag * f64::EPSILON.sqrt()).max(eff_damping);
-        for exp in 0..10 {
-            let bump = base_bump * 10.0_f64.powi(exp);
-            let mut retry = a_mat.clone();
-            for i in 0..k {
-                retry[i * k + i] += bump;
-            }
-            if let Ok(sol) = solve_spd(k, &retry, &rhs) {
-                y = Ok(sol);
-                break;
-            }
-        }
-    }
-    let y = y?;
-
-    // Lift back to Cartesian coordinates: dx = Z * y
+    // Lift back to Cartesian coordinates: dx = Z * y via compensated Sum2.
     let mut step = Array1::<f64>::zeros(n_dof);
-    for col in 0..k {
-        let yc = y[col];
-        let zb = &z_basis[col];
-        for m in 0..n_dof {
-            step[m] += yc * zb[m];
-        }
-    }
-    // Enforce exact zero on frozen coordinates
-    for (m, &frozen) in constraints.frozen_coordinates.iter().enumerate() {
-        if frozen {
+    for m in 0..n_dof {
+        if constraints.frozen_coordinates[m] {
             step[m] = 0.0;
+        } else {
+            let mut acc = Sum2::new();
+            for col in 0..k {
+                acc.add_prod(y[col], z_basis[col][m]);
+            }
+            step[m] = acc.value();
         }
     }
 
     let step_norm = step
         .as_slice()
-        .map_or_else(
-            || {
-                let mut acc = Sum2::new();
-                for &x in &step {
-                    acc.add_prod(x, x);
-                }
-                acc.value()
-            },
-            |s| dot2(s, s),
-        )
-        .max(0.0)
-        .sqrt();
+        .map(blue_norm2)
+        .unwrap_or_else(|| blue_norm2(&step.to_vec()));
     let max_step = config.trust_radius * config.length_scale;
     let mut clipped = false;
     if step_norm > max_step && step_norm > 0.0 {
@@ -461,8 +1015,8 @@ pub fn regularized_pullback(
         clipped = true;
     }
 
-    // Residual ||W^{1/2}(J dx - desired)|| via compensated Sum2 / dot2
-    let mut res2 = Sum2::new();
+    // Residual ||W^{1/2}(J dx - desired)|| via compensated dot2 / Sum2 + overflow-safe blue_norm2.
+    let mut weighted_res = vec![0.0_f64; d];
     let step_slice = step.as_slice();
     for r in 0..d {
         let j_row = jacobian.row(r);
@@ -476,75 +1030,46 @@ pub fn regularized_pullback(
                 acc.value()
             }
         };
-        let diff = pred - desired[r];
-        res2.add_prod(weights[r] * diff, diff);
+        weighted_res[r] = weights[r].sqrt() * (pred - desired[r]);
     }
 
     Ok(PullbackResult {
         step,
         requested_weighted_norm: req_norm,
-        realized_weighted_residual: res2.value().max(0.0).sqrt(),
+        realized_weighted_residual: blue_norm2(&weighted_res),
         clipped,
     })
 }
 
 /// Solve an SPD linear system `A x = b` of size `n x n` via Cholesky (`L L^T`),
-/// using `faer` when enabled and pure-Rust Cholesky fallback otherwise.
+/// using `faer` when enabled and compensated pure-Rust Cholesky fallback otherwise.
+///
+/// When direct Cholesky fails on a severely ill-scaled matrix, applies symmetric
+/// two-sided Ruiz `l_inf` diagonal equilibration (`rgsafemath_core::ruiz_equilibrate`)
+/// before retrying Cholesky.
 pub fn solve_spd(n: usize, a_row_major: &[f64], rhs: &[f64]) -> Result<Vec<f64>, DescError> {
+    if a_row_major.len() != n * n {
+        return Err(DescError::DimensionMismatch {
+            expected: n * n,
+            got: a_row_major.len(),
+        });
+    }
+    if rhs.len() != n {
+        return Err(DescError::DimensionMismatch {
+            expected: n,
+            got: rhs.len(),
+        });
+    }
     if n == 0 {
         return Ok(Vec::new());
     }
-    #[cfg(feature = "faer")]
-    {
-        use faer::linalg::solvers::Solve;
-        use faer::{Mat, Side};
-        let a = Mat::from_fn(n, n, |i, j| a_row_major[i * n + j]);
-        let b = Mat::from_fn(n, 1, |i, _| rhs[i]);
-        let chol = a
-            .llt(Side::Lower)
-            .map_err(|_| DescError::LinearAlgebra("SPD Cholesky factorization failed".into()))?;
-        let x = chol.solve(&b);
-        Ok((0..n).map(|i| x[(i, 0)]).collect())
+    if let Ok(sol) = cholesky_solve_raw(n, a_row_major, rhs) {
+        return Ok(sol);
     }
-    #[cfg(not(feature = "faer"))]
-    {
-        let mut l = vec![0.0; n * n];
-        for i in 0..n {
-            for j in 0..=i {
-                let mut sum = a_row_major[i * n + j];
-                for p in 0..j {
-                    sum -= l[i * n + p] * l[j * n + p];
-                }
-                if i == j {
-                    if sum <= 0.0 || !sum.is_finite() {
-                        return Err(DescError::LinearAlgebra(
-                            "SPD Cholesky factorization failed".into(),
-                        ));
-                    }
-                    l[i * n + j] = sum.sqrt();
-                } else {
-                    l[i * n + j] = sum / l[j * n + j];
-                }
-            }
-        }
-        let mut y = vec![0.0; n];
-        for i in 0..n {
-            let mut sum = rhs[i];
-            for j in 0..i {
-                sum -= l[i * n + j] * y[j];
-            }
-            y[i] = sum / l[i * n + i];
-        }
-        let mut x = vec![0.0; n];
-        for i in (0..n).rev() {
-            let mut sum = y[i];
-            for j in (i + 1)..n {
-                sum -= l[j * n + i] * x[j];
-            }
-            x[i] = sum / l[i * n + i];
-        }
-        Ok(x)
-    }
+    let (a_eq, d_scale) = ruiz_equilibrate_symmetric(n, a_row_major)?;
+    let rhs_eq: Vec<f64> = (0..n).map(|i| d_scale[i] * rhs[i]).collect();
+    let y = cholesky_solve_raw(n, &a_eq, &rhs_eq)?;
+    Ok((0..n).map(|i| d_scale[i] * y[i]).collect())
 }
 
 /// Active-atom SOAP deviation result (matching `amsel/src/soap_deviation.rs` core channel).
@@ -621,7 +1146,7 @@ pub fn select_active_atoms(
     } else {
         0.5 * (upper_devs[upper_devs.len() / 2 - 1] + upper_devs[upper_devs.len() / 2])
     };
-    let scale = (NORMAL_MAD_SCALE * upper_mad).max(f64::EPSILON);
+    let scale = (NORMAL_MAD_SCALE * upper_mad).max(mach_eps());
 
     let mut robust_z = vec![0.0; n];
     let mut active_indices = Vec::new();
@@ -871,6 +1396,164 @@ mod tests {
                 r1.step[i],
                 r2.step[i]
             );
+        }
+    }
+
+    #[test]
+    fn mgs2_nullspace_basis_is_machine_orthonormal_under_rigid_and_translation_constraints() {
+        // 4 atoms (n_dof = 12): rigid non-collinear triangle on atoms 0,1,2 (3 bond constraints)
+        // + global translation removal (3 modes) + frozen z on atom 3 (1 mode) => k = 12 - 7 = 5.
+        let ref_x = Array1::from_vec(vec![
+            0.0, 0.0, 0.0, // atom 0
+            1.2, 0.1, -0.2, // atom 1
+            0.3, 1.4, 0.5, // atom 2
+            -0.8, 0.7, 1.1, // atom 3
+        ]);
+        let mut frozen = vec![false; 12];
+        frozen[11] = true;
+        let constraints = PullbackConstraints {
+            frozen_coordinates: frozen,
+            rigid_group_labels: vec![0, 0, 0, 1],
+            remove_translation: true,
+        };
+        let z = build_nullspace_basis(12, Some(ref_x.view()), &constraints).unwrap();
+        assert_eq!(z.len(), 5);
+
+        // Verify Z^T Z == I_5 to machine precision.
+        for i in 0..z.len() {
+            for j in 0..z.len() {
+                let target = if i == j { 1.0 } else { 0.0 };
+                let err = (dot2(&z[i], &z[j]) - target).abs();
+                assert!(
+                    err < 1e-14,
+                    "MGS2 nullspace lost orthogonality at ({i},{j}): err={err:e}"
+                );
+            }
+        }
+        // Verify exact frozen coord, zero net translation, and zero linearized rigid-bond stretch.
+        for col in &z {
+            assert_eq!(col[11], 0.0);
+            for ax in 0..3 {
+                let net_t: f64 = (0..4).map(|a| col[3 * a + ax]).sum();
+                assert!(net_t.abs() < 1e-14, "non-zero translation on axis {ax}: {net_t:e}");
+            }
+            for &(i, j) in &[(0usize, 1usize), (0, 2), (1, 2)] {
+                let mut stretch = 0.0;
+                for ax in 0..3 {
+                    let dx = ref_x[3 * j + ax] - ref_x[3 * i + ax];
+                    stretch += dx * (col[3 * j + ax] - col[3 * i + ax]);
+                }
+                assert!(
+                    stretch.abs() < 1e-14,
+                    "non-zero rigid-bond stretch on ({i},{j}): {stretch:e}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn solve_spd_recovers_extreme_mixed_scale_via_ruiz_equilibration() {
+        // Congruent SPD matrix A = D * B * D spanning 400 orders of magnitude in diagonal entries.
+        let s = 1e100_f64;
+        let inv_s = 1e-100_f64;
+        let a = vec![
+            2.0 * inv_s * inv_s,
+            0.5 * inv_s,
+            -0.25,
+            0.5 * inv_s,
+            2.0,
+            0.5 * s,
+            -0.25,
+            0.5 * s,
+            2.0 * s * s,
+        ];
+        let x_true = [s, 1.5, -inv_s];
+        let b = [3.0 * inv_s, 3.0, -1.5 * s];
+
+        // Verify Ruiz equilibration directly brings every row/col l_inf norm to ~1.
+        let (a_eq, d_scale) = ruiz_equilibrate_symmetric(3, &a).unwrap();
+        assert_eq!(d_scale.len(), 3);
+        for i in 0..3 {
+            let row_inf = (0..3).map(|j| a_eq[i * 3 + j].abs()).fold(0.0_f64, f64::max);
+            assert!(
+                (row_inf - 1.0).abs() < 1e-6,
+                "Ruiz row {i} l_inf norm not near 1: {row_inf}"
+            );
+        }
+
+        let x = solve_spd(3, &a, &b).unwrap();
+        let fac = SpdFactor::factor(3, &a).unwrap();
+        let x_fac = fac.solve(&b).unwrap();
+        for i in 0..3 {
+            let rel = (x[i] - x_true[i]).abs() / x_true[i].abs();
+            let rel_fac = (x_fac[i] - x_true[i]).abs() / x_true[i].abs();
+            assert!(rel < 1e-13, "solve_spd rel err at {i}: {rel:e}");
+            assert!(rel_fac < 1e-13, "SpdFactor rel err at {i}: {rel_fac:e}");
+        }
+
+        // Verify solve_upper_transpose produces exact A-orthonormal columns c_p^T A c_q == delta_{pq}.
+        let mut cols = Vec::with_capacity(3);
+        for p in 0..3 {
+            let mut e = [0.0_f64; 3];
+            e[p] = 1.0;
+            cols.push(fac.solve_upper_transpose(&e).unwrap());
+        }
+        for p in 0..3 {
+            for q in 0..3 {
+                let mut acc = Sum2::new();
+                for i in 0..3 {
+                    for j in 0..3 {
+                        acc.add_prod(cols[p][i] * a[i * 3 + j], cols[q][j]);
+                    }
+                }
+                let target = if p == q { 1.0 } else { 0.0 };
+                assert!(
+                    (acc.value() - target).abs() < 1e-13,
+                    "solve_upper_transpose A-orthonormality failed at ({p},{q}): got {}",
+                    acc.value()
+                );
+            }
+        }
+
+        // Indefinite matrix must still cleanly fail SPD factorization.
+        let indef = vec![1.0, 2.0, 2.0, 1.0];
+        assert!(solve_spd(2, &indef, &[1.0, 1.0]).is_err());
+    }
+
+    #[test]
+    fn certified_weighted_gram_matches_compensated_gram_within_error_bounds() {
+        let mut j = Array2::<f64>::zeros((16, 4));
+        for r in 0_usize..16 {
+            let sign = if r.is_multiple_of(2) { 1.0 } else { -1.0 };
+            j[[r, 0]] = sign * 1e4 + (r as f64) * 0.25;
+            j[[r, 1]] = sign * 1e4 - (r as f64) * 0.125;
+            j[[r, 2]] = ((r as f64) * 0.7).sin();
+            j[[r, 3]] = ((r as f64) * 1.1).cos() * 10.0;
+        }
+        let w = Array1::from_shape_fn(16, |r| 0.5 + 0.1 * (r as f64));
+        let cert = certified_weighted_gram(j.view(), w.view()).unwrap();
+        assert_eq!(cert.dim, 4);
+        assert!(cert.moduli > 0);
+        let bounds = cert.abs_bound.as_ref().expect("OzakiCertified produces bounds");
+
+        // Compare against 106-bit compensated dot2 reference.
+        for a in 0..4 {
+            for b in 0..4 {
+                assert_eq!(cert.matrix[a * 4 + b], cert.matrix[b * 4 + a]);
+                let mut acc = Sum2::new();
+                for r in 0..16 {
+                    let sw = w[r].sqrt();
+                    acc.add_prod(sw * j[[r, a]], sw * j[[r, b]]);
+                }
+                let ref_val = acc.value();
+                let diff = (cert.matrix[a * 4 + b] - ref_val).abs();
+                let bnd = bounds[a * 4 + b];
+                assert!(bnd.is_finite() && bnd >= 0.0);
+                assert!(
+                    diff <= bnd.max(1e-13 * ref_val.abs().max(1.0)),
+                    "Ozaki Gram mismatch at ({a},{b}): diff={diff:e}, bound={bnd:e}, ref={ref_val:e}"
+                );
+            }
         }
     }
 }

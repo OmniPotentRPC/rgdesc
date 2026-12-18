@@ -125,4 +125,75 @@ pub trait Descriptor: Send + Sync {
         self.eval_with_jacobian(sys, &mut val, &mut jac.view_mut())?;
         Ok((val, jac))
     }
+
+    /// Whether this descriptor provides exact analytic second-order directional
+    /// derivatives (`directional_second_derivative`) and weighted Hessian-vector
+    /// products (`weighted_hessian_vec`).
+    fn supports_second_order(&self) -> bool {
+        false
+    }
+
+    /// Exact analytic second directional derivative
+    /// `out[mu] = D^2 p_mu(x)[u, v] = u^T (nabla_x^2 p_mu(x)) v`
+    /// where `u.len() == v.len() == 3 * n_moving` and `out.len() == dim_for_system(sys)`.
+    ///
+    /// Computed matrix-free in a single forward pass without materializing the
+    /// `D x 3N x 3N` Hessian tensor.
+    fn directional_second_derivative(
+        &self,
+        _sys: &SystemView<'_>,
+        _u: &[f64],
+        _v: &[f64],
+        _out: &mut [f64],
+    ) -> Result<(), DescError> {
+        Err(DescError::Unsupported(format!(
+            "descriptor family '{}' does not implement exact second-order derivatives",
+            self.schema().family
+        )))
+    }
+
+    /// Exact analytic weighted Hessian-vector product (adjoint second derivative)
+    /// `out = (D_v J(x))^T w = sum_{mu=1}^D w_mu (nabla_x^2 p_mu(x)) v`
+    /// where `w.len() == dim_for_system(sys)`, `v.len() == 3 * n_moving`, and
+    /// `out.len() == 3 * n_moving`.
+    ///
+    /// Computed matrix-free in a single adjoint pass in `O(single eval)` time.
+    fn weighted_hessian_vec(
+        &self,
+        _sys: &SystemView<'_>,
+        _w: &[f64],
+        _v: &[f64],
+        _out: &mut [f64],
+    ) -> Result<(), DescError> {
+        Err(DescError::Unsupported(format!(
+            "descriptor family '{}' does not implement exact weighted Hessian-vector products",
+            self.schema().family
+        )))
+    }
+
+    /// Convenience allocating second directional derivative `D^2 p(x)[u, v]`.
+    fn compute_directional_second_derivative(
+        &self,
+        sys: &SystemView<'_>,
+        u: &[f64],
+        v: &[f64],
+    ) -> Result<Vec<f64>, DescError> {
+        let d = self.dim_for_system(sys)?;
+        let mut out = vec![0.0; d];
+        self.directional_second_derivative(sys, u, v, &mut out)?;
+        Ok(out)
+    }
+
+    /// Convenience allocating weighted Hessian-vector product `(D_v J(x))^T w`.
+    fn compute_weighted_hessian_vec(
+        &self,
+        sys: &SystemView<'_>,
+        w: &[f64],
+        v: &[f64],
+    ) -> Result<Vec<f64>, DescError> {
+        let n_dof = 3 * sys.n_moving();
+        let mut out = vec![0.0; n_dof];
+        self.weighted_hessian_vec(sys, w, v, &mut out)?;
+        Ok(out)
+    }
 }
