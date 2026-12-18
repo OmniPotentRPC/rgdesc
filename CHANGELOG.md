@@ -2,7 +2,7 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
-## [0.2.0] - 2026-12-17
+## [0.2.0] - 2026-12-18
 
 ### Added
 
