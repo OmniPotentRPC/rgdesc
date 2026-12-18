@@ -34,16 +34,16 @@ Following the DLPack and ~rgsaddle~ ABI conventions:
 
 * Status codes and error diagnostics
 
-| Status code                   | Value | Meaning                                                         |
-|-------------------------------+-------+-----------------------------------------------------------------|
-| ~RGDESC_OK~                   | ~0~   | Operation succeeded.                                            |
-| ~RGDESC_ERR_NULL~             | ~-1~  | A required pointer argument was ~NULL~.                         |
-| ~RGDESC_ERR_INVALID_CONFIG~   | ~-2~  | Invalid configuration parameter, non-zero flag, or parse error. |
-| ~RGDESC_ERR_INVALID_GEOMETRY~ | ~-3~  | Invalid positions, species outside vocabulary, or singular cell.|
-| ~RGDESC_ERR_DIM_MISMATCH~     | ~-4~  | Caller buffer length did not match ~D~ or ~3 * n_moving~.       |
-| ~RGDESC_ERR_ABI_MISMATCH~     | ~-5~  | Wire struct ~version.major~ does not equal ~RGDESC_ABI_MAJOR~.  |
-| ~RGDESC_ERR_SOLVER~           | ~-6~  | Pullback linear algebra (Cholesky) failure.                     |
-| ~RGDESC_ERR_PANIC~            | ~-7~  | Internal Rust panic caught at the FFI boundary.                 |
+| Status code                   | Value | Meaning                                                          |
+|-------------------------------+-------+------------------------------------------------------------------|
+| ~RGDESC_OK~                   | ~0~   | Operation succeeded.                                             |
+| ~RGDESC_ERR_NULL~             | ~-1~  | A required pointer argument was ~NULL~.                          |
+| ~RGDESC_ERR_INVALID_CONFIG~   | ~-2~  | Invalid configuration parameter, non-zero flag, or parse error.  |
+| ~RGDESC_ERR_INVALID_GEOMETRY~ | ~-3~  | Invalid positions, species outside vocabulary, or singular cell. |
+| ~RGDESC_ERR_DIM_MISMATCH~     | ~-4~  | Caller buffer length did not match ~D~ or ~3 * n_moving~.        |
+| ~RGDESC_ERR_ABI_MISMATCH~     | ~-5~  | Wire struct ~version.major~ does not equal ~RGDESC_ABI_MAJOR~.   |
+| ~RGDESC_ERR_SOLVER~           | ~-6~  | Pullback linear algebra (Cholesky) failure.                      |
+| ~RGDESC_ERR_PANIC~            | ~-7~  | Internal Rust panic caught at the FFI boundary.                  |
 
 After any non-zero status, call ~const char *rgdesc_last_error(void)~ to obtain
 a thread-local NUL-terminated UTF-8 diagnostic string (valid until the next
@@ -65,14 +65,19 @@ a thread-local NUL-terminated UTF-8 diagnostic string (valid until the next
 
 * Wire structs and default initializers
 
-| Struct                       | Default initializer                  | Purpose                                                      |
-|------------------------------+--------------------------------------+--------------------------------------------------------------|
+| Struct                       | Default initializer                  | Purpose                                                                                                                                              |
+|------------------------------+--------------------------------------+------------------------------------------------------------------------------------------------------------------------------------------------------|
 | ~rgdesc_system_t~            | ~rgdesc_system_default()~            | Borrowed system view: ~positions~ (~3 * n_atoms~ row-major), optional ~atomic_numbers~, optional ~moving_mask~, ~cell_kind~, ~cell[9]~, ~periodic[3]~. |
-| ~rgdesc_soap_config_t~       | ~rgdesc_soap_config_default()~       | SOAP cutoff, smoothing, GTO/Chebyshev/Bessel basis, ~max_radial~, ~max_angular~, ~auto_scale_enabled~, ~species_vocab~. |
-| ~rgdesc_ace_config_t~        | ~rgdesc_ace_config_default()~        | ACE \(\nu = 3\) cutoff, smoothing, radial basis, ~max_radial~, ~max_angular~, ~species_vocab~. |
-| ~rgdesc_pair_config_t~       | ~rgdesc_pair_config_default()~       | Shared config for inverse-distance (~eps~, ~include_moving_frozen~) and Morse (~alpha~, ~beta~, ~r_eq~). |
-| ~rgdesc_steinhardt_config_t~ | ~rgdesc_steinhardt_config_default()~ | Steinhardt \(q_l / \bar{q}_l\) cutoff, smoothing, ~norm_eps~, ~averaged_qbar~, ~l_values~ array. |
-| ~rgdesc_pullback_config_t~   | ~rgdesc_pullback_config_default()~   | Pullback ~damping~ (\(\lambda\)), ~trust_radius~, ~length_scale~. |
+| ~rgdesc_soap_config_t~       | ~rgdesc_soap_config_default()~       | SOAP cutoff, smoothing, GTO/Chebyshev/Bessel basis, ~max_radial~, ~max_angular~, ~auto_scale_enabled~, ~species_vocab~.                               |
+| ~rgdesc_ace_config_t~        | ~rgdesc_ace_config_default()~        | ACE \(\nu = 3\) cutoff, smoothing, radial basis, ~max_radial~, ~max_angular~, ~species_vocab~.                                                       |
+| ~rgdesc_pair_config_t~       | ~rgdesc_pair_config_default()~       | Shared config for inverse-distance (~eps~, ~include_moving_frozen~) and Morse (~alpha~, ~beta~, ~r_eq~).                                             |
+| ~rgdesc_steinhardt_config_t~ | ~rgdesc_steinhardt_config_default()~ | Steinhardt \(q_l / \bar{q}_l\) cutoff, smoothing, ~norm_eps~, ~averaged_qbar~, ~l_values~ array.                                                     |
+| ~rgdesc_pullback_config_t~   | ~rgdesc_pullback_config_default()~   | Pullback ~damping~ (\(\lambda \ge 0\); ~0.0~ selects parameter-free closed-form OAS shrinkage), ~trust_radius~, ~length_scale~.                      |
+
+Opaque handles:
+- ~rgdesc_plan_t~: precomputed descriptor evaluation plan.
+- ~rgdesc_pullback_metric_t~: pre-factored constrained Riemannian pullback
+  metric \(G_\lambda = J_Z^T W J_Z + \lambda I_k\).
 
 For ~RGDESC_CELL_ORTHO~, box lengths are read from the 3x3 diagonal
 ~(cell[0], cell[4], cell[8])~ (with fallback to ~(cell[0], cell[1], cell[2])~ if
@@ -95,7 +100,7 @@ For ~RGDESC_CELL_ORTHO~, box lengths are read from the 3x3 diagonal
 - ~rgdesc_plan_dim(plan, sys, &out_dim)~
 - ~rgdesc_plan_digest_hex(plan, out_hex[65])~ (64 lowercase hex chars + NUL)
 
-** Descriptor evaluation and derivatives
+** First-order descriptor evaluation and derivatives
 
 - ~rgdesc_eval(plan, sys, out_desc, desc_len)~
 - ~rgdesc_eval_jacobian(plan, sys, out_desc, desc_len, out_jac, jac_len)~
@@ -104,10 +109,97 @@ For ~RGDESC_CELL_ORTHO~, box lengths are read from the 3x3 diagonal
 - ~rgdesc_jvp(plan, sys, v_cart, v_len, out_jvp, out_len)~
 - ~rgdesc_vjp(plan, sys, u_desc, u_len, out_vjp, out_len)~
 
+** Exact second-order differentiation
+
+Matrix-free analytic second-order derivatives powered by nonsingular
+solid-harmonic dual 1-jets (supported on SOAP, ACE \(\nu=3\), inverse-distance,
+Morse-pair, and smooth Steinhardt plans):
+
+- ~int rgdesc_supports_second_order(const rgdesc_plan_t *plan)~: returns ~1~ if
+  ~plan~ implements exact analytic second-order derivatives, or ~0~ otherwise
+  (including when ~plan == NULL~).
+- ~rgdesc_directional_second_derivative(plan, sys, u, v, n_dof, out, out_len)~:
+  computes \(\mathrm{out}[\mu] = D^2 \Phi_\mu(x)[u, v] = u^T (\nabla_x^2 \Phi_\mu(x)) v\)
+  for \(\mu = 0, \dots, D-1\) (~n_dof == 3 * n_moving~, ~out_len == D~).
+- ~rgdesc_weighted_hessian_vec(plan, sys, w, w_len, v, n_dof, out, out_len)~:
+  computes the adjoint second derivative
+  \(\mathrm{out} = (D_v J(x))^T w = \sum_{\mu=1}^D w_\mu (\nabla_x^2 \Phi_\mu(x)) v\)
+  (~w_len == D~, ~n_dof == out_len == 3 * n_moving~).
+
+** Exact isometric-graph Riemannian pullback geometry (~rgdesc_pullback_metric_t~)
+
+Pre-factors the constrained pullback metric \(G_\lambda = J_Z^T W J_Z + \lambda I_k\)
+induced by the exact isometric graph immersion
+\(\tilde{\Phi}(x) = (W^{1/2}\Phi(x), \sqrt{\lambda}\, x)\) with certified
+~rgsafemath~ 0.6.0 numerics (MGS2 nullspace reorthogonalization, 106-bit ~dot2~
+/ ~Sum2~ Gram assembly, symmetric Ruiz equilibration, and parameter-free OAS
+shrinkage when ~damping == 0.0~):
+
+- *Lifecycle & accessors*:
+  - ~rgdesc_pullback_metric_create(plan, sys, weights, weights_len, frozen_mask, n_dof, remove_translation, damping, status_out)~
+    (~weights == NULL~ defaults to uniform ~1.0~; ~frozen_mask == NULL~ leaves
+    all moving coordinates unconstrained; ~damping == 0.0~ selects parameter-free
+    closed-form OAS shrinkage; returns owned handle or ~NULL~ on failure).
+  - ~rgdesc_pullback_metric_free(metric)~ (safe no-op on ~NULL~).
+  - ~rgdesc_pullback_metric_eff_damping(metric)~: effective Tikhonov damping
+    \(\lambda > 0\) (~0.0~ if ~NULL~).
+  - ~rgdesc_pullback_metric_oas_rho(metric)~: closed-form OAS shrinkage
+    coefficient \(\rho_{\mathrm{OAS}}\) (~NaN~ when explicit damping was
+    supplied or ~metric == NULL~).
+  - ~rgdesc_pullback_metric_trace_gram(metric)~: unregularized weighted Gram
+    trace \(\operatorname{tr}(J_Z^T W J_Z)\).
+  - ~rgdesc_pullback_metric_free_dim(metric)~: horizontal subspace dimension
+    \(k = \dim(\mathcal{H})\).
+  - ~rgdesc_pullback_metric_n_dof(metric)~: moving Cartesian DOF count
+    \(3 N_{\mathrm{mov}}\).
+- *Metric inner product & Riemannian gradient*:
+  - ~rgdesc_pullback_metric_inner(metric, u, v, n_dof, inner_out)~: exact
+    inner product \(\langle u_H, v_H \rangle_{G_\lambda}\).
+  - ~rgdesc_pullback_metric_norm(metric, v, n_dof, norm_out)~: overflow-safe
+    metric norm \(\|v_H\|_{G_\lambda}\) via ~blue_norm2~.
+  - ~rgdesc_pullback_metric_riemannian_gradient(metric, euc_grad, n_dof, rgrad_out)~:
+    \(g_R = Z G_\lambda^{-1} Z^T \nabla E(x)\).
+- *Exact Levi-Civita connection, Riemannian HVP, and Gauss curvatures*:
+  - ~rgdesc_pullback_metric_christoffel(metric, plan, sys, u, v, n_dof, gamma_out)~:
+    \(\Gamma(x)[u_H, v_H] = Z G_\lambda^{-1} J_Z^T W\, D^2\Phi(x)[u_H, v_H]\).
+  - ~rgdesc_pullback_metric_geodesic_retract(metric, plan, sys, v, n_dof, step_out, kappa_normal_out, accel_ratio_out)~:
+    second-order geodesic retraction displacement
+    \(\Delta x = v_H - \tfrac{1}{2}\Gamma(x)[v_H, v_H]\), with optional
+    ~kappa_normal_out~ (\(\kappa_N\)) and ~accel_ratio_out~
+    (\(\|\Gamma[v_H, v_H]\|_{G_\lambda} / \|v_H\|_{G_\lambda}\); either may be ~NULL~).
+  - ~rgdesc_pullback_metric_parallel_transport(metric, plan, sys, v, w, n_dof, out)~:
+    first-order Levi-Civita parallel transport \(w_H - \Gamma(x)[v_H, w_H]\).
+  - ~rgdesc_pullback_metric_riemannian_hvp(metric, plan, sys, euc_grad, euc_hvp, v, n_dof, rhvp_out)~:
+    exact matrix-free Riemannian Hessian-vector product
+    \(\operatorname{Hess}_{G_\lambda} E(x)[v_H] = Z G_\lambda^{-1} Z^T (H_E v_H - (D_{v_H} J)^T W J g_R)\).
+  - ~rgdesc_pullback_metric_normal_curvature(metric, plan, sys, v, n_dof, kappa_normal_out, curvature_radius_out, accel_ratio_out)~:
+    parameter-free normal / chart-fold curvature \(\kappa_N = \|\widetilde{\mathrm{II}}(v, v)\|_2 / \|v_H\|_{G_\lambda}^2\),
+    curvature radius \(1 / \kappa_N\), and geodesic acceleration ratio (all
+    output pointers optional).
+  - ~rgdesc_pullback_metric_sectional_curvature(metric, plan, sys, u, v, n_dof, k_out, riemann_out, area_sq_out)~:
+    exact Gauss-equation intrinsic sectional curvature \(K(u, v)\), Riemann
+    contraction \(R(u, v, v, u) = \langle \widetilde{\mathrm{II}}(u, u), \widetilde{\mathrm{II}}(v, v) \rangle - \|\widetilde{\mathrm{II}}(u, v)\|_2^2\),
+    and squared 2-plane parallelogram area (all output pointers optional).
+  - ~rgdesc_pullback_metric_curvature_adaptive_retract(metric, plan, sys, v, n_dof, step_out, step_scale_out, clipped_out, kappa_normal_out, curvature_radius_out)~:
+    parameter-free curvature-bounded geodesic retraction
+    \(\Delta x = t_{\mathrm{eff}} v_H - \tfrac{1}{2} t_{\mathrm{eff}}^2 \Gamma(x)[v_H, v_H]\)
+    with \(t_{\mathrm{eff}} = \min(1, t_{\mathrm{fold}}, t_{\mathrm{acc}})\)
+    (all scalar outputs optional).
+  - ~rgdesc_pullback_metric_ricci_curvature(metric, plan, sys, u, n_dof, ricci_uu_out, normalized_ricci_out, mean_curvature_norm_out)~:
+    exact Gauss-equation Ricci curvature \(\operatorname{Ric}(u_H, u_H)\),
+    normalized \(\operatorname{Ric}(u_H, u_H) / \|u_H\|_{G_\lambda}^2\), and
+    mean-curvature norm \(\|\mathbf{H}\|_2\) (all output pointers optional).
+  - ~rgdesc_pullback_metric_scalar_curvature(metric, plan, sys, scalar_curvature_out, mean_curvature_norm_out, frobenius_ii_sq_out, mean_sectional_curvature_out)~:
+    exact intrinsic scalar curvature \(S(x) = \|\mathbf{H}\|_2^2 - \|\widetilde{\mathrm{II}}\|_F^2\),
+    mean-curvature norm, squared Frobenius norm of \(\widetilde{\mathrm{II}}\),
+    and mean sectional curvature \(S(x) / (k(k-1))\) (all output pointers optional).
+
 ** Pullback and active-atom analysis
 
 - ~rgdesc_pullback(jacobian, d, n_dof, desired, weights, frozen_mask, remove_translation, cfg, out_step, out_residual, out_clipped)~
-  (~weights~, ~frozen_mask~, ~out_residual~, and ~out_clipped~ may be ~NULL~).
+  (~weights~, ~frozen_mask~, ~out_residual~, and ~out_clipped~ may be ~NULL~;
+  set ~cfg->damping = 0.0~ for parameter-free OAS shrinkage backed by MGS2,
+  compensated Gram assembly, and Ruiz-equilibrated Cholesky).
 - ~rgdesc_active_atoms(per_atom_a, per_atom_b, n_atoms, d_atom, k_sigma, out_mask, out_scores)~
   (pass ~per_atom_b = NULL~ for single-frame median-deviation screening, or
   non-NULL for endpoint difference ~per_atom_a - per_atom_b~).
@@ -131,7 +223,18 @@ Namespace ~rgdesc~ provides:
 - ~rgdesc::Plan~ (move-only RAII over ~rgdesc_plan_t*~ with static factories
   ~soap~, ~ace~, ~invdist~, ~morse~, ~steinhardt~, ~from_capnp~,
   ~soap_config_to_capnp~ and methods ~dim~, ~digest_hex~, ~eval~, ~eval_into~,
-  ~eval_with_jacobian~, ~jvp~, ~vjp~, ~eval_dlpack~).
+  ~eval_with_jacobian~, ~jvp~, ~vjp~, ~eval_dlpack~, ~supports_second_order~,
+  ~directional_second_derivative~, ~weighted_hessian_vec~).
+- ~rgdesc::PullbackMetric~ (move-only RAII over ~rgdesc_pullback_metric_t*~
+  with static factory ~create(plan, sys, weights, frozen_mask, remove_translation, damping = 0.0)~;
+  accessors ~eff_damping~, ~oas_rho~ (~std::optional<double>~), ~trace_gram~,
+  ~free_dim~, ~n_dof~; and exact Levi-Civita / Gauss methods ~metric_inner~,
+  ~metric_norm~, ~riemannian_gradient~, ~christoffel~, ~geodesic_retract~ ->
+  ~GeodesicRetractResult~, ~curvature_adaptive_retract~ ->
+  ~CurvatureAdaptiveRetractionResult~, ~parallel_transport~, ~riemannian_hvp~,
+  ~normal_curvature~ -> ~NormalCurvatureResult~, ~sectional_curvature~ ->
+  ~SectionalCurvatureResult~, ~ricci_curvature~ -> ~RicciCurvatureResult~,
+  ~scalar_curvature~ -> ~ScalarCurvatureResult~).
 - ~rgdesc::DlpackTensor~ (move-only RAII calling ~deleter~ on destruction,
   exposing ~ndim()~, ~shape()~, ~size()~, ~data()~, ~span()~, ~release()~).
 - ~rgdesc::SystemView~ (~free~, ~orthorhombic~, ~triclinic~ constructors using
@@ -140,3 +243,17 @@ Namespace ~rgdesc~ provides:
 - Optional Eigen helpers (enabled automatically when ~<Eigen/Core>~ is included
   before ~rgdesc.hpp~): ~as_eigen_vector~, ~as_eigen_jacobian~,
   ~as_eigen_step~, and ~system_from_eigen~.
+
+* Fortran 2008 OOP parity (~fortran/src/{rgdesc_ffi,rgdesc}.f90~)
+
+Module ~rgdesc~ wraps ~rgdesc_ffi~ (~iso_c_binding~) with deterministic ~final~
+cleanup and zero-copy ~(3, n_atoms)~ coordinate storage:
+- ~rgdesc_plan~: ~init_soap~, ~init_ace~, ~init_invdist~, ~init_morse~,
+  ~init_steinhardt~, ~dim~, ~eval~, ~eval_jacobian~, ~jvp~, ~vjp~,
+  ~supports_second_order~, ~directional_second_derivative~,
+  ~weighted_hessian_vec~, ~destroy~.
+- ~rgdesc_pullback_metric~: ~init~, ~destroy~, ~eff_damping~, ~oas_rho~,
+  ~trace_gram~, ~free_dim~, ~n_dof~, ~inner~, ~norm~, ~riemannian_gradient~,
+  ~christoffel~, ~geodesic_retract~, ~curvature_adaptive_retract~,
+  ~parallel_transport~, ~riemannian_hvp~, ~normal_curvature~,
+  ~sectional_curvature~, ~ricci_curvature~, ~scalar_curvature~.

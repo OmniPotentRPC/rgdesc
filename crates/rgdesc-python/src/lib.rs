@@ -1,6 +1,6 @@
 //! Python bindings (`rgdesc._rgdesc`) built with PyO3 0.24 and rust-numpy 0.24.
 
-use ndarray::{Array1, Array2};
+use ndarray::{Array1, Array2, ArrayView1};
 use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -10,13 +10,15 @@ use rgdesc_conf::{
 };
 use rgdesc_core::fast_gemm::{fast_matmul as core_fast_matmul, MatmulBackend};
 use rgdesc_core::{
-    regularized_pullback, select_active_atoms, AceConfig, AceDescriptor, Aggregation,
-    AutoScaleParams, CellSpec, CutoffSmoothing, DescError, Descriptor, InverseDistanceConfig,
+    certified_weighted_gram as core_certified_weighted_gram, regularized_pullback,
+    select_active_atoms, AceConfig, AceDescriptor, Aggregation, AutoScaleParams, CellSpec,
+    CutoffSmoothing, DescError, Descriptor, GramPrecision, InverseDistanceConfig,
     InverseDistanceDescriptor, MorsePairConfig, MorsePairDescriptor, Normalization,
     PairAngularChiralConfig, PairAngularChiralDescriptor, PullbackConfig, PullbackConstraints,
-    RadialBasisKind, SoapConfig, SoapDescriptor, SteinhardtConfig, SteinhardtDescriptor,
-    SystemView,
+    PullbackMetric as CorePullbackMetric, RadialBasisKind, SoapConfig, SoapDescriptor,
+    SteinhardtConfig, SteinhardtDescriptor, SystemView,
 };
+use std::sync::Arc;
 
 fn desc_err_to_py(err: DescError) -> PyErr {
     PyValueError::new_err(err.to_string())
@@ -305,6 +307,41 @@ fn core_array2_to_py(py: Python<'_>, arr: Array2<f64>) -> PyResult<Py<PyArray2<f
     Ok(PyArray2::from_owned_array(py, np_arr).unbind())
 }
 
+fn flat_square_to_py(py: Python<'_>, k: usize, data: Vec<f64>) -> PyResult<Py<PyArray2<f64>>> {
+    let np_arr = numpy::ndarray::Array2::from_shape_vec((k, k), data)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(PyArray2::from_owned_array(py, np_arr).unbind())
+}
+
+fn expand_frozen_mask(
+    frozen_mask: Option<PyReadonlyArray1<'_, bool>>,
+    n_dof: usize,
+) -> PyResult<Vec<bool>> {
+    match frozen_mask {
+        None => Ok(vec![false; n_dof]),
+        Some(m) => {
+            let mv = m.as_array();
+            if mv.len() == n_dof {
+                Ok(mv.iter().copied().collect())
+            } else if n_dof.is_multiple_of(3) && mv.len() == n_dof / 3 {
+                let mut expanded = Vec::with_capacity(n_dof);
+                for &b in mv.iter() {
+                    expanded.push(b);
+                    expanded.push(b);
+                    expanded.push(b);
+                }
+                Ok(expanded)
+            } else {
+                Err(PyValueError::new_err(format!(
+                    "frozen_mask length {} must equal n_dof ({n_dof}) or n_atoms ({})",
+                    mv.len(),
+                    n_dof / 3
+                )))
+            }
+        }
+    }
+}
+
 enum PlanInner {
     Soap(SoapDescriptor),
     Ace(AceDescriptor),
@@ -330,7 +367,7 @@ impl PlanInner {
 /// Immutable compiled descriptor evaluation plan.
 #[pyclass(frozen)]
 pub struct PyPlan {
-    inner: PlanInner,
+    inner: Arc<PlanInner>,
 }
 
 impl PyPlan {
@@ -352,7 +389,9 @@ impl PyPlan {
                 SteinhardtDescriptor::new(cfg.steinhardt).map_err(desc_err_to_py)?,
             ),
         };
-        Ok(Self { inner })
+        Ok(Self {
+            inner: Arc::new(inner),
+        })
     }
 }
 
@@ -410,7 +449,7 @@ impl PyPlan {
         };
         let desc = SoapDescriptor::new(cfg).map_err(desc_err_to_py)?;
         Ok(Self {
-            inner: PlanInner::Soap(desc),
+            inner: Arc::new(PlanInner::Soap(desc)),
         })
     }
 
@@ -454,7 +493,7 @@ impl PyPlan {
         };
         let desc = AceDescriptor::new(cfg).map_err(desc_err_to_py)?;
         Ok(Self {
-            inner: PlanInner::Ace(desc),
+            inner: Arc::new(PlanInner::Ace(desc)),
         })
     }
 
@@ -472,7 +511,7 @@ impl PyPlan {
             include_moving_frozen,
         };
         Ok(Self {
-            inner: PlanInner::InvDist(InverseDistanceDescriptor::new(cfg)),
+            inner: Arc::new(PlanInner::InvDist(InverseDistanceDescriptor::new(cfg))),
         })
     }
 
@@ -487,7 +526,7 @@ impl PyPlan {
         };
         let desc = MorsePairDescriptor::new(cfg).map_err(desc_err_to_py)?;
         Ok(Self {
-            inner: PlanInner::Morse(desc),
+            inner: Arc::new(PlanInner::Morse(desc)),
         })
     }
 
@@ -525,7 +564,7 @@ impl PyPlan {
         };
         let desc = SteinhardtDescriptor::new(cfg).map_err(desc_err_to_py)?;
         Ok(Self {
-            inner: PlanInner::Steinhardt(desc),
+            inner: Arc::new(PlanInner::Steinhardt(desc)),
         })
     }
 
@@ -556,7 +595,7 @@ impl PyPlan {
         };
         let desc = PairAngularChiralDescriptor::new(cfg).map_err(desc_err_to_py)?;
         Ok(Self {
-            inner: PlanInner::PairAngularChiral(desc),
+            inner: Arc::new(PlanInner::PairAngularChiral(desc)),
         })
     }
 
@@ -570,7 +609,7 @@ impl PyPlan {
     /// Encode this plan into a framed binary Cap'n Proto `DescriptorPlanConfig`.
     fn to_capnp<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         let mut cfg = ResolvedDescriptorConf::default();
-        match &self.inner {
+        match self.inner.as_ref() {
             PlanInner::Soap(d) => {
                 cfg.family = DescriptorFamily::Soap;
                 cfg.soap = d.config().clone();
@@ -717,6 +756,568 @@ impl PyPlan {
             .map_err(desc_err_to_py)?;
         Ok(PyArray1::from_vec(py, out).unbind())
     }
+
+    /// Return `True` if this descriptor implements exact analytic second-order derivatives.
+    fn supports_second_order(&self) -> bool {
+        self.inner.as_descriptor().supports_second_order()
+    }
+
+    /// Compute the exact analytic second directional derivative `D^2 p(x)[u, v]`.
+    #[pyo3(signature = (positions, u, v, atomic_numbers = None, cell = None, pbc = None, moving_mask = None))]
+    #[allow(clippy::too_many_arguments)]
+    fn directional_second_derivative(
+        &self,
+        py: Python<'_>,
+        positions: PyReadonlyArray2<'_, f64>,
+        u: PyReadonlyArray1<'_, f64>,
+        v: PyReadonlyArray1<'_, f64>,
+        atomic_numbers: Option<PyReadonlyArray1<'_, u32>>,
+        cell: Option<PyReadonlyArray2<'_, f64>>,
+        pbc: Option<[bool; 3]>,
+        moving_mask: Option<PyReadonlyArray1<'_, bool>>,
+    ) -> PyResult<Py<PyArray1<f64>>> {
+        let owned = extract_system(positions, atomic_numbers, cell, pbc, moving_mask)?;
+        let u_vec: Vec<f64> = u.as_array().iter().copied().collect();
+        let v_vec: Vec<f64> = v.as_array().iter().copied().collect();
+        let out = py
+            .allow_threads(|| {
+                let sys = owned.as_view()?;
+                self.inner
+                    .as_descriptor()
+                    .compute_directional_second_derivative(&sys, &u_vec, &v_vec)
+            })
+            .map_err(desc_err_to_py)?;
+        Ok(PyArray1::from_vec(py, out).unbind())
+    }
+
+    /// Compute the exact analytic weighted Hessian-vector product `(D_v J(x))^T w`.
+    #[pyo3(signature = (positions, w, v, atomic_numbers = None, cell = None, pbc = None, moving_mask = None))]
+    #[allow(clippy::too_many_arguments)]
+    fn weighted_hessian_vec(
+        &self,
+        py: Python<'_>,
+        positions: PyReadonlyArray2<'_, f64>,
+        w: PyReadonlyArray1<'_, f64>,
+        v: PyReadonlyArray1<'_, f64>,
+        atomic_numbers: Option<PyReadonlyArray1<'_, u32>>,
+        cell: Option<PyReadonlyArray2<'_, f64>>,
+        pbc: Option<[bool; 3]>,
+        moving_mask: Option<PyReadonlyArray1<'_, bool>>,
+    ) -> PyResult<Py<PyArray1<f64>>> {
+        let owned = extract_system(positions, atomic_numbers, cell, pbc, moving_mask)?;
+        let w_vec: Vec<f64> = w.as_array().iter().copied().collect();
+        let v_vec: Vec<f64> = v.as_array().iter().copied().collect();
+        let out = py
+            .allow_threads(|| {
+                let sys = owned.as_view()?;
+                self.inner
+                    .as_descriptor()
+                    .compute_weighted_hessian_vec(&sys, &w_vec, &v_vec)
+            })
+            .map_err(desc_err_to_py)?;
+        Ok(PyArray1::from_vec(py, out).unbind())
+    }
+}
+
+/// Pre-factored constrained Riemannian pullback metric `G_lambda = J_Z^T W J_Z + lambda I_k`
+/// at a fixed atomic configuration `x`.
+#[pyclass(frozen)]
+pub struct PyPullbackMetric {
+    plan: Arc<PlanInner>,
+    system: OwnedSystem,
+    metric: CorePullbackMetric,
+}
+
+#[pymethods]
+impl PyPullbackMetric {
+    /// Pre-factor the constrained pullback metric for `plan` at `positions`.
+    ///
+    /// Setting `damping == 0.0` (default) selects parameter-free closed-form OAS regularization.
+    #[new]
+    #[pyo3(signature = (
+        plan,
+        positions,
+        atomic_numbers = None,
+        cell = None,
+        pbc = None,
+        moving_mask = None,
+        weights = None,
+        frozen_mask = None,
+        rigid_group_labels = None,
+        remove_translation = false,
+        damping = 0.0,
+        certified_gram = false
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        py: Python<'_>,
+        plan: PyRef<'_, PyPlan>,
+        positions: PyReadonlyArray2<'_, f64>,
+        atomic_numbers: Option<PyReadonlyArray1<'_, u32>>,
+        cell: Option<PyReadonlyArray2<'_, f64>>,
+        pbc: Option<[bool; 3]>,
+        moving_mask: Option<PyReadonlyArray1<'_, bool>>,
+        weights: Option<PyReadonlyArray1<'_, f64>>,
+        frozen_mask: Option<PyReadonlyArray1<'_, bool>>,
+        rigid_group_labels: Option<Vec<u32>>,
+        remove_translation: bool,
+        damping: f64,
+        certified_gram: bool,
+    ) -> PyResult<Self> {
+        let plan_arc = Arc::clone(&plan.inner);
+        drop(plan);
+
+        let owned = extract_system(positions, atomic_numbers, cell, pbc, moving_mask)?;
+        let n_moving = match &owned.moving_mask {
+            Some(mask) => mask.iter().filter(|&&b| b).count(),
+            None => owned.positions.len(),
+        };
+        let n_dof = 3 * n_moving;
+        let frozen_coordinates = expand_frozen_mask(frozen_mask, n_dof)?;
+        let weights_opt: Option<Vec<f64>> =
+            weights.map(|w| w.as_array().iter().copied().collect());
+        let constraints = PullbackConstraints {
+            frozen_coordinates,
+            rigid_group_labels: rigid_group_labels.unwrap_or_default(),
+            remove_translation,
+        };
+        let precision = if certified_gram {
+            GramPrecision::OzakiCertified
+        } else {
+            GramPrecision::AdaptiveCompensated
+        };
+
+        let metric = py
+            .allow_threads(|| {
+                let sys = owned.as_view()?;
+                let desc = plan_arc.as_descriptor();
+                let d = desc.dim_for_system(&sys)?;
+                let w_vec = match weights_opt {
+                    Some(v) => v,
+                    None => vec![1.0_f64; d],
+                };
+                CorePullbackMetric::from_descriptor_with_precision(
+                    desc,
+                    &sys,
+                    ArrayView1::from(w_vec.as_slice()),
+                    &constraints,
+                    damping,
+                    precision,
+                )
+            })
+            .map_err(desc_err_to_py)?;
+
+        Ok(Self {
+            plan: plan_arc,
+            system: owned,
+            metric,
+        })
+    }
+
+    #[getter]
+    fn dim(&self) -> usize {
+        self.metric.dim()
+    }
+
+    #[getter]
+    fn n_dof(&self) -> usize {
+        self.metric.n_dof()
+    }
+
+    #[getter]
+    fn free_dim(&self) -> usize {
+        self.metric.free_dim()
+    }
+
+    #[getter]
+    fn eff_damping(&self) -> f64 {
+        self.metric.eff_damping()
+    }
+
+    #[getter]
+    fn oas_rho(&self) -> Option<f64> {
+        self.metric.oas_rho()
+    }
+
+    #[getter]
+    fn trace_gram(&self) -> f64 {
+        self.metric.trace_gram()
+    }
+
+    #[getter]
+    fn jacobian(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        core_array2_to_py(py, self.metric.jacobian().to_owned())
+    }
+
+    #[getter]
+    fn reduced_jacobian(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        core_array2_to_py(py, self.metric.reduced_jacobian().to_owned())
+    }
+
+    #[getter]
+    fn gram_lambda(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        flat_square_to_py(py, self.metric.free_dim(), self.metric.gram_lambda().to_vec())
+    }
+
+    #[getter]
+    fn values(&self, py: Python<'_>) -> Option<Py<PyArray1<f64>>> {
+        self.metric
+            .values()
+            .map(|v| PyArray1::from_vec(py, v.to_vec()).unbind())
+    }
+
+    #[getter]
+    fn gram_abs_bound(&self, py: Python<'_>) -> PyResult<Option<Py<PyArray2<f64>>>> {
+        match self.metric.gram_abs_bound() {
+            Some(bounds) => Ok(Some(flat_square_to_py(
+                py,
+                self.metric.free_dim(),
+                bounds.to_vec(),
+            )?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Orthogonally project Cartesian vector `v` onto the horizontal constraint subspace `H`.
+    fn project_horizontal(
+        &self,
+        py: Python<'_>,
+        v: PyReadonlyArray1<'_, f64>,
+    ) -> PyResult<Py<PyArray1<f64>>> {
+        let v_vec: Vec<f64> = v.as_array().iter().copied().collect();
+        let out = self
+            .metric
+            .project_horizontal(&v_vec)
+            .map_err(desc_err_to_py)?;
+        Ok(PyArray1::from_vec(py, out).unbind())
+    }
+
+    /// Exact pullback metric inner product `<u_H, v_H>_{G_lambda}`.
+    fn metric_inner(
+        &self,
+        u: PyReadonlyArray1<'_, f64>,
+        v: PyReadonlyArray1<'_, f64>,
+    ) -> PyResult<f64> {
+        let u_vec: Vec<f64> = u.as_array().iter().copied().collect();
+        let v_vec: Vec<f64> = v.as_array().iter().copied().collect();
+        self.metric
+            .metric_inner(&u_vec, &v_vec)
+            .map_err(desc_err_to_py)
+    }
+
+    /// Overflow-safe pullback metric norm `||v_H||_{G_lambda}`.
+    fn metric_norm(&self, v: PyReadonlyArray1<'_, f64>) -> PyResult<f64> {
+        let v_vec: Vec<f64> = v.as_array().iter().copied().collect();
+        self.metric.metric_norm(&v_vec).map_err(desc_err_to_py)
+    }
+
+    /// Exact constrained Riemannian gradient `g_R = Z G_lambda^{-1} Z^T euc_grad`.
+    fn riemannian_gradient(
+        &self,
+        py: Python<'_>,
+        euc_grad: PyReadonlyArray1<'_, f64>,
+    ) -> PyResult<Py<PyArray1<f64>>> {
+        let g_vec: Vec<f64> = euc_grad.as_array().iter().copied().collect();
+        let out = py
+            .allow_threads(|| self.metric.riemannian_gradient(&g_vec))
+            .map_err(desc_err_to_py)?;
+        Ok(PyArray1::from_vec(py, out).unbind())
+    }
+
+    /// Exact Levi-Civita Christoffel symbol contraction `Gamma(x)[u_H, v_H]`.
+    fn levi_civita_christoffel(
+        &self,
+        py: Python<'_>,
+        u: PyReadonlyArray1<'_, f64>,
+        v: PyReadonlyArray1<'_, f64>,
+    ) -> PyResult<Py<PyArray1<f64>>> {
+        let u_vec: Vec<f64> = u.as_array().iter().copied().collect();
+        let v_vec: Vec<f64> = v.as_array().iter().copied().collect();
+        let out = py
+            .allow_threads(|| {
+                let sys = self.system.as_view()?;
+                self.metric
+                    .levi_civita_christoffel(self.plan.as_descriptor(), &sys, &u_vec, &v_vec)
+            })
+            .map_err(desc_err_to_py)?;
+        Ok(PyArray1::from_vec(py, out).unbind())
+    }
+
+    /// Exact second-order geodesic retraction `R_x^{(2)}(v) = x + v_H - 0.5 * Gamma(x)[v_H, v_H]`.
+    fn geodesic_retraction(
+        &self,
+        py: Python<'_>,
+        v: PyReadonlyArray1<'_, f64>,
+    ) -> PyResult<Py<PyDict>> {
+        let v_vec: Vec<f64> = v.as_array().iter().copied().collect();
+        let res = py
+            .allow_threads(|| {
+                let sys = self.system.as_view()?;
+                self.metric
+                    .geodesic_retraction(self.plan.as_descriptor(), &sys, &v_vec)
+            })
+            .map_err(desc_err_to_py)?;
+
+        let n_atoms = res.retracted_positions.len();
+        let mut pos_flat = Vec::with_capacity(n_atoms * 3);
+        for p in &res.retracted_positions {
+            pos_flat.extend_from_slice(p);
+        }
+        let pos_arr = numpy::ndarray::Array2::from_shape_vec((n_atoms, 3), pos_flat)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+
+        let dict = PyDict::new(py);
+        dict.set_item("step", PyArray1::from_vec(py, res.displacement))?;
+        dict.set_item("christoffel", PyArray1::from_vec(py, res.christoffel_term))?;
+        dict.set_item(
+            "horizontal_velocity",
+            PyArray1::from_vec(py, res.horizontal_velocity),
+        )?;
+        dict.set_item("retracted_positions", PyArray2::from_owned_array(py, pos_arr))?;
+        dict.set_item("velocity_metric_norm", res.velocity_metric_norm)?;
+        dict.set_item("acceleration_metric_norm", res.acceleration_metric_norm)?;
+        dict.set_item("acceleration_ratio", res.acceleration_ratio)?;
+        Ok(dict.unbind())
+    }
+
+    /// Exact first-order Levi-Civita parallel transport `w_H - Gamma(x)[step_v_H, vec_w_H]`.
+    fn parallel_transport(
+        &self,
+        py: Python<'_>,
+        step_v: PyReadonlyArray1<'_, f64>,
+        vec_w: PyReadonlyArray1<'_, f64>,
+    ) -> PyResult<Py<PyArray1<f64>>> {
+        let v_vec: Vec<f64> = step_v.as_array().iter().copied().collect();
+        let w_vec: Vec<f64> = vec_w.as_array().iter().copied().collect();
+        let out = py
+            .allow_threads(|| {
+                let sys = self.system.as_view()?;
+                self.metric
+                    .parallel_transport(self.plan.as_descriptor(), &sys, &v_vec, &w_vec)
+            })
+            .map_err(desc_err_to_py)?;
+        Ok(PyArray1::from_vec(py, out).unbind())
+    }
+
+    /// Exact matrix-free Riemannian Hessian-vector product `Hess_{G_lambda} E(x)[v_H]`.
+    fn riemannian_hvp(
+        &self,
+        py: Python<'_>,
+        euc_grad: PyReadonlyArray1<'_, f64>,
+        euc_hvp: PyReadonlyArray1<'_, f64>,
+        v: PyReadonlyArray1<'_, f64>,
+    ) -> PyResult<Py<PyArray1<f64>>> {
+        let g_vec: Vec<f64> = euc_grad.as_array().iter().copied().collect();
+        let h_vec: Vec<f64> = euc_hvp.as_array().iter().copied().collect();
+        let v_vec: Vec<f64> = v.as_array().iter().copied().collect();
+        let out = py
+            .allow_threads(|| {
+                let sys = self.system.as_view()?;
+                self.metric.riemannian_hvp(
+                    self.plan.as_descriptor(),
+                    &sys,
+                    &g_vec,
+                    &v_vec,
+                    &h_vec,
+                )
+            })
+            .map_err(desc_err_to_py)?;
+        Ok(PyArray1::from_vec(py, out).unbind())
+    }
+
+    /// Parameter-free directional normal / chart-fold curvature diagnostics along `v`.
+    fn normal_curvature(
+        &self,
+        py: Python<'_>,
+        v: PyReadonlyArray1<'_, f64>,
+    ) -> PyResult<Py<PyDict>> {
+        let v_vec: Vec<f64> = v.as_array().iter().copied().collect();
+        let rep = py
+            .allow_threads(|| {
+                let sys = self.system.as_view()?;
+                self.metric
+                    .normal_curvature(self.plan.as_descriptor(), &sys, &v_vec)
+            })
+            .map_err(desc_err_to_py)?;
+
+        let dict = PyDict::new(py);
+        dict.set_item("kappa_normal", rep.kappa_normal)?;
+        dict.set_item("curvature_radius", rep.curvature_radius)?;
+        dict.set_item(
+            "geodesic_acceleration_ratio",
+            rep.geodesic_acceleration_ratio,
+        )?;
+        dict.set_item("velocity_metric_norm", rep.velocity_metric_norm)?;
+        dict.set_item(
+            "second_fundamental_form_norm",
+            rep.second_fundamental_form.norm,
+        )?;
+        dict.set_item("desc_norm", rep.second_fundamental_form.desc_norm)?;
+        dict.set_item("reg_norm", rep.second_fundamental_form.reg_norm)?;
+        dict.set_item(
+            "christoffel",
+            PyArray1::from_vec(py, rep.second_fundamental_form.christoffel),
+        )?;
+        Ok(dict.unbind())
+    }
+
+    /// Exact intrinsic Riemannian sectional curvature `K(u, v)` via the Gauss equation.
+    fn sectional_curvature(
+        &self,
+        py: Python<'_>,
+        u: PyReadonlyArray1<'_, f64>,
+        v: PyReadonlyArray1<'_, f64>,
+    ) -> PyResult<Py<PyDict>> {
+        let u_vec: Vec<f64> = u.as_array().iter().copied().collect();
+        let v_vec: Vec<f64> = v.as_array().iter().copied().collect();
+        let (rep, kappa_u, kappa_v) = py
+            .allow_threads(|| {
+                let sys = self.system.as_view()?;
+                let rep = self.metric.sectional_curvature(
+                    self.plan.as_descriptor(),
+                    &sys,
+                    &u_vec,
+                    &v_vec,
+                )?;
+                let nu = self.metric.metric_norm(&u_vec)?;
+                let nv = self.metric.metric_norm(&v_vec)?;
+                let ku = if nu > 0.0 {
+                    (rep.ii_uu.norm / nu) / nu
+                } else {
+                    0.0
+                };
+                let kv = if nv > 0.0 {
+                    (rep.ii_vv.norm / nv) / nv
+                } else {
+                    0.0
+                };
+                Ok::<_, DescError>((rep, ku, kv))
+            })
+            .map_err(desc_err_to_py)?;
+
+        let dict = PyDict::new(py);
+        dict.set_item("sectional_curvature", rep.sectional_curvature)?;
+        dict.set_item("riemann_u_v_v_u", rep.riemann_uvvu)?;
+        dict.set_item("area_sq", rep.area_sq)?;
+        dict.set_item("angle_rad", rep.angle_rad)?;
+        dict.set_item("normal_curvature_u", kappa_u)?;
+        dict.set_item("normal_curvature_v", kappa_v)?;
+        Ok(dict.unbind())
+    }
+
+    /// Parameter-free curvature-adaptive second-order geodesic trust-region retraction.
+    fn curvature_adaptive_retract(
+        &self,
+        py: Python<'_>,
+        v: PyReadonlyArray1<'_, f64>,
+    ) -> PyResult<Py<PyDict>> {
+        let v_vec: Vec<f64> = v.as_array().iter().copied().collect();
+        let res = py
+            .allow_threads(|| {
+                let sys = self.system.as_view()?;
+                self.metric.curvature_adaptive_geodesic_retraction(
+                    self.plan.as_descriptor(),
+                    &sys,
+                    &v_vec,
+                )
+            })
+            .map_err(desc_err_to_py)?;
+
+        let n_atoms = res.retraction.retracted_positions.len();
+        let mut pos_flat = Vec::with_capacity(n_atoms * 3);
+        for p in &res.retraction.retracted_positions {
+            pos_flat.extend_from_slice(p);
+        }
+        let pos_arr = numpy::ndarray::Array2::from_shape_vec((n_atoms, 3), pos_flat)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+
+        let dict = PyDict::new(py);
+        dict.set_item(
+            "displacement",
+            PyArray1::from_vec(py, res.retraction.displacement.clone()),
+        )?;
+        dict.set_item("step", PyArray1::from_vec(py, res.retraction.displacement))?;
+        dict.set_item(
+            "christoffel",
+            PyArray1::from_vec(py, res.retraction.christoffel_term),
+        )?;
+        dict.set_item(
+            "horizontal_velocity",
+            PyArray1::from_vec(py, res.retraction.horizontal_velocity),
+        )?;
+        dict.set_item(
+            "retracted_positions",
+            PyArray2::from_owned_array(py, pos_arr),
+        )?;
+        dict.set_item("step_scale", res.step_scale)?;
+        dict.set_item("clipped_by_curvature", res.clipped_by_curvature)?;
+        dict.set_item("kappa_normal", res.kappa_normal)?;
+        dict.set_item("curvature_radius", res.curvature_radius)?;
+        dict.set_item("velocity_metric_norm", res.retraction.velocity_metric_norm)?;
+        dict.set_item(
+            "acceleration_metric_norm",
+            res.retraction.acceleration_metric_norm,
+        )?;
+        dict.set_item("acceleration_ratio", res.retraction.acceleration_ratio)?;
+        Ok(dict.unbind())
+    }
+
+    /// Construct an exact `G_lambda`-orthonormal horizontal basis of shape `(free_dim, n_dof)`.
+    fn metric_orthonormal_basis(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        let basis = py
+            .allow_threads(|| self.metric.metric_orthonormal_basis())
+            .map_err(desc_err_to_py)?;
+        let k = basis.len();
+        let n_dof = self.metric.n_dof();
+        let mut flat = Vec::with_capacity(k * n_dof);
+        for row in &basis {
+            flat.extend_from_slice(row);
+        }
+        let np_arr = numpy::ndarray::Array2::from_shape_vec((k, n_dof), flat)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(PyArray2::from_owned_array(py, np_arr).unbind())
+    }
+
+    /// Exact intrinsic directional Ricci curvature along horizontal tangent vector `u_H`.
+    fn ricci_curvature(
+        &self,
+        py: Python<'_>,
+        u: PyReadonlyArray1<'_, f64>,
+    ) -> PyResult<Py<PyDict>> {
+        let u_vec: Vec<f64> = u.as_array().iter().copied().collect();
+        let rep = py
+            .allow_threads(|| {
+                let sys = self.system.as_view()?;
+                self.metric
+                    .ricci_curvature(self.plan.as_descriptor(), &sys, &u_vec)
+            })
+            .map_err(desc_err_to_py)?;
+
+        let dict = PyDict::new(py);
+        dict.set_item("ricci_uu", rep.ricci_uu)?;
+        dict.set_item("tangent_metric_norm", rep.tangent_metric_norm)?;
+        dict.set_item("normalized_ricci", rep.normalized_ricci)?;
+        dict.set_item("mean_curvature_norm", rep.mean_curvature_norm)?;
+        Ok(dict.unbind())
+    }
+
+    /// Exact intrinsic Riemannian scalar curvature `S(x)` via the Gauss equation.
+    fn scalar_curvature(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
+        let rep = py
+            .allow_threads(|| {
+                let sys = self.system.as_view()?;
+                self.metric.scalar_curvature(self.plan.as_descriptor(), &sys)
+            })
+            .map_err(desc_err_to_py)?;
+
+        let dict = PyDict::new(py);
+        dict.set_item("scalar_curvature", rep.scalar_curvature)?;
+        dict.set_item("mean_curvature_norm", rep.mean_curvature_norm)?;
+        dict.set_item("frobenius_ii_sq", rep.frobenius_ii_sq)?;
+        dict.set_item("mean_sectional_curvature", rep.mean_sectional_curvature)?;
+        dict.set_item("free_dim", rep.free_dim)?;
+        Ok(dict.unbind())
+    }
 }
 
 /// Solve the constrained weighted Tikhonov Jacobian pullback.
@@ -753,29 +1354,7 @@ fn pullback(
         Some(w) => py_array1_to_core(w),
         None => Array1::from_elem(d, 1.0),
     };
-    let frozen_coordinates = match frozen_mask {
-        None => vec![false; n_dof],
-        Some(m) => {
-            let mv = m.as_array();
-            if mv.len() == n_dof {
-                mv.iter().copied().collect()
-            } else if n_dof.is_multiple_of(3) && mv.len() == n_dof / 3 {
-                let mut expanded = Vec::with_capacity(n_dof);
-                for &b in mv.iter() {
-                    expanded.push(b);
-                    expanded.push(b);
-                    expanded.push(b);
-                }
-                expanded
-            } else {
-                return Err(PyValueError::new_err(format!(
-                    "frozen_mask length {} must equal n_dof ({n_dof}) or n_atoms ({})",
-                    mv.len(),
-                    n_dof / 3
-                )));
-            }
-        }
-    };
+    let frozen_coordinates = expand_frozen_mask(frozen_mask, n_dof)?;
     let constraints = PullbackConstraints {
         frozen_coordinates,
         rigid_group_labels: Vec::new(),
@@ -878,6 +1457,35 @@ fn fast_matmul(
     core_array2_to_py(py, c)
 }
 
+/// Compute the symmetric weighted Gram matrix `J^T W J` using Ozaki Scheme II
+/// certified modular arithmetic (`rgsafemath_core::ozaki2_gemm`).
+///
+/// Returns `(gram, abs_bound, moduli)` where `gram` and `abs_bound` have shape `(k, k)`.
+#[pyfunction]
+#[pyo3(signature = (jacobian, weights = None))]
+fn certified_weighted_gram(
+    py: Python<'_>,
+    jacobian: PyReadonlyArray2<'_, f64>,
+    weights: Option<PyReadonlyArray1<'_, f64>>,
+) -> PyResult<(Py<PyArray2<f64>>, Py<PyArray2<f64>>, usize)> {
+    let jac = py_array2_to_core(jacobian);
+    let d = jac.nrows();
+    let wts = match weights {
+        Some(w) => py_array1_to_core(w),
+        None => Array1::from_elem(d, 1.0),
+    };
+    let cert = py
+        .allow_threads(|| core_certified_weighted_gram(jac.view(), wts.view()))
+        .map_err(desc_err_to_py)?;
+    let k = cert.dim;
+    let bound_vec = cert.abs_bound.unwrap_or_else(|| vec![0.0; k * k]);
+    Ok((
+        flat_square_to_py(py, k, cert.matrix)?,
+        flat_square_to_py(py, k, bound_vec)?,
+        cert.moduli,
+    ))
+}
+
 /// Return `True` when `rgdesc-core` was compiled with the LLVM Enzyme `autodiff` feature.
 #[pyfunction]
 fn is_enzyme_enabled() -> bool {
@@ -887,7 +1495,9 @@ fn is_enzyme_enabled() -> bool {
 #[pymodule]
 fn _rgdesc(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyPlan>()?;
+    m.add_class::<PyPullbackMetric>()?;
     m.add_function(wrap_pyfunction!(pullback, m)?)?;
+    m.add_function(wrap_pyfunction!(certified_weighted_gram, m)?)?;
     m.add_function(wrap_pyfunction!(active_atoms, m)?)?;
     m.add_function(wrap_pyfunction!(fast_matmul, m)?)?;
     m.add_function(wrap_pyfunction!(is_enzyme_enabled, m)?)?;

@@ -4,8 +4,8 @@
 Not every structural representation comes from an analytic basis expansion.
 Learned interatomic potential latents (such as ~metatomic~ / PET-MAD embeddings),
 external ~featomic~ oracles, or custom C/Python collective variables can all be
-integrated into ~rgdesc~ pipelines — including canonical SHA-256 schema digests,
-~regularized_pullback~, and DECAF leader clustering — through ~ExternalProvider~.
+integrated into ~rgdesc~ pipelines -- including canonical SHA-256 schema digests,
+~regularized_pullback~, and DECAF leader clustering -- through ~ExternalProvider~.
 
 * When to use ~ExternalProvider~
 

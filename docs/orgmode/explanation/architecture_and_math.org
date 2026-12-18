@@ -1,57 +1,367 @@
-#+title: Architecture and Mathematical Foundations
-#+options: toc:2
+#+TITLE: Architecture and Mathematical Foundations
+#+OPTIONS: toc:nil num:nil
 
 * Design Principles
 
-~rgdesc~ consolidates differentiable atomistic structural descriptors across the
-scientific stack (~rgsaddle~, ~eOn~, ~d-SEAMS~, ~amsel~, ~anneal~, ~gpridge~,
-~ChemGP~, and ~landfold~) into a single pure-Rust library with zero mandatory
-C++, PyTorch, or CMake dependencies.
+~rgdesc~ consolidates differentiable atomistic structural descriptors,
+second-order matrix-free differentiation, and exact Riemannian pullback geometry
+across the [[https://scimap.rgoswami.me][scimap.rgoswami.me]] scientific stack
+(~rgsafemath~, ~rgmin~, ~rgsaddle~, ~gpridge~, ~landfold~, ~amsel~, ~anneal~,
+~eOn~, ~d-SEAMS~, and ~rgpot~) into a single pure-Rust library with zero
+mandatory C++, PyTorch, or CMake dependencies.
 
-Every descriptor family implements the unified ~Descriptor~ trait providing:
+Every descriptor family implements the unified ~Descriptor~ trait providing four
+derivative granularities:
 
-- Exact forward evaluation \(p(\mathbf{r}) \in \mathbb{R}^D\),
-- Analytic dense Jacobian \(J = \partial p / \partial \mathbf{r}_{\text{mov}} \in \mathbb{R}^{D \times 3N_{\text{mov}}}\),
-- Matrix-free forward JVP \(J v\) and reverse VJP \(J^T u\) satisfying the
-  exact adjoint identity \(\langle J v, u \rangle = \langle v, J^T u \rangle\),
-- Canonical SHA-256 schema digests (~DescriptorDigest~) for provenance and cache keys.
+1. Exact forward evaluation \(\Phi(\mathbf{x}) \in \mathbb{R}^D\),
+2. Analytic dense Jacobian \(J = \partial \Phi / \partial \mathbf{x}_{\mathrm{mov}} \in \mathbb{R}^{D \times 3N_{\mathrm{mov}}}\)
+   (plus sparse per-atom moving-atom support blocks on ~SoapDescriptor::eval_sparse_environments~),
+3. Matrix-free first-order forward JVP \(J v\) and reverse VJP \(J^T u\)
+   satisfying the exact adjoint identity \(\langle J v, u \rangle = \langle v, J^T u \rangle\),
+4. Matrix-free exact analytic second-order directional derivatives
+   \(D^2 \Phi(\mathbf{x})[u, v] = \big(u^T (\nabla^2 \Phi_\mu(\mathbf{x})) v\big)_{\mu=1}^D\)
+   (~directional_second_derivative~) and adjoint weighted Hessian-vector products
+   \((D_v J(\mathbf{x}))^T w = \sum_{\mu=1}^D w_\mu (\nabla^2 \Phi_\mu(\mathbf{x})) v\)
+   (~weighted_hessian_vec~) across SOAP, ACE (\(\nu=3\)), Morse-pair,
+   inverse-distance, pair-angular-chiral, and smooth Steinhardt (\(q_l, \bar{q}_l\))
+   descriptors, satisfying exact bilinear symmetry and adjoint duality:
+   \[
+     D^2 \Phi(\mathbf{x})[u, v] = D^2 \Phi(\mathbf{x})[v, u],
+     \qquad
+     \langle u,\ (D_v J(\mathbf{x}))^T w \rangle
+       = \langle w,\ D^2 \Phi(\mathbf{x})[u, v] \rangle.
+   \]
 
-* Nonsingular Cartesian Solid Harmonics
+Every configuration computes a canonical SHA-256 ~DescriptorDigest~ over its
+~DescriptorSchema~ for deterministic surrogate provenance and landscape cache keys.
+
+* Nonsingular Cartesian Solid Harmonics and Dual 1-Jet Second Derivatives
 
 Rather than evaluating spherical harmonics via polar angles \((\theta, \phi)\)
 (which introduce \(1/\sin\theta\) coordinate singularities along the \(z\)-axis),
-~rgdesc-core::spherical~ evaluates real Cartesian homogeneous solid harmonics
-\(R_{lm}(x, y, z) = r^l Y_{lm}(\hat{\mathbf{r}})\) directly via recurrence
-relations, yielding exact, pole-free gradients \(\nabla Y_{lm}(\hat{\mathbf{r}})\)
-everywhere on \(\mathbb{R}^3 \setminus \{\mathbf{0}\}\).
+~rgdesc_core::spherical~ evaluates real Cartesian homogeneous solid harmonics
+\(R_{lm}(x, y, z) = r^l Y_{lm}(\hat{\mathbf{r}})\) on the unit vector
+\(\mathbf{u} = \mathbf{r} / \|\mathbf{r}\|_2\) directly via polynomial recurrence
+relations, projecting the homogeneous gradient onto the sphere via Euler's
+theorem (\(\mathbf{u} \cdot \nabla_{\mathbf{u}} R_{lm} = l R_{lm}\)):
 
-* Radial Basis and Scaled Modified Spherical Bessel Functions
+\[
+  \nabla_{\mathbf{r}} Y_{lm}(\hat{\mathbf{r}})
+    = \frac{1}{r}\left(\nabla_{\mathbf{u}} R_{lm}(\mathbf{u}) - l\, Y_{lm}(\mathbf{u})\,\mathbf{u}\right).
+\]
 
-Gaussian-Type Orbital (GTO) radial functions are analytically orthonormalized via
-Löwdin \(S^{-1/2}\) symmetric orthogonalization against their exact overlap matrix.
-Modified spherical Bessel functions \(e^{-x} i_l(x)\) are evaluated using Miller's
-downward recurrence to avoid overflow at large arguments \(x = r_{ij} r / \sigma^2\).
+This yields exact, pole-free gradients everywhere on
+\(\mathbb{R}^3 \setminus \{\mathbf{0}\}\), including along \(x = y = 0, z = \pm r\).
 
-* Homothetic Scale-Invariant Auto-\(r_{nn}\)
+** Dual-number 1-jet propagation for exact second derivatives
 
-When ~auto_scale~ is enabled, the cutoff, Gaussian width, and smoothing width
-are scaled proportionally to the median nearest-neighbor distance \(r_{nn}\),
-yielding descriptors invariant under uniform spatial rescaling \(\mathbf{r} \mapsto \alpha \mathbf{r}\).
+To evaluate matrix-free second derivatives in \(O(\text{single eval})\) time
+without ever forming the \(D \times 3N \times 3N\) Hessian tensor,
+~real_spherical_harmonics_and_grad_jet~ propagates exact first-order dual-number
+1-jets \((v, \dot{v})\) along \(\dot{\mathbf{r}}\) through the entire
+sectoral, sub-sectoral, and three-term solid-harmonic recurrence. On the unit
+sphere \(\|\mathbf{u}(t)\|_2^2 \equiv 1\), the scalar tangent vanishes
+(\(\frac{d}{dt}\|\mathbf{u}\|_2^2 = 0\)) while the gradient term
+\(\nabla_{\mathbf{u}}(\|\mathbf{u}\|_2^2) = 2\mathbf{u}(t)\) carries a non-zero
+jet, yielding
+\((Y_{lm},\ \nabla_{\mathbf{r}} Y_{lm},\ \nabla_{\mathbf{r}} Y_{lm}\cdot\dot{\mathbf{r}},\ (\nabla_{\mathbf{r}}^2 Y_{lm})\dot{\mathbf{r}})\)
+simultaneously to machine precision (\(< 10^{-15}\)) even on exact polar axes.
+
+Combining these nonsingular solid-harmonic 1-jets with exact radial and cutoff
+second derivatives (~RadialBasis::eval_deriv_and_second~,
+~CutoffSmoothing::eval_deriv_and_second~) powers matrix-free second-order
+differentiation across six descriptor families:
+
+- *SOAP* (~SoapDescriptor~): single forward pass of \((c, D_u c, D_v c, D^2_{uv} c)\)
+  through the bilinear power-spectrum contraction, and a single reverse-over-forward
+  adjoint pass for ~weighted_hessian_vec~, with exact second-order chain rules
+  through all 5 ~Aggregation~ modes and all 3 ~Normalization~ modes
+  (~None~, ~L2Unit~, ~ContractiveL2~).
+- *ACE \(\nu = 3\)* (~AceDescriptor~): forward 2nd-order jets across all 9
+  trilinear Clebsch-Gordan contraction terms of \(\operatorname{Re}(C_1 C_2 C_3^*)\)
+  and exact forward-over-reverse complex-to-real adjoint tangent propagation for
+  ~weighted_hessian_vec~.
+- *Inverse-distance* (~InverseDistanceDescriptor~) and *Morse-pair*
+  (~MorsePairDescriptor~): closed-form radial Hessian-vector operator
+  \((\nabla^2 q(r))\dot{\mathbf{r}} = \frac{q'(r)}{r}\dot{\mathbf{r}} + \frac{q''(r) - q'(r)/r}{r^2}(\mathbf{r}\cdot\dot{\mathbf{r}})\mathbf{r}\).
+- *Pair-angular-chiral* (~PairAngularChiralDescriptor~): exact radial Hessian-vector
+  operator for radial Gaussian bins and forward-over-reverse dual 1-jets of the
+  exact 3-body angular and permutation-invariant chiral triple gradients.
+- *Steinhardt order parameters* (~SteinhardtDescriptor~): exact solid-harmonic
+  dual 1-jets and smooth cutoff second derivatives propagated through both local
+  \(q_l\) and 2-hop Lechner-Dellago \(\bar{q}_l\) averages across all 5
+  ~Aggregation~ modes and all 3 ~Normalization~ modes.
+
+* Radial Bases, Modified Spherical Bessels, and Zero-Magic-Number Thresholds
+
+Gaussian-Type Orbital (GTO) radial functions are analytically orthonormalized
+via Lowdin \(S^{-1/2}\) symmetric orthogonalization using Jacobi
+eigendecomposition. Exponentially scaled modified spherical Bessel functions
+\(f_l(x) = e^{-x} i_l(x)\) and their first and second derivatives
+(~scaled_mod_spherical_bessel_and_deriv~,
+~scaled_mod_spherical_bessel_deriv_and_second~) use:
+
+- Term-by-term differentiated convergent power series for \(x < 0.5\) (free of
+  \(1/x\) and \(1/x^2\) cancellation down to \(x = 0\)).
+- Unconditionally stable Miller downward recurrence for \(x \ge 0.5\) combined
+  with the exact modified spherical Bessel ODE for the second derivative:
+  \[
+    f_l''(x) = -2\left(1 + \frac{1}{x}\right) f_l'(x) +
+      \left(\frac{l(l+1)}{x^2} - \frac{2}{x}\right) f_l(x).
+  \]
+
+Every numerical threshold in ~rgdesc-core~ is derived analytically from
+IEEE-754 binary64 unit roundoff \(u = 2^{-53}\) (~rgsafemath_core::unit_roundoff()~)
+with zero ad-hoc magic constants:
+
+- *GTO Gauss-Legendre domain and node count*: tail cutoff
+  \(r_{\max} = r_c + \sqrt{-2 \ln u}\,\sigma\) so neglected Gaussian weight is
+  strictly below \(u\); Poisson-summation aliasing node count
+  \(n_q = \mathrm{clamp}(\lceil (r_{\max}/s_{\min})\sqrt{-\ln(u)/8} \rceil, 64, 512)\);
+  Legendre root tolerance \(4u\).
+- *Miller starting order*: \(m_{\mathrm{start}} = l_{\max} + \max(\lceil\sqrt{-2x\ln u}\rceil, 25)\).
+- *Spherical Bessel small-\(r\) Taylor switch*: \(kr_{\mathrm{switch}} = \varepsilon_{\mathrm{mach}}^{1/6}\)
+  so the 6th-order remainder in \(g_n''(r)\) is bounded by \(\varepsilon_{\mathrm{mach}}/2160 \ll u\)
+  without \(1/r^3\) cancellation.
+- *Jacobi & Weyl SPD overlap bounds*: off-diagonal tolerance \(n u \max_i |S_{ii}|\)
+  and Weyl eigenvalue floor \(8 n \varepsilon_{\mathrm{mach}} \max_i \lambda_i\).
+- *ACE Clebsch-Gordan zero filter*: Racah alternating-sum bound \(8(l_1 + l_2 + l_3 + 1) u\).
+- *Default descriptor regularizations*: ~InverseDistanceConfig::default().eps = u^2~,
+  ~SteinhardtConfig::default().norm_eps = u~, neighbour weight floor \(8u\),
+  and coincident-atom filter \(16 u \cdot s_{\mathrm{pair}}\).
+
+* Exact Isometric-Graph Levi-Civita Riemannian Pullback Geometry
+
+Let \(\mathcal{H} = \operatorname{im}(Z) \subset \mathbb{R}^{3N}\) be the
+constrained horizontal subspace with orthonormal basis
+\(Z \in \mathbb{R}^{3N \times k}\) (\(Z^T Z = I_k\)) orthogonal to all frozen
+coordinates, global translation modes, and linearized rigid-group bond
+constraints. Let \(\Phi: \mathbb{R}^{3N} \to \mathbb{R}^D\) be any
+second-order differentiable ~Descriptor~,
+\(W = \operatorname{diag}(w_1, \dots, w_D) \succ 0\) positive feature weights,
+and \(\lambda > 0\) a Tikhonov regularization parameter (selected
+parameter-free via closed-form Oracle Approximating Shrinkage when
+~damping == 0.0~).
+
+** Exact Isometric Graph Immersion Theorem
+
+Define the augmented graph map into flat Euclidean space \(\mathbb{R}^{D + 3N}\):
+
+\[
+  \tilde{\Phi}(x) = \begin{pmatrix} W^{1/2}\Phi(x) \\ \sqrt{\lambda}\, x \end{pmatrix}
+  \in \mathbb{R}^{D + 3N},
+  \qquad
+  \tilde{J}_Z = \begin{pmatrix} W^{1/2} J_Z \\ \sqrt{\lambda}\, Z \end{pmatrix},
+\]
+
+where \(J_Z = J(x) Z\). Because \(\lambda > 0\), \(\tilde{\Phi}\) is a smooth
+immersion everywhere whose induced Euclidean pullback metric on \(\mathcal{H}\)
+is identically:
+
+\[
+  G_\lambda = \tilde{J}_Z^T \tilde{J}_Z = J_Z^T W J_Z + \lambda I_k \succ 0.
+\]
+
+Because \(\tilde{\Phi}\) is an exact isometric immersion into flat Euclidean
+space, the augmented tangent vector
+\(\tilde{v} = \tilde{J}_Z \hat{v} = (W^{1/2} J_Z \hat{v},\ \sqrt{\lambda}\,\hat{v})\)
+satisfies \(\langle u_H, v_H \rangle_{G_\lambda} = \langle \tilde{u}, \tilde{v} \rangle_2\)
+and \(\|v_H\|_{G_\lambda} = \|\tilde{v}\|_2\) with condition number
+\(\sqrt{\kappa(G_\lambda)}\), and every Levi-Civita Riemannian operator of
+\((\mathcal{H}, G_\lambda)\) follows exactly -- with zero approximations --
+from the tangential/normal splitting of ambient Euclidean derivatives
+(~rgdesc_core::geometry::PullbackMetric~):
+
+1. *Exact Levi-Civita Christoffel contraction* (~levi_civita_christoffel~, ~christoffel_from_d2~):
+   By the Koszul formula and Schwarz symmetry of \(D^2 \Phi\), the tangential
+   projection of \(D^2 \tilde{\Phi}[u_H, v_H]\) yields:
+   \[
+     G_\lambda \hat{\Gamma}(x)[u, v] = J_Z^T W\, D^2\Phi(x)[u_H, v_H],
+     \qquad
+     \Gamma(x)[u, v] = Z \hat{\Gamma}(x)[u, v] = Z G_\lambda^{-1} J_Z^T W\, D^2\Phi(x)[u_H, v_H].
+   \]
+2. *Exact second-order and curvature-adaptive geodesic retraction*
+   (~geodesic_retraction~, ~curvature_adaptive_geodesic_retraction~):
+   \[
+     R_x^{(2)}(v) = x + v_H - \tfrac{1}{2}\Gamma(x)[v_H, v_H]
+       = \operatorname{Exp}_x(v_H) + O(\|v_H\|^3).
+   \]
+   When trial steps approach strongly curved regions or chart folds,
+   ~curvature_adaptive_geodesic_retraction~ computes the parameter-free
+   geometric scale
+   \(t_{\mathrm{eff}} = \min\!\big(1,\ 1/(\kappa_N \|v_H\|_{G_\lambda}),\ 2/\eta\big) \in (0, 1]\)
+   (where \(\eta = \|\Gamma[v_H, v_H]\|_{G_\lambda} / \|v_H\|_{G_\lambda}\))
+   and applies exact quadratic scaling
+   \(\Delta x = t_{\mathrm{eff}} v_H - \tfrac{1}{2} t_{\mathrm{eff}}^2 \Gamma(x)[v_H, v_H]\)
+   with zero extra second-derivative evaluations and zero magic constants.
+3. *Exact first-order Levi-Civita parallel transport* (~parallel_transport~):
+   \[
+     P_{x \to R_x(v)}(w) = w_H - \Gamma(x)[v_H, w_H],
+   \]
+   preserving the metric inner product to first order
+   (\(\frac{d}{dt}\big|_{t=0}\langle P_{tv}(u), P_{tv}(w)\rangle_{G(x+tv)} = 0\)).
+4. *Exact matrix-free Riemannian gradient, Hessian-vector product, and Steihaug-Toint Newton-CG*
+   (~riemannian_gradient~, ~riemannian_hvp~, ~riemannian_newton_cg~): For a scalar
+   potential energy surface \(E(x)\) with Euclidean gradient \(\nabla E(x)\) and
+   Euclidean Hessian-vector product \(h_v = H_E v_H\),
+   \[
+     g_R = Z G_\lambda^{-1} Z^T \nabla E(x),
+     \qquad
+     \operatorname{Hess}_{G_\lambda} E(x)[v_H]
+       = Z G_\lambda^{-1} Z^T \big(H_E v_H - (D_{v_H} J)^T W J g_R\big).
+   \]
+   Setting \(w_{\mathrm{eff},\mu} = w_\mu (J g_R)_\mu\) evaluates
+   \((D_{v_H} J)^T W J g_R\) in one matrix-free ~weighted_hessian_vec~ call,
+   satisfying exact self-adjointness
+   \(\langle u_H, \operatorname{Hess}_{G_\lambda} E[v_H] \rangle_{G_\lambda} = \langle v_H, \operatorname{Hess}_{G_\lambda} E[u_H] \rangle_{G_\lambda}\)
+   and matching the covariant derivative \(D_{v_H} g_R + \Gamma(x)[v_H, g_R]\).
+   ~riemannian_newton_cg~ runs Steihaug-Toint truncated Conjugate Gradient in
+   the exact \(G_\lambda\)-inner product to solve
+   \(\operatorname{Hess}_{G_\lambda} E(x)[s] = -g_R\) using Eisenstat-Walker
+   forcing tolerance
+   \(\tau = \|g_R\|_G \max(\min(0.5, \|g_R\|_G^{1/2}), 2\sqrt{u})\) and stopping
+   with ~hit_negative_curvature = true~ whenever
+   \(\langle p, \operatorname{Hess}_{G_\lambda} E[p]\rangle_{G_\lambda} \le 2 u \|p\|_{G_\lambda}^2\).
+5. *Exact Gauss second fundamental form and parameter-free normal / chart-fold curvature*
+   (~second_fundamental_form~, ~normal_curvature~):
+   \[
+     \widetilde{\mathrm{II}}(u, v) =
+     \begin{pmatrix}
+       W^{1/2}\big(D^2\Phi(x)[u_H, v_H] - J(x)\Gamma(x)[u_H, v_H]\big) \\
+       -\sqrt{\lambda}\,\Gamma(x)[u_H, v_H]
+     \end{pmatrix},
+     \qquad
+     \tilde{J}_Z^T \widetilde{\mathrm{II}}(u, v) \equiv 0.
+   \]
+   The directional normal / chart-fold curvature (\(\kappa_N\), returned as
+   ~kappa_normal~ in ~NormalCurvatureReport~) and radius of curvature are:
+   \[
+     \kappa_N(x, v) = \frac{\|\widetilde{\mathrm{II}}(v, v)\|_2}{\|v_H\|_{G_\lambda}^2},
+     \qquad
+     r_{\mathrm{curv}}(x, v) = \frac{1}{\kappa_N(x, v)}.
+   \]
+6. *Exact intrinsic Riemannian sectional, Ricci, and scalar curvatures via the Gauss equation*
+   (~sectional_curvature~, ~ricci_curvature~, ~scalar_curvature~, ~metric_orthonormal_basis~):
+   For any non-degenerate 2-plane \(\operatorname{span}(u_H, v_H) \subset \mathcal{H}\),
+   \[
+     R(u, v, v, u) = \langle \widetilde{\mathrm{II}}(u, u), \widetilde{\mathrm{II}}(v, v) \rangle -
+       \|\widetilde{\mathrm{II}}(u, v)\|_2^2,
+     \qquad
+     K(u, v) = \frac{R(u, v, v, u)}{\|u_H\|_{G_\lambda}^2 \|v_H\|_{G_\lambda}^2 - \langle u_H, v_H \rangle_{G_\lambda}^2}.
+   \]
+   The numerator is accumulated in a single 106-bit ~Sum2~ accumulator (so flat
+   and developable submanifolds cancel cleanly to zero), and the parallelogram
+   area denominator is evaluated via Kahan's singularity-free ~angle_rad~ on
+   augmented tangents. \(K(u, v)\) is strictly invariant under 2-plane basis
+   changes and rigid \(E(3)\) motions; on an analytic paraboloid
+   \(\Phi(x, y, z) = (x, y, a(x^2 + y^2))\), it matches the closed-form Gaussian
+   curvature
+   \(K(x, y) = 4 w_z a^2 / (w_{xy} + \lambda + 4 w_z a^2 (x^2 + y^2))^2\)
+   to \(< 10^{-13}\). Contracting the Gauss equation over a
+   \(G_\lambda\)-orthonormal frame \(\{e_1, \dots, e_k\}\)
+   (~metric_orthonormal_basis~) with mean curvature vector
+   \(\mathbf{H} = \sum_{a=1}^k \widetilde{\mathrm{II}}(e_a, e_a)\) yields the
+   exact directional Ricci and scalar curvatures:
+   \[
+     \operatorname{Ric}(u_H, u_H) = \langle \widetilde{\mathrm{II}}(u_H, u_H), \mathbf{H} \rangle -
+       \sum_{a=1}^k \|\widetilde{\mathrm{II}}(u_H, e_a)\|_2^2,
+     \qquad
+     S(x) = \|\mathbf{H}\|_2^2 - \sum_{a, b = 1}^k \|\widetilde{\mathrm{II}}(e_a, e_b)\|_2^2.
+   \]
+
+Under parameter-free OAS regularization (~damping == 0.0~), uniformly rescaling
+\(\Phi \mapsto \alpha \Phi\) leaves \(\rho_{\mathrm{OAS}}\), \(\Gamma\),
+\(R_x^{(2)}\), \(P_{x \to R_x(v)}\), and the geodesic acceleration ratio
+strictly invariant, while \(\lambda_{\mathrm{eff}}\) scales as \(\alpha^2\),
+\(\kappa_{\mathrm{normal}}\) scales as \(\alpha^{-1}\), and \(K(u, v)\)
+scales as \(\alpha^{-2}\).
+
+When constructing a metric from a caller-supplied orthonormal horizontal basis
+\(Z\) (such as an \(\mathbb{R}^{3N}/SE(3)\) horizontal frame) via
+~PullbackMetric::from_jacobian_with_basis~ or
+~PullbackMetric::from_descriptor_with_basis~ with ~unit_trace == true~, the
+shrunk unit-trace metric
+
+\[
+  \hat{G} = \frac{1 - \rho}{\bar{\mu}} J_Z^T W J_Z + \rho I_k
+          = J_Z^T W_{\mathrm{eff}} J_Z + \lambda_{\mathrm{eff}} I_k,
+  \qquad \bar{\mu} = \frac{\operatorname{tr}(J_Z^T W J_Z)}{k},
+  \qquad \frac{\operatorname{tr}(\hat{G})}{k} = 1,
+\]
+
+stores \(W_{\mathrm{eff}} = \frac{1 - \rho}{\bar{\mu}} W\) and
+\(\lambda_{\mathrm{eff}} = \rho\) directly on ~PullbackMetric~ (falling back to
+\(W_{\mathrm{eff}} = 0, \rho = 1, \hat{G} = I_k\) whenever \(k = 0\) or
+\(\bar{\mu} \le u\)). This preserves the exact isometric graph immersion
+\(\tilde{\Phi}(x) = (W_{\mathrm{eff}}^{1/2}\Phi(x), \sqrt{\lambda_{\mathrm{eff}}}\, x)\)
+so \(\tilde{J}_Z^T \widetilde{\mathrm{II}} \equiv 0\) and both Christoffel
+contractions and Riemannian HVPs are strictly invariant under global positive
+weight rescaling \(W \mapsto \alpha W\).
+
+* Certified Numerics via ~rgsafemath~ 0.6.0 and OAS Shrinkage
+
+~rgdesc-core~ depends directly on ~rgsafemath-core = "=0.6.0"~
+([[https://rgsafemath.rgoswami.me][rgsafemath]]) across constraint construction,
+Gram assembly, linear solves, and curvature evaluation:
+
+| Primitive | Role in ~rgdesc-core~ |
+|-----------+-----------------------|
+| ~dot2~ | 106-bit SIMD compensated inner products for \(J_Z = J Z\), weighted Gram \(J_Z^T W J_Z\) (\(k \le 128\)), MGS2 projections, metric inner products, and pullback residuals. |
+| ~Sum2~ | 106-bit compensated running accumulator for Cholesky factorization/solves, \(\operatorname{tr}(G)\) and \(\operatorname{tr}(G^2)\) in OAS, Gauss-equation \(R(u,v,v,u)\), ~SecondFundamentalForm::inner~, horizontal lifts, Steinhardt norms, and active-atom / DECAF distances. |
+| ~blue_norm2~ | Overflow- and underflow-free Euclidean 2-norms for ~metric_norm~, ~SecondFundamentalForm~ norms, ~L2Unit~ / ~ContractiveL2~, MGS2 columns, Morse distances, and trust-radius clipping. |
+| ~mgs2_reorthogonalize~ | Full-basis DGKS / Kahan-Parlett two-pass Modified Gram-Schmidt polish on \([Q_{\mathrm{forb}} \mid Z]\), guaranteeing \(\lVert Z^T Z - I_k \rVert_F = O(u)\) and \(\lVert Q_{\mathrm{forb}}^T Z \rVert_F = O(u)\). |
+| ~ruiz_equilibrate~ | Two-sided symmetric Ruiz \(\ell_\infty\) diagonal equilibration (\(A_{\mathrm{eq}} = D A D\)) inside ~solve_spd~, ~regularized_pullback~, and ~PullbackMetric~, preserving SPD inertia across matrices spanning hundreds of orders of magnitude. |
+| ~ozaki2_gemm~ | Ozaki Scheme II certified modular CRT matrix product (~OzakiMode::Certified~), exposed via ~certified_weighted_gram~ and ~GramPrecision::OzakiCertified~ with outward-rounded entrywise absolute forward-error bounds. |
+| ~ldexp_f64~ | Exact power-of-two diagonal-jitter fallback schedule (zero mantissa rounding) when numerical loss of SPD occurs. |
+| ~angle_rad~ | Kahan's singularity-free angle formula for 2-plane parallelogram area in ~PullbackMetric::sectional_curvature~. |
+| ~unit_roundoff~ | IEEE-754 \(u = 2^{-53}\) deriving every tolerance in quadrature, Bessel recurrences, MGS2/Ruiz convergence, OAS floors, and descriptor defaults. |
+
+When ~damping == 0.0~, ~oas_shrinkage~ computes the closed-form Oracle
+Approximating Shrinkage coefficient \(\rho_{\mathrm{OAS}} \in [\varepsilon_{\mathrm{mach}}, 1]\)
+(Chen, Wiesel, Eldar, and Hero, /IEEE Trans. Signal Process./ 58(10), 5016--5029,
+2010, Eq. 23) from \(\operatorname{tr}(A)\) and \(\operatorname{tr}(A^2)\) of
+\(A = J_Z^T W J_Z\), setting
+\(\lambda_{\mathrm{eff}} = \max\!\big(\frac{\rho_{\mathrm{OAS}}}{1 - \rho_{\mathrm{OAS}}} \frac{\operatorname{tr}(A)}{k},\ \varepsilon_{\mathrm{mach}}\big)\)
+(clamping the shrinkage ratio to \(1\) when \(\rho_{\mathrm{OAS}} \ge 1 - \varepsilon_{\mathrm{mach}}\)).
+
+* Homothetic Scale-Invariant Auto-\(r_{\mathrm{nn}}\)
+
+When ~auto_scale~ is enabled on ~SoapConfig~, the cutoff, Gaussian width, and
+smoothing width are scaled proportionally to the median nearest-neighbor
+distance \(r_{\mathrm{nn}}\), yielding descriptors invariant under uniform spatial
+rescaling \(\mathbf{r} \mapsto \alpha \mathbf{r}\).
 
 * Sub-Cubic Strassen-Winograd Fast GEMM with Exact Dyadic Prescaling
 
-For large Gram matrices \(G = J^T W J\) (such as Riemannian metric tensors in
-descriptor-space NEB or large-batch kernel matrices \(K = X X^T\)),
-~rgdesc-core::fast_gemm~ layers recursive Strassen-Winograd
+For large Gram matrices \(G = J^T W J\) above the compensated crossover
+(\(k > 128\)) or large-batch kernel matrices \(K = X X^T\),
+~rgdesc_core::fast_gemm~ layers recursive Strassen-Winograd
 \(\langle 2 \times 2 \times 2 : 7 \rangle\) multiplication on top of ~faer~'s
-SIMD leaf GEMM above a calibrated crossover dimension. Exact power-of-two
-(`frexp`/`ldexp`) row/column prescaling balances disparate descriptor scales
-before recursion with zero extra mantissa rounding error.
+SIMD leaf GEMM. Exact power-of-two (~frexp~/~ldexp~) row/column prescaling
+balances disparate descriptor scales before recursion with zero extra mantissa
+rounding error.
 
 * Optional LLVM Enzyme Automatic Differentiation
 
 With ~--features enzyme~ on an Enzyme-enabled nightly Rust toolchain
-(~RUSTFLAGS="-Z autodiff=Enable"~), ~rgdesc-core::enzyme~ exposes
+(~RUSTFLAGS="-Z autodiff=Enable"~), ~rgdesc_core::enzyme~ exposes
 ~std::autodiff::autodiff_reverse~ hooks for differentiating composite descriptor
 objectives and custom collective variables directly at the LLVM IR level while
-keeping default stable Rust 1.88 builds 100% dependency-free.
+keeping default stable Rust builds 100% dependency-free.
+
+* Role in the ~scimap.rgoswami.me~ Scientific Ecosystem
+
+~rgdesc~ serves as the unified differentiable-chart and Riemannian-geometry
+kernel across the [[https://scimap.rgoswami.me][scimap.rgoswami.me]] stack:
+
+| Package | How it consumes ~rgdesc~ |
+|---------+--------------------------|
+| [[https://rgsafemath.rgoswami.me][rgsafemath]] | Supplies the 0.6.0 certified numeric primitives (~dot2~, ~Sum2~, ~blue_norm2~, ~mgs2_reorthogonalize~, ~ruiz_equilibrate~, ~ozaki2_gemm~, ~angle_rad~, ~unit_roundoff~) underlying ~rgdesc-core~. |
+| [[https://rgmin.rgoswami.me][rgmin]] | Consumes ~PullbackMetric~ (~riemannian_gradient~, ~riemannian_hvp~, ~riemannian_newton_cg~, ~geodesic_retraction~, ~curvature_adaptive_geodesic_retraction~, ~parallel_transport~, ~normal_curvature~) for intrinsic Riemannian trust-region, Newton-CG, and L-BFGS optimization. |
+| [[https://rgsaddle.rgoswami.me][rgsaddle]] | Runs descriptor-space NEB, Morse geodesic interpolation, minimum-mode following, and IRC using ~SoapDescriptor~, ~AceDescriptor~, ~MorsePairDescriptor~, OAS ~regularized_pullback~, and ~PullbackMetric~. |
+| [[https://gpridge.rgoswami.me][gpridge]] | Consumes ~SoapDescriptor::eval_sparse_environments~ (~SparseAtomEnvironments~), ~InverseDistanceDescriptor~ + ~build_pair_scheme~, and ~DescriptorDigest~ provenance keys for GP surrogate PES training. |
+| ~landfold~ | Fingerprints conformational basins with ~DescriptorDigest~ and ~leader_cluster~ (DECAF), and monitors chart distortion via ~PullbackMetric::normal_curvature~, ~sectional_curvature~, ~ricci_curvature~, and ~scalar_curvature~. |
+| ~amsel~ | Uses scale-invariant auto-\(r_{\mathrm{nn}}\) SOAP (~AutoScaleParams~) and ~select_active_atoms~ (Wilson-Hilferty cube-root split-MAD z-scores) to isolate active regions from bulk spectators. |
+| ~anneal~ | Drives descriptor-space annealing and diversity sampling via ~regularized_pullback~, ~PairAngularChiralDescriptor~, ~Aggregation::SpeciesLeftover~, and pooled DECAF ~leader_cluster~. |
+| ~eindir~ (optional feature) | ~--features eindir~ exposes ~eindir_bridge::PullbackObjective~ coupling ~eindir_core::DifferentiableObjective~ over flat ~3N~ coordinates with ~PullbackMetric~ and ~curvature_adaptive_descent_step~. |
+| ~readcon~ (optional feature) | ~--features readcon~ exposes ~readcon_bridge::{OwnedSystem, system_from_con_frame, eval_con_frame, eval_con_frame_with_jacobian}~ for direct CON frame ingestion into ~SystemView~ and ~Descriptor~ evaluation. |

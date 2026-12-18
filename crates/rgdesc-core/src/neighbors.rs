@@ -3,6 +3,7 @@
 use crate::error::DescError;
 use crate::system::{CellSpec, SystemView};
 use minimage::PartialCell;
+use rgsafemath_core::{blue_norm2, unit_roundoff};
 
 /// Directed atom-image pair `(i -> j + shift)` strictly inside a cutoff radius.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -266,7 +267,7 @@ fn build_mixed_periodic(
     let periodic_axes: Vec<usize> = (0..3).filter(|&a| periodic[a]).collect();
     for ax in 0..3 {
         if !periodic[ax] {
-            let len = max_span[ax] + 3.0 * cutoff + 10.0;
+            let len = max_span[ax] + 4.0 * cutoff;
             let dir = match periodic_axes.as_slice() {
                 [p0, p1] => {
                     let u = vectors[*p0];
@@ -276,8 +277,11 @@ fn build_mixed_periodic(
                         u[2] * v[0] - u[0] * v[2],
                         u[0] * v[1] - u[1] * v[0],
                     ];
-                    let norm = (cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]).sqrt();
-                    if norm < 1e-12 {
+                    let norm = blue_norm2(&cr);
+                    let area_scale = blue_norm2(&u) * blue_norm2(&v);
+                    if area_scale == 0.0
+                        || norm <= (2.0 * unit_roundoff()).sqrt() * area_scale
+                    {
                         return Err(DescError::InvalidGeometry(
                             "degenerate periodic lattice vectors in slab".into(),
                         ));
@@ -346,6 +350,16 @@ pub fn median_nearest_neighbor_distance(sys: &SystemView<'_>) -> Result<f64, Des
             "at least 2 atoms are required to estimate nearest-neighbor distance".into(),
         ));
     }
+    let cell_scale = match sys.cell {
+        CellSpec::Free => 0.0,
+        CellSpec::Orthorhombic { lengths, .. } => {
+            lengths[0].abs().max(lengths[1].abs()).max(lengths[2].abs())
+        }
+        CellSpec::Triclinic { vectors, .. } => blue_norm2(&vectors[0])
+            .max(blue_norm2(&vectors[1]))
+            .max(blue_norm2(&vectors[2])),
+    };
+    let pos_norms: Vec<f64> = sys.positions.iter().map(|p| blue_norm2(p)).collect();
     let mut mins = Vec::with_capacity(n);
     for i in 0..n {
         let mut best = f64::INFINITY;
@@ -354,8 +368,10 @@ pub fn median_nearest_neighbor_distance(sys: &SystemView<'_>) -> Result<f64, Des
                 continue;
             }
             let dv = mic_displacement(&sys.cell, sys.positions[i], sys.positions[j])?;
-            let d = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
-            if d > 1e-12 && d < best {
+            let d = blue_norm2(&dv);
+            let pair_scale = pos_norms[i].max(pos_norms[j]).max(cell_scale);
+            let min_dist = 16.0 * unit_roundoff() * pair_scale;
+            if d > min_dist && d < best {
                 best = d;
             }
         }

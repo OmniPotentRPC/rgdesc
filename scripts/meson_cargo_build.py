@@ -12,6 +12,76 @@ import sys
 from pathlib import Path
 
 
+def _should_use_locked(src_root: Path) -> bool:
+    """Return True only when Cargo.lock should be enforced via --locked.
+
+    Cargo.lock is git-ignored in rgdesc. When a Meson wrap-git subproject or
+    developer checkout bumps versions (e.g. 0.1.2 -> 0.1.3), a stale generated
+    Cargo.lock can remain on disk and cause `cargo rustc --locked` to fail.
+    Pass --locked only when:
+      1. RGDESC_CARGO_LOCKED=1 is explicitly set in the environment, or
+      2. Cargo.lock exists on disk AND either:
+         (a) src_root is not a git checkout (e.g. an sdist/tarball shipping
+             a lockfile, even if unpacked inside a parent git repo), or
+         (b) Cargo.lock is genuinely tracked by git in src_root.
+    """
+    locked_env = os.environ.get("RGDESC_CARGO_LOCKED")
+    if locked_env == "1":
+        return True
+    if locked_env == "0":
+        return False
+
+    if not (src_root / "Cargo.lock").is_file():
+        return False
+
+    git = shutil.which("git")
+    if git is None:
+        # Without git, treat a checkout with .git as untracked and a tarball
+        # without .git as an sdist shipping its own lockfile.
+        return not (src_root / ".git").exists()
+
+    in_git = subprocess.run(
+        [git, "-C", str(src_root), "rev-parse", "--is-inside-work-tree"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+    )
+    if in_git.returncode != 0 or in_git.stdout.strip() != "true":
+        # If .git exists but git failed (e.g. safe.directory), avoid --locked
+        # since we cannot confirm Cargo.lock is tracked; otherwise it is an
+        # sdist/tarball shipping Cargo.lock.
+        return not (src_root / ".git").exists()
+
+    lock_tracked = subprocess.run(
+        [git, "-C", str(src_root), "ls-files", "--error-unmatch", "Cargo.lock"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if lock_tracked.returncode == 0:
+        return True
+
+    # Untracked Cargo.lock inside a git checkout (standalone repo, worktree,
+    # submodule, or Meson wrap-git): let cargo refresh Cargo.lock cleanly.
+    if (src_root / ".git").exists():
+        return False
+
+    # Distinguish a monorepo subdirectory where Cargo.toml is tracked (so
+    # Cargo.lock is intentionally untracked) from an sdist unpacked inside a
+    # git-ignored subprojects/ directory of an unrelated parent git repo.
+    manifest_tracked = subprocess.run(
+        [git, "-C", str(src_root), "ls-files", "--error-unmatch", "Cargo.toml"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if manifest_tracked.returncode == 0:
+        return False
+
+    return True
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 9:
         print(
@@ -60,7 +130,7 @@ def main(argv: list[str]) -> int:
         "--target-dir",
         target_dir,
     ]
-    if (src_root_p / "Cargo.lock").is_file():
+    if _should_use_locked(src_root_p):
         cmd.append("--locked")
     if (src_root_p / "vendor").is_dir():
         cmd.append("--offline")

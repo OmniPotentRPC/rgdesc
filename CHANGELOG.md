@@ -2,6 +2,37 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
+## [0.2.0] - 2026-12-18
+
+### Added
+
+- Exact matrix-free analytic second-order derivatives (`directional_second_derivative` and `weighted_hessian_vec`, plus `supports_second_order` and allocating convenience helpers on `Descriptor`) across SOAP, ACE, Morse pair, inverse distance, `PairAngularChiral`, and Steinhardt ($q_l$ and Lechner-Dellago $\bar{q}_l$) descriptors via nonsingular solid-harmonic dual 1-jets (`real_spherical_harmonics_and_grad_jet`) and exact radial/cutoff second derivatives.
+- Exact isometric-graph Levi-Civita Riemannian pullback geometry (`PullbackMetric`) over any second-order differentiable `Descriptor`:
+  - Parameter-free Oracle Approximating Shrinkage (OAS) regularization (`damping == 0.0`, `oas_rho`) over constrained horizontal subspaces, plus caller-supplied orthonormal horizontal basis and unit-trace shrunk metric constructors (`from_jacobian_with_basis`, `from_descriptor_with_basis`) preserving the exact isometric graph immersion.
+  - Optional ecosystem bridges in `rgdesc-core`: `--features eindir` (`PullbackObjective`, `PullbackEvaluation`, `PullbackStepResult`, `curvature_adaptive_descent_step`, `curvature_adaptive_step_along`) and `--features readcon` (`OwnedSystem`, `system_from_con_frame`, `eval_con_frame`, `eval_con_frame_with_jacobian`).
+  - Exact Levi-Civita Christoffel symbol contraction (`levi_civita_christoffel` / `christoffel_from_d2`).
+  - $O(\|v\|^3)$ second-order geodesic retraction (`geodesic_retraction`, `GeodesicRetractionResult`) and single-pass curvature-adaptive geodesic trust-region retraction (`curvature_adaptive_geodesic_retraction`, `CurvatureAdaptiveRetraction`).
+  - First-order Levi-Civita parallel transport (`parallel_transport`).
+  - Matrix-free Riemannian gradient (`riemannian_gradient`), Riemannian Hessian-vector product (`riemannian_hvp`), and Steihaug-Toint Riemannian truncated-Newton-CG solver (`riemannian_newton_cg`, `RiemannianNewtonCgResult`).
+  - Exact Gauss second fundamental form (`SecondFundamentalForm`) and intrinsic normal, sectional, Ricci, mean, and scalar curvatures (`normal_curvature`, `sectional_curvature`, `ricci_curvature`, `scalar_curvature`).
+- Full 5-language polyglot parity for exact second-order derivatives and `PullbackMetric`:
+  - Rust (`rgdesc-core`).
+  - C11 (`include/rgdesc.h`, `rgdesc-capi`: `rgdesc_supports_second_order`, `rgdesc_directional_second_derivative`, `rgdesc_weighted_hessian_vec`, and the `rgdesc_pullback_metric_*` API).
+  - C++20 (`include/rgdesc.hpp`: RAII `PullbackMetric` class and second-order `Plan` methods).
+  - Fortran 2008 (`fortran/src/rgdesc_ffi.f90`, `fortran/src/rgdesc.f90`: `rgdesc_pullback_metric` OOP wrapper and second-order `rgdesc_plan` methods).
+  - Python (`crates/rgdesc-python`, `python/rgdesc/__init__.py`: PyO3/NumPy/DLPack `PullbackMetric` / `PyPullbackMetric`, `certified_weighted_gram`, and second-order `Plan` methods).
+- Explicit `RGDESC_VERSION_MAJOR`, `RGDESC_VERSION_MINOR`, and `RGDESC_VERSION_PATCH` constants in `include/rgdesc_version.h`.
+- Website and Diataxis documentation updates for `https://rgdesc.rgoswami.me`, including SEO/JSON-LD parity, refreshed logo and OpenGraph assets (`branding/logo/`, `docs/source/_static/`), and a dedicated Riemannian pullback geometry tutorial (`docs/orgmode/tutorials/riemannian_pullback_geometry.org`).
+
+### Changed
+
+- Zero-magic-number `rgsafemath-core` 0.6.0 numerical hygiene across descriptors, neighbor lists, spherical harmonics, pullback analysis, and Riemannian geometry: machine-derived tolerances via `unit_roundoff()`, 106-bit compensated `Sum2`/`dot2` reductions, overflow-safe `blue_norm2` norms, DGKS nullspace reorthogonalization via `mgs2_reorthogonalize`, two-sided Ruiz equilibration via `ruiz_equilibrate`, optional certified Ozaki Scheme II modular CRT Gram products via `ozaki2_gemm` (`GramPrecision::Certified`, `certified_weighted_gram`), and Kahan `angle_rad` 2-plane angles.
+- Align package metadata and `https://rgdesc.rgoswami.me` homepage URLs across Cargo, Python (`pyproject.toml`), Pixi, CMake, Meson, Fortran (`fpm.toml`, `fortran/meson.build`), `CITATION.cff`, `codemeta.json`, and `include/rgdesc_version.h` for release `0.2.0`.
+
+### Fixed
+
+- Build hygiene (`Software-vszz`): `scripts/meson_cargo_build.py` no longer passes `--locked` on untracked or stale git-ignored `Cargo.lock` files during Meson and wrap-git builds, enforcing `--locked` only when explicitly requested via `RGDESC_CARGO_LOCKED=1`, when `Cargo.lock` is git-tracked, or when building from a non-git sdist/tarball.
+
 ## [0.1.3] - 2026-12-17
 
 ### Added

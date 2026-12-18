@@ -1,21 +1,118 @@
-# rgdesc — Complete Technical Reference for AI Agents
+# rgdesc -- Complete Technical Reference
 
 ## Overview
-`rgdesc` provides pure-Rust differentiable structural descriptors with exact analytic Jacobians (`[D, 3 * n_moving]`), JVP (`J v`), VJP (`J^T u`), constrained weighted Tikhonov pullback `(J^T W J + lambda I)^{-1} J^T W dp`, Wilson-Hilferty active-atom selection, DECAF leader clustering, dyadic-prescaled Strassen-Winograd fast GEMM over `faer`, and optional LLVM Enzyme `std::autodiff`.
+`rgdesc` provides pure-Rust differentiable atomistic structural descriptors with:
+- Exact analytic first-order derivatives: dense `[D, 3 * n_moving]` Jacobians (`eval_with_jacobian`), sparse per-atom moving-atom support blocks (`SoapDescriptor::eval_sparse_environments`), and matrix-free `jvp` (`J v`) and `vjp` (`J^T u`).
+- Exact matrix-free analytic second-order derivatives (`directional_second_derivative` for `D^2 Phi(x)[u, v]` and `weighted_hessian_vec` for `(D_v J(x))^T w`) in `O(single eval)` time via nonsingular solid-harmonic dual 1-jets (`real_spherical_harmonics_and_grad_jet`) across SOAP, ACE `nu=3`, Morse-pair, inverse-distance, pair-angular-chiral, and smooth Steinhardt (`q_l`, `qbar_l`) descriptors.
+- Exact isometric-graph Levi-Civita Riemannian pullback geometry (`PullbackMetric`): Christoffel contraction `Gamma(x)[u, v]`, second-order geodesic retraction `R_x^{(2)}(v)`, parameter-free curvature-adaptive geodesic retraction (`curvature_adaptive_geodesic_retraction`), first-order Levi-Civita parallel transport, matrix-free Riemannian gradient & Hessian-vector product `Hess_{G_lambda} E[v]`, Steihaug-Toint truncated-Newton `riemannian_newton_cg` with negative-curvature detection, exact Gauss second fundamental form `II_tilde(u, v)` + parameter-free normal/chart-fold curvature `kappa_normal`, and exact Gauss-equation intrinsic sectional (`K(u, v)`), Ricci (`Ric(v, v)`), and scalar (`S`) curvatures.
+- Deep `rgsafemath-core 0.6.0` certified numerics (`dot2`, `Sum2`, `blue_norm2`, `mgs2_reorthogonalize`, `ruiz_equilibrate`, `ozaki2_gemm` / `certified_weighted_gram`, `ldexp_f64`, `angle_rad`, `unit_roundoff`) with zero hardcoded magic tolerances.
+- Constrained OAS/Tikhonov Jacobian pullback (`regularized_pullback`, `PullbackConfig::oas`, `oas_shrinkage`), Wilson-Hilferty active-atom selection (`select_active_atoms`), pooled DECAF leader clustering (`leader_cluster`), dyadic-prescaled Strassen-Winograd fast GEMM over `faer`, and optional LLVM Enzyme `std::autodiff`.
 
-## Descriptor Families
-1. **SOAP (`SoapDescriptor`)**: Species-resolved/agnostic power spectrum, `PerAtom`/`SystemMean`/`SystemSum`/`SpeciesMean`/`SpeciesLeftover`, `L2Unit`/`ContractiveL2`, GTO/Chebyshev/SphericalBessel, `ShiftedCosine`/`PolynomialC2`, homothetic auto-`r_nn` scaling, dense & sparse per-atom Jacobians.
-2. **ACE nu=3 (`AceDescriptor`)**: Scalar bispectrum with cached sparse Wigner-3j tables, PBC, analytic Jacobians.
-3. **Pairwise (`InverseDistanceDescriptor`, `MorsePairDescriptor`, `PairAngularChiralDescriptor`)**: MM+MF inverse-distance pairs, Zhu-Thompson-Martinez Morse pairs, and 3-body angular + chiral pseudoscalar features.
-4. **Steinhardt Order (`SteinhardtDescriptor`)**: Smooth differentiable local `q_l`, 2-hop Lechner-Dellago `qbar_l`, and tetrahedral `q_tet`.
-5. **External (`ExternalProvider`)**: Callback adapter for MLIP/FFI/Python descriptors.
+## Core `Descriptor` Trait (`rgdesc_core::traits::Descriptor`)
+- `schema(&self) -> &DescriptorSchema` (SHA-256 `DescriptorDigest` via `schema().digest()`)
+- `dim_for_system(&self, sys: &SystemView<'_>) -> Result<usize, DescError>`
+- `eval(&self, sys, out)` / `compute(&self, sys)`
+- `eval_with_jacobian(&self, sys, val_out, jac_out)` / `compute_with_jacobian(&self, sys)`
+- `jvp(&self, sys, v, out)` / `vjp(&self, sys, u, out)`
+- `supports_second_order(&self) -> bool`
+- `directional_second_derivative(&self, sys, u, v, out)` / `compute_directional_second_derivative(&self, sys, u, v)`:
+  computes `out[mu] = D^2 Phi_mu(x)[u, v] = u^T (nabla_x^2 Phi_mu(x)) v` matrix-free in a single forward pass without materializing the `D x 3N x 3N` Hessian tensor.
+- `weighted_hessian_vec(&self, sys, w, v, out)` / `compute_weighted_hessian_vec(&self, sys, w, v)`:
+  computes `out = (D_v J(x))^T w = sum_{mu=1}^D w_mu (nabla_x^2 Phi_mu(x)) v` matrix-free in a single adjoint pass in `O(single eval)` time, satisfying exact duality `<u, (D_v J)^T w> = <w, D^2 Phi[u, v]>`.
+
+## Descriptor Families & Second-Order Support
+1. **SOAP (`SoapDescriptor`, `supports_second_order() == true`)**: Species-resolved/agnostic `nu=2` power spectrum, `PerAtom`/`SystemMean`/`SystemSum`/`SpeciesMean`/`SpeciesLeftover`, `None`/`L2Unit`/`ContractiveL2`, `Gto`/`Chebyshev`/`SphericalBessel`, `ShiftedCosine`/`PolynomialC2`, homothetic auto-`r_nn` scaling (`AutoScaleParams`), dense & sparse per-atom Jacobians (`eval_sparse_environments` -> `SparseAtomEnvironments`), and exact 2nd-order derivatives via `real_spherical_harmonics_and_grad_jet`, `RadialBasis::eval_deriv_and_second` (using `scaled_mod_spherical_bessel_deriv_and_second` for GTO), and `CutoffSmoothing::eval_deriv_and_second`.
+2. **ACE nu=3 (`AceDescriptor`, `supports_second_order() == true`)**: Scalar bispectrum with cached sparse Clebsch-Gordan / Wigner-3j tables (`ace_triples`), triclinic PBC, analytic Jacobians, and exact 2nd-order trilinear bispectrum jets (`directional_second_derivative`, `weighted_hessian_vec`) across all 5 aggregations and 3 normalizations.
+3. **Inverse-distance (`InverseDistanceDescriptor`, `supports_second_order() == true`)**: MM+MF pairs `1 / sqrt(r^2 + eps)` (`eps` defaults to `unit_roundoff()^2`), `build_pair_scheme` (`PairScheme`), closed-form radial 2nd derivatives.
+4. **Morse-pair (`MorsePairDescriptor`, `supports_second_order() == true`)**: Zhu-Thompson-Martinez chart `exp(-alpha (r - r_eq)/r_eq) + beta r_eq / r`, exact radial Hessian-vector 2nd derivatives.
+5. **Pair-angular-chiral (`PairAngularChiralDescriptor`, `supports_second_order() == true`)**: Gaussian radial histogram + 3-body `cos(theta)` angular histogram + SO(3)-invariant chiral pseudoscalar moment; exact 2nd-order derivatives via radial Hessian-vector operator and dual 1-jets of 3-body angular and chiral gradients.
+6. **Steinhardt Order (`SteinhardtDescriptor`, `supports_second_order() == true`)**: Smooth differentiable local `q_l` and 2-hop Lechner-Dellago `qbar_l` (`norm_eps` defaults to `unit_roundoff()`) with exact matrix-free 2nd-order analytic derivatives (`directional_second_derivative`, `weighted_hessian_vec`) via solid-harmonic dual 1-jets and smooth cutoff second derivatives, plus Errington-Debenedetti tetrahedral `tetrahedral_order_parameter`.
+7. **External (`ExternalProvider`, `supports_second_order() == false`)**: Callback adapter for MLIP/FFI/Python descriptors.
+
+## Exact Isometric-Graph Levi-Civita Riemannian Pullback Geometry (`rgdesc_core::geometry`)
+Let `H = im(Z) subset R^{3N}` be the constrained horizontal subspace (`Z^T Z = I_k`, built by two-pass MGS2 + `mgs2_reorthogonalize`), `Phi: R^{3N} -> R^D`, positive weights `W = diag(w_1, ..., w_D)`, and `lambda > 0` (selected parameter-free via closed-form OAS `oas_shrinkage` when `damping == 0.0`).
+The augmented graph map `Phi_tilde(x) = (W^{1/2} Phi(x), sqrt(lambda) x)` into flat `R^{D + 3N}` with Jacobian `J_tilde_Z = (W^{1/2} J_Z, sqrt(lambda) Z)` (`J_Z = J(x) Z`) is an exact isometric immersion of `(H, G_lambda)` whose induced metric is identically `G_lambda = J_tilde_Z^T J_tilde_Z = J_Z^T W J_Z + lambda I_k > 0`.
+
+Pre-factored operator `PullbackMetric`:
+- Constructors: `from_descriptor`, `from_descriptor_with_precision`, `from_descriptor_with_basis`, `from_jacobian`, `from_jacobian_with_precision`, `from_jacobian_with_basis` (selecting `GramPrecision::AdaptiveCompensated` or `GramPrecision::OzakiCertified`).
+  - `from_jacobian_with_basis` / `from_descriptor_with_basis` accept a caller-supplied orthonormal horizontal basis `z_basis` (e.g. an `R^{3N}/SE(3)` horizontal frame), `frozen_coordinates`, non-negative weights (`w >= 0`), and `unit_trace: bool`. When `unit_trace == true`, builds the exact unit-trace shrunk metric `G_hat = ((1 - rho) / mean_diag) * J_Z^T W J_Z + rho * I_k = J_Z^T W_eff J_Z + lambda_eff * I_k` (`tr(G_hat) / k == 1`, `rho = rho_OAS` when `damping == 0.0`, `rho = clamp(damping / (1 + damping), u, 1)` when `damping > 0.0`, fallback `W_eff = 0, rho = 1, G_hat = I_k` when `k == 0` or `mean_diag <= u`), storing `W_eff` and `lambda_eff = rho` to preserve the exact isometric graph immersion `Phi_tilde(x) = (W_eff^{1/2} Phi(x), sqrt(lambda_eff) x)` across all Levi-Civita, curvature, and Newton-CG queries with strict scale invariance under `W -> alpha W`.
+- Accessors: `dim`, `n_dof`, `free_dim`, `eff_damping`, `oas_rho`, `trace_gram`, `jacobian`, `reduced_jacobian`, `z_basis`, `values`, `weights` (effective weights when `unit_trace == true`), `gram_lambda`, `gram_abs_bound`.
+- Subspace & metric primitives: `to_reduced`, `lift_horizontal`, `project_horizontal`, `solve_metric_reduced`, `metric_inner` (`dot2` on augmented tangents, condition number `sqrt(kappa(G_lambda))`), `metric_norm` (`blue_norm2`), `metric_norm_sq`.
+- Exact geometric operations (`O(k^2)` solves using pre-factored compensated / Ruiz-equilibrated Cholesky):
+  1. **Christoffel contraction** (`levi_civita_christoffel`, `christoffel_from_d2`):
+     `G_lambda Gamma_hat(x)[u, v] = J_Z^T W D^2 Phi(x)[u_H, v_H]`, `Gamma(x)[u, v] = Z Gamma_hat(x)[u, v]` (Koszul + Schwarz symmetry).
+  2. **2nd-order and curvature-adaptive geodesic retraction** (`geodesic_retraction` -> `GeodesicRetractionResult`, `curvature_adaptive_geodesic_retraction` -> `CurvatureAdaptiveRetraction`):
+     `R_x^{(2)}(v) = x + v_H - 0.5 * Gamma(x)[v_H, v_H] = Exp_x(v_H) + O(||v_H||^3)`.
+     `GeodesicRetractionResult` fields: `horizontal_velocity`, `christoffel_term`, `displacement`, `retracted_positions`, `velocity_metric_norm`, `acceleration_metric_norm`, `acceleration_ratio`.
+     `curvature_adaptive_geodesic_retraction` computes parameter-free `step_scale = min(1, 1 / (kappa_normal * ||v_H||_G), 2 / eta)` (zero magic numbers) and returns `CurvatureAdaptiveRetraction` (`step_scale`, `clipped_by_curvature`, `kappa_normal`, `curvature_radius`, `retraction: GeodesicRetractionResult`).
+  3. **1st-order Levi-Civita parallel transport** (`parallel_transport`):
+     `P_{x -> R_x(v)}(w) = w_H - Gamma(x)[v_H, w_H]`.
+  4. **Matrix-free Riemannian gradient, HVP, and truncated-Newton CG** (`riemannian_gradient`, `riemannian_hvp`, `riemannian_newton_cg` -> `RiemannianNewtonCgResult`):
+     `g_R = Z G_lambda^{-1} Z^T nabla E(x)`,
+     `Hess_{G_lambda} E(x)[v_H] = Z G_lambda^{-1} Z^T (H_E v_H - (D_{v_H} J)^T W J g_R)` via `desc.weighted_hessian_vec(sys, &w_eff, &v_h, ...)` with `w_eff[mu] = w[mu] * (J g_R)[mu]`.
+     `riemannian_newton_cg` solves `Hess_{G_lambda} E(x)[s] = -g_R` via Steihaug-Toint truncated CG in the exact `G_lambda`-inner product with Eisenstat-Walker forcing tolerance and automatic negative-curvature detection (`<p, Hess E[p]>_{G_lambda} <= 2 u ||p||_G^2`).
+     `RiemannianNewtonCgResult` fields: `direction`, `riemannian_grad`, `grad_metric_norm`, `residual_metric_norm`, `forcing_tol`, `iterations`, `converged`, `hit_negative_curvature`, `negative_curvature_direction`, `model_reduction`.
+  5. **Gauss second fundamental form & normal / chart-fold curvature** (`second_fundamental_form`, `second_fundamental_form_from_d2`, `tangent_projection_residual`, `normal_curvature`):
+     `II_tilde(u, v) = (W^{1/2}(D^2 Phi[u_H, v_H] - J Gamma[u_H, v_H]), -sqrt(lambda) Gamma[u_H, v_H])`, strictly orthogonal to `im(J_tilde_Z)` (`J_tilde_Z^T II_tilde == 0`).
+     `SecondFundamentalForm` exposes `desc`, `reg`, `christoffel`, `desc_norm`, `reg_norm`, `norm`, `inner`, `norm_sq`.
+     `NormalCurvatureReport` exposes `second_fundamental_form`, `velocity_metric_norm`, `kappa_normal` (`kappa_N = ||II_tilde(v, v)||_2 / ||v_H||_{G_lambda}^2`), `curvature_radius = 1 / kappa_N`, `geodesic_acceleration_ratio`.
+  6. **Gauss-equation intrinsic sectional, Ricci, and scalar curvatures** (`sectional_curvature` -> `SectionalCurvatureReport`, `metric_orthonormal_basis`, `ricci_curvature` -> `RicciCurvatureReport`, `scalar_curvature` -> `ScalarCurvatureReport`):
+     `R(u, v, v, u) = <II_tilde(u, u), II_tilde(v, v)> - ||II_tilde(u, v)||_2^2` (single 106-bit `Sum2`),
+     `K(u, v) = R(u, v, v, u) / (||u_H||_G^2 ||v_H||_G^2 sin^2(theta_G))` using Kahan's `angle_rad`.
+     `Ric(u_H, u_H) = <II_tilde(u_H, u_H), H> - sum_{a=1}^k ||II_tilde(u_H, e_a)||_2^2` and `S = ||H||_2^2 - sum_{a,b=1}^k ||II_tilde(e_a, e_b)||_2^2` over a `G_lambda`-orthonormal horizontal frame `{e_a}` (`metric_orthonormal_basis`) with mean curvature vector `H = sum_a II_tilde(e_a, e_a)`.
+     Fields on `SectionalCurvatureReport`: `riemann_uvvu`, `area_sq`, `sectional_curvature`, `angle_rad`, `ii_uu`, `ii_vv`, `ii_uv`.
+     Fields on `RicciCurvatureReport`: `ricci_uu`, `tangent_metric_norm`, `normalized_ricci`, `mean_curvature_norm`, `ii_uu`.
+     Fields on `ScalarCurvatureReport`: `scalar_curvature`, `mean_curvature_norm`, `mean_curvature_desc`, `mean_curvature_reg`, `frobenius_ii_sq`, `mean_sectional_curvature`, `free_dim`.
+
+## Certified Numerics (`rgsafemath-core 0.6.0`, Zero Magic Numbers)
+- `dot2`: 106-bit SIMD compensated inner products for `J_Z = J Z`, `J_Z^T W J_Z` (`k <= 128`), MGS2 projections, metric inner products, and pullback residuals.
+- `Sum2`: 106-bit running accumulator for compensated Cholesky factorization/solves, `tr(G)` / `tr(G^2)` in OAS, Gauss-equation `R(u, v, v, u)`, `SecondFundamentalForm::{inner, norm_sq}`, horizontal lifts, Steinhardt norms, active-atom deviations, and DECAF cluster distances.
+- `blue_norm2`: overflow/underflow-free 2-norms across metric norms, second fundamental form norms, `L2Unit` / `ContractiveL2`, MGS2 columns, Morse/bond distances, and trust-radius clipping.
+- `mgs2_reorthogonalize`: full-basis DGKS polish on `[Q_forb | Z]` for constrained horizontal nullspace construction in `regularized_pullback` and `PullbackMetric` (`||Z^T Z - I_k||_F = O(u)`).
+- `ruiz_equilibrate`: symmetric two-sided Ruiz `l_inf` diagonal equilibration in `solve_spd`, `regularized_pullback`, and `PullbackMetric` (preserving SPD inertia across extreme mixed scales).
+- `ozaki2_gemm` (`OzakiMode::Certified`): exposed via `certified_weighted_gram(j, weights) -> Result<CertifiedWeightedGram, DescError>` and `GramPrecision::OzakiCertified` with outward-rounded entrywise absolute forward-error bounds (`abs_bound`, `moduli`).
+- `ldexp_f64`: exact dyadic diagonal-jitter fallback schedule with zero mantissa rounding when numerical loss of SPD occurs.
+- `angle_rad`: Kahan's singularity-free angle for 2-plane parallelogram area in `sectional_curvature`.
+- `unit_roundoff`: IEEE-754 `u = 2^-53` deriving every numerical tolerance (GTO quadrature tail `sqrt(-2 ln u)` and Poisson-aliasing node count, Miller Bessel starting order, Spherical Bessel `eps_mach^(1/6)` Taylor switch, Jacobi & Weyl SPD bounds, ACE Racah zero tolerance, MGS2/Ruiz `sqrt(2u)`, OAS floor `2u`, `InverseDistanceConfig::default().eps = u^2`, `SteinhardtConfig::default().norm_eps = u`).
+
+## Optional Feature Bridges (`rgdesc-core`)
+- **`eindir` feature (`--features eindir`, `rgdesc_core::eindir_bridge`, re-exported at crate root)**:
+  Couples any `eindir_core::DifferentiableObjective<f64>` over flat `3N` Cartesian coordinates with a `Descriptor` and its constrained isometric-graph `PullbackMetric`.
+  - `PullbackObjective::new(objective, descriptor, species, cell, moving_mask, constraints, damping)` with builder methods `with_weights`, `with_precision` and accessors `objective`, `descriptor`, `damping`, `precision`, `constraints`. Supports both atom-level `moving_mask` (length `N`, excluded from Jacobian) and coordinate-level `constraints.frozen_coordinates` (length `3 * n_moving`, bit-exact zero displacement).
+  - `evaluate(&self, x) -> Result<PullbackEvaluation, DescError>` (`value`, `euclid_grad`, `riemannian_grad`, `riemannian_grad_norm`, `metric`).
+  - `curvature_adaptive_descent_step(&self, x, step_size) -> Result<PullbackStepResult, DescError>` (`evaluation`, `retraction`, `next_x`, `next_value`): takes one parameter-free curvature-adaptive second-order geodesic descent step along `-step_size * g_R`.
+  - `curvature_adaptive_step_along(&self, x, velocity) -> Result<CurvatureAdaptiveRetraction, DescError>`: retracts along an explicit moving-DOF tangent vector without evaluating the scalar objective.
+- **`readcon` feature (`--features readcon`, `rgdesc_core::readcon_bridge`, re-exported at crate root)**:
+  Converts `readcon_core::types::ConFrame` frames into `OwnedSystem` / `SystemView` and evaluates descriptors directly.
+  - `OwnedSystem` (`positions`, `atomic_numbers`, `cell`, `moving_mask`, `as_view()`).
+  - `system_from_con_frame(frame: &ConFrame) -> Result<OwnedSystem, DescError>` (maps CON `lattice_vectors` or `boxl` + `angles` + `pbc_effective()` to `CellSpec::Triclinic` or `CellSpec::Free`, maps symbols via `symbol_to_atomic_number`, and derives `moving_mask` from `!atom.is_fixed()`).
+  - `eval_con_frame(desc, frame) -> Result<Vec<f64>, DescError>` and `eval_con_frame_with_jacobian(desc, frame) -> Result<(Vec<f64>, Array2<f64>), DescError>`.
+
+## Ecosystem (`https://scimap.rgoswami.me`)
+- `rgsafemath`: certified compensated arithmetic, MGS2, Ruiz equilibration, Ozaki Scheme II GEMM.
+- `rgmin`: Riemannian optimization consuming `PullbackMetric` (`riemannian_gradient`, `riemannian_hvp`, `riemannian_newton_cg`, `geodesic_retraction`, `curvature_adaptive_geodesic_retraction`, `parallel_transport`, `normal_curvature`).
+- `rgsaddle`: descriptor-space NEB, geodesic interpolation, minimum-mode following, and IRC using `SoapDescriptor`, `AceDescriptor`, `MorsePairDescriptor`, OAS `regularized_pullback`, and `PullbackMetric`.
+- `gpridge`: GP surrogate PES models over `SoapDescriptor::eval_sparse_environments`, `InverseDistanceDescriptor` + `build_pair_scheme`, and `DescriptorDigest`.
+- `landfold`: energy-landscape mapping, basin fingerprinting (`DescriptorDigest`, `leader_cluster`), and descriptor-chart curvature audits (`normal_curvature`, `sectional_curvature`, `ricci_curvature`, `scalar_curvature`).
+- `amsel`: scale-invariant auto-`r_nn` SOAP (`AutoScaleParams`) + `select_active_atoms` (Wilson-Hilferty split-MAD z-scores).
+- `anneal`: `regularized_pullback`, `PairAngularChiralDescriptor`, `Aggregation::SpeciesLeftover`, and DECAF `leader_cluster`.
 
 ## C ABI (`include/rgdesc.h`, ABI 1.0)
 All wire structs start with `rgdesc_version_t version; uint64_t flags;`.
-Key symbols: `rgdesc_plan_create_{soap,ace,invdist,morse,steinhardt}`, `rgdesc_plan_from_capnp`, `rgdesc_soap_config_to_capnp`, `rgdesc_plan_destroy`, `rgdesc_plan_dim`, `rgdesc_plan_digest_hex`, `rgdesc_eval`, `rgdesc_eval_jacobian`, `rgdesc_jvp`, `rgdesc_vjp`, `rgdesc_pullback`, `rgdesc_active_atoms`, `rgdesc_eval_dlpack`.
+- Plan & first-order symbols: `rgdesc_plan_create_{soap,ace,invdist,morse,steinhardt}`, `rgdesc_plan_from_capnp`, `rgdesc_soap_config_to_capnp`, `rgdesc_plan_destroy`, `rgdesc_plan_dim`, `rgdesc_plan_digest_hex`, `rgdesc_eval`, `rgdesc_eval_jacobian`, `rgdesc_jvp`, `rgdesc_vjp`, `rgdesc_pullback` (`damping == 0.0` triggers parameter-free OAS shrinkage + MGS2 + compensated Gram + Ruiz Cholesky), `rgdesc_active_atoms`, `rgdesc_eval_dlpack`.
+- Exact 2nd-order differentiation symbols: `rgdesc_supports_second_order`, `rgdesc_directional_second_derivative`, `rgdesc_weighted_hessian_vec`.
+- Exact isometric-graph Riemannian pullback metric (`rgdesc_pullback_metric_t`): `rgdesc_pullback_metric_{create,free,eff_damping,oas_rho,trace_gram,free_dim,n_dof,inner,norm,riemannian_gradient,christoffel,geodesic_retract,parallel_transport,riemannian_hvp,normal_curvature,sectional_curvature}`.
+- C++20 RAII (`include/rgdesc.hpp`): `rgdesc::Plan::{supports_second_order, directional_second_derivative, weighted_hessian_vec}` and `rgdesc::PullbackMetric` (`create`, `eff_damping`, `oas_rho`, `trace_gram`, `free_dim`, `n_dof`, `metric_inner`, `metric_norm`, `riemannian_gradient`, `christoffel`, `geodesic_retract` -> `GeodesicRetractResult`, `parallel_transport`, `riemannian_hvp`, `normal_curvature` -> `NormalCurvatureResult`, `sectional_curvature` -> `SectionalCurvatureResult`).
+- Certified Ozaki Scheme II Gram (`certified_weighted_gram`, `GramPrecision::OzakiCertified`) is exposed in `rgdesc-core`.
 
-## Fortran (`fortran/src/{rgdesc_ffi,rgdesc}.f90`)
-`rgdesc_plan` OOP handle with deterministic `final` destructor, zero-copy `(3, n_atoms)` position layout and `(3*n_atoms, D)` Jacobian layout.
+## Fortran 2008 (`fortran/src/{rgdesc_ffi,rgdesc}.f90`)
+`rgdesc_plan` and `rgdesc_pullback_metric` OOP handles with deterministic `final` destructors, zero-copy `(3, n_atoms)` position layout and `(3*n_atoms, D)` Jacobian layout, exact 2nd-order AD (`directional_second_derivative`, `weighted_hessian_vec`), and full Levi-Civita pullback geometry parity (`geodesic_retract`, `parallel_transport`, `riemannian_hvp`, `normal_curvature`, `sectional_curvature`).
 
 ## Python (`python/rgdesc/__init__.py`)
-`Plan.soap(...)`, `Plan.ace(...)`, `Plan.invdist(...)`, `Plan.morse(...)`, `Plan.steinhardt(...)`, `Plan.from_capnp(bytes)` / `plan.to_capnp()`, `eval`, `eval_jacobian`, `jvp`, `vjp`, `pullback`, `active_atoms`, `fast_matmul`, `from_ase`, `eval_atoms`.
+`Plan.soap(...)`, `Plan.ace(...)`, `Plan.invdist(...)`, `Plan.morse(...)`, `Plan.steinhardt(...)`, `Plan.pair_angular_chiral(...)`, `Plan.from_capnp(bytes)` / `plan.to_capnp()`, `eval`, `eval_jacobian`, `jvp`, `vjp`, `supports_second_order`, `directional_second_derivative`, `weighted_hessian_vec`, `Plan.pullback_metric(...)` / `PullbackMetric` (`geodesic_retraction`, `parallel_transport`, `riemannian_gradient`, `riemannian_hvp`, `normal_curvature`, `sectional_curvature`), `certified_weighted_gram`, `pullback`, `active_atoms`, `fast_matmul`, `from_ase`, `eval_atoms`.
+
+## Tutorials
+- `docs/orgmode/tutorials/getting_started_rust.org`
+- `docs/orgmode/tutorials/riemannian_pullback_geometry.org`
+- `docs/orgmode/tutorials/getting_started_python.org`
+- `docs/orgmode/tutorials/getting_started_c_cpp_fortran.org`

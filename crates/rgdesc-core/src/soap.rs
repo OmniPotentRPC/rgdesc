@@ -5,12 +5,13 @@ use crate::error::DescError;
 use crate::neighbors::{build_neighbor_list, median_nearest_neighbor_distance, NeighborList};
 use crate::schema::{Aggregation, DescriptorSchema, Normalization};
 use crate::spherical::{
-    lm_index, n_lm, real_spherical_harmonics_and_grad, CutoffSmoothing, RadialBasis,
-    RadialBasisKind,
+    lm_index, n_lm, real_spherical_harmonics_and_grad, real_spherical_harmonics_and_grad_jet,
+    CutoffSmoothing, RadialBasis, RadialBasisKind,
 };
 use crate::system::SystemView;
 use crate::traits::{Descriptor, SparseAtomEnvironments};
 use ndarray::{Array2, Array3, ArrayViewMut2};
+use rgsafemath_core::{blue_norm2, unit_roundoff};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::{PI, SQRT_2};
 
@@ -197,6 +198,30 @@ impl SoapDescriptor {
             .map_err(|_| DescError::InvalidGeometry(format!("species Z={z} not in species_vocab")))
     }
 
+    fn resolve_atom_species(&self, sys: &SystemView<'_>) -> Result<Vec<usize>, DescError> {
+        let n_atoms = sys.n_atoms();
+        let mut atom_species = vec![0usize; n_atoms];
+        if !self.config.species_vocab.is_empty() {
+            let sp = sys.species.ok_or_else(|| {
+                DescError::InvalidGeometry(
+                    "species_vocab is non-empty but SystemView.species is None".into(),
+                )
+            })?;
+            for i in 0..n_atoms {
+                atom_species[i] = self.species_slot(sp[i])?;
+            }
+        }
+        Ok(atom_species)
+    }
+
+    fn species_counts(&self, atom_species: &[usize]) -> Vec<usize> {
+        let mut counts = vec![0usize; self.n_species];
+        for &s in atom_species {
+            counts[s] += 1;
+        }
+        counts
+    }
+
     /// Compute per-atom spherical expansion `c[atom][chan * n_lm + lm]` and optional
     /// per-pair derivatives `dc[pair_idx][n_idx * n_lm + lm][xyz]` (where `dc` is wrt `vec_ij = r_j - r_i + shift`).
     fn compute_expansion(
@@ -211,18 +236,7 @@ impl SoapDescriptor {
         let n_l_all = l_max + 1;
         let nlm = n_lm(l_max);
         let n_chan = self.n_species * n_r;
-
-        let mut atom_species = vec![0usize; n_atoms];
-        if !self.config.species_vocab.is_empty() {
-            let sp = sys.species.ok_or_else(|| {
-                DescError::InvalidGeometry(
-                    "species_vocab is non-empty but SystemView.species is None".into(),
-                )
-            })?;
-            for i in 0..n_atoms {
-                atom_species[i] = self.species_slot(sp[i])?;
-            }
-        }
+        let atom_species = self.resolve_atom_species(sys)?;
 
         let mut center_radial = vec![0.0; n_r];
         if self.config.center_atom_weight != 0.0 {
@@ -553,12 +567,13 @@ struct SphericalExpansionData {
 
 /// Apply normalization in place to a vector.
 pub(crate) fn apply_norm_inplace(v: &mut [f64], norm: Normalization) {
-    let n2: f64 = v.iter().map(|x| x * x).sum();
+    let n = blue_norm2(v);
+    let eps = 2.0 * unit_roundoff();
     match norm {
         Normalization::None => {}
         Normalization::L2Unit => {
-            if n2 > 1e-30 {
-                let inv = 1.0 / n2.sqrt();
+            if n > eps {
+                let inv = 1.0 / n;
                 for x in v {
                     *x *= inv;
                 }
@@ -566,7 +581,7 @@ pub(crate) fn apply_norm_inplace(v: &mut [f64], norm: Normalization) {
         }
         Normalization::ContractiveL2 => {
             // x / sqrt(1 + ||x||^2) (smooth everywhere including x = 0!)
-            let inv = 1.0 / (1.0 + n2).sqrt();
+            let inv = 1.0 / n.hypot(1.0);
             for x in v {
                 *x *= inv;
             }
@@ -576,25 +591,123 @@ pub(crate) fn apply_norm_inplace(v: &mut [f64], norm: Normalization) {
 
 /// Return `(normalized_v, (a, b), norm2)` such that `d(norm(v)) = a * dv - b * v * (v . dv)`.
 pub(crate) fn eval_norm_factors(v: &[f64], norm: Normalization) -> (Vec<f64>, (f64, f64), f64) {
-    let n2: f64 = v.iter().map(|x| x * x).sum();
+    let n = blue_norm2(v);
+    let eps = 2.0 * unit_roundoff();
     match norm {
-        Normalization::None => (v.to_vec(), (1.0, 0.0), n2),
+        Normalization::None => (v.to_vec(), (1.0, 0.0), n * n),
         Normalization::L2Unit => {
-            if n2 <= 1e-30 {
+            if n <= eps {
                 return (v.to_vec(), (0.0, 0.0), 0.0);
             }
-            let inv = 1.0 / n2.sqrt();
-            let inv3 = inv / n2;
+            let inv = 1.0 / n;
+            let inv3 = inv * inv * inv;
             let out = v.iter().map(|&x| x * inv).collect();
-            (out, (inv, inv3), n2)
+            (out, (inv, inv3), n * n)
         }
         Normalization::ContractiveL2 => {
-            let denom = (1.0 + n2).sqrt();
+            let denom = n.hypot(1.0);
             let inv = 1.0 / denom;
-            let inv3 = inv / (1.0 + n2);
+            let inv3 = inv * inv * inv;
             let out = v.iter().map(|&x| x * inv).collect();
-            (out, (inv, inv3), 1.0 + n2)
+            (out, (inv, inv3), denom * denom)
         }
+    }
+}
+
+/// Exact second-order forward chain rule through `Normalization` (`None`, `L2Unit`, `ContractiveL2`).
+///
+/// For `q(p) = p / r` with `r = ||p||` (`L2Unit`) or `r = sqrt(1 + ||p||^2)` (`ContractiveL2`),
+/// writes `out = D^2 q[u, v]` given `(raw, dp_u, dp_v, d2p_uv)`.
+pub(crate) fn apply_norm_second_order(
+    raw: &[f64],
+    dp_u: &[f64],
+    dp_v: &[f64],
+    d2p_uv: &[f64],
+    norm: Normalization,
+    out: &mut [f64],
+) {
+    if norm == Normalization::None {
+        out.copy_from_slice(d2p_uv);
+        return;
+    }
+    let norm_raw = blue_norm2(raw);
+    let eps = 2.0 * unit_roundoff();
+    let r = match norm {
+        Normalization::None => unreachable!(),
+        Normalization::L2Unit => {
+            if norm_raw <= eps {
+                out.fill(0.0);
+                return;
+            }
+            norm_raw
+        }
+        Normalization::ContractiveL2 => norm_raw.hypot(1.0),
+    };
+    let inv = 1.0 / r;
+    let inv2 = inv * inv;
+    let mut s_u = 0.0;
+    let mut s_v = 0.0;
+    let mut p_hat_dot_d2p = 0.0;
+    let mut dp_dot = 0.0;
+    for k in 0..raw.len() {
+        let ph = raw[k] * inv;
+        s_u += ph * dp_u[k];
+        s_v += ph * dp_v[k];
+        p_hat_dot_d2p += ph * d2p_uv[k];
+        dp_dot += dp_u[k] * dp_v[k];
+    }
+    let ph_coeff = (3.0 * s_u * s_v - dp_dot) * inv2 - p_hat_dot_d2p * inv;
+    for k in 0..raw.len() {
+        let ph = raw[k] * inv;
+        out[k] = inv * d2p_uv[k] - inv2 * (s_v * dp_u[k] + s_u * dp_v[k]) + ph_coeff * ph;
+    }
+}
+
+/// Exact forward-over-reverse adjoint jet `(p_bar, dp_bar_v)` through `Normalization`
+/// (`None`, `L2Unit`, `ContractiveL2`) for constant output cotangent `w` and tangent `dp_v`.
+pub(crate) fn pullback_norm_jet(
+    raw: &[f64],
+    dp_v: &[f64],
+    w: &[f64],
+    norm: Normalization,
+    p_bar: &mut [f64],
+    dp_bar_v: &mut [f64],
+) {
+    if norm == Normalization::None {
+        p_bar.copy_from_slice(w);
+        dp_bar_v.fill(0.0);
+        return;
+    }
+    let norm_raw = blue_norm2(raw);
+    let eps = 2.0 * unit_roundoff();
+    let r = match norm {
+        Normalization::None => unreachable!(),
+        Normalization::L2Unit => {
+            if norm_raw <= eps {
+                p_bar.fill(0.0);
+                dp_bar_v.fill(0.0);
+                return;
+            }
+            norm_raw
+        }
+        Normalization::ContractiveL2 => norm_raw.hypot(1.0),
+    };
+    let inv = 1.0 / r;
+    let inv2 = inv * inv;
+    let mut s_v = 0.0;
+    let mut g = 0.0;
+    let mut dg_v = 0.0;
+    for k in 0..raw.len() {
+        let ph = raw[k] * inv;
+        s_v += ph * dp_v[k];
+        g += ph * w[k];
+        dg_v += dp_v[k] * w[k];
+    }
+    let ph_coeff = (3.0 * s_v * g - dg_v) * inv2;
+    for k in 0..raw.len() {
+        let ph = raw[k] * inv;
+        p_bar[k] = inv * (w[k] - g * ph);
+        dp_bar_v[k] = -inv2 * s_v * w[k] + ph_coeff * ph - inv2 * g * dp_v[k];
     }
 }
 
@@ -818,6 +931,801 @@ impl Descriptor for SoapDescriptor {
                 apply_norm_and_chain_jacobian(&raw_val, self.config.normalization, val_out, jac_out);
             }
         }
+        Ok(())
+    }
+
+    fn supports_second_order(&self) -> bool {
+        true
+    }
+
+    fn directional_second_derivative(
+        &self,
+        sys: &SystemView<'_>,
+        u: &[f64],
+        v: &[f64],
+        out: &mut [f64],
+    ) -> Result<(), DescError> {
+        if let Some(scaled) = self.resolve_for_system(sys)? {
+            return scaled.directional_second_derivative(sys, u, v, out);
+        }
+        let d = self.dim_for_system(sys)?;
+        let n_dof = 3 * sys.n_moving();
+        if u.len() != n_dof {
+            return Err(DescError::DimensionMismatch {
+                expected: n_dof,
+                got: u.len(),
+            });
+        }
+        if v.len() != n_dof {
+            return Err(DescError::DimensionMismatch {
+                expected: n_dof,
+                got: v.len(),
+            });
+        }
+        if out.len() != d {
+            return Err(DescError::DimensionMismatch {
+                expected: d,
+                got: out.len(),
+            });
+        }
+        let n_atoms = sys.n_atoms();
+        if n_atoms == 0 {
+            out.fill(0.0);
+            return Ok(());
+        }
+
+        let atom_species = self.resolve_atom_species(sys)?;
+        let nl = build_neighbor_list(sys, self.config.cutoff)?;
+
+        let mut u_atom = vec![[0.0f64; 3]; n_atoms];
+        let mut v_atom = vec![[0.0f64; 3]; n_atoms];
+        let mut mc = 0usize;
+        for i in 0..n_atoms {
+            if sys.moving_mask.is_none_or(|m| m[i]) {
+                u_atom[i] = [u[3 * mc], u[3 * mc + 1], u[3 * mc + 2]];
+                v_atom[i] = [v[3 * mc], v[3 * mc + 1], v[3 * mc + 2]];
+                mc += 1;
+            }
+        }
+
+        let n_r = self.config.max_radial;
+        let l_max = self.config.max_angular;
+        let n_l_all = l_max + 1;
+        let nlm = n_lm(l_max);
+        let n_chan = self.n_species * n_r;
+
+        let mut center_radial = vec![0.0; n_r];
+        if self.config.center_atom_weight != 0.0 {
+            self.basis.eval_center_contribution(&mut center_radial);
+        }
+        let y00 = 1.0 / (4.0 * PI).sqrt();
+
+        let mut c = vec![vec![0.0f64; n_chan * nlm]; n_atoms];
+        let mut dc_u = vec![vec![0.0f64; n_chan * nlm]; n_atoms];
+        let mut dc_v = vec![vec![0.0f64; n_chan * nlm]; n_atoms];
+        let mut d2c_uv = vec![vec![0.0f64; n_chan * nlm]; n_atoms];
+
+        let mut g = vec![0.0; n_r * n_l_all];
+        let mut dg = vec![0.0; n_r * n_l_all];
+        let mut d2g = vec![0.0; n_r * n_l_all];
+        let mut ylm = vec![0.0; nlm];
+        let mut dylm = vec![[0.0; 3]; nlm];
+        let mut dy_v = vec![0.0; nlm];
+        let mut ddy_v = vec![[0.0; 3]; nlm];
+
+        for i in 0..n_atoms {
+            if self.config.center_atom_weight != 0.0 {
+                let sp_i = atom_species[i];
+                for n in 0..n_r {
+                    let chan = sp_i * n_r + n;
+                    c[i][chan * nlm] += self.config.center_atom_weight * center_radial[n] * y00;
+                }
+            }
+            for p in nl.neighbors_of(i) {
+                let r = p.dist;
+                let (fc, dfc, d2fc) = self
+                    .config
+                    .smoothing
+                    .eval_deriv_and_second(r, self.config.cutoff);
+                if fc == 0.0 && dfc == 0.0 && d2fc == 0.0 {
+                    continue;
+                }
+                let du = [
+                    u_atom[p.j][0] - u_atom[i][0],
+                    u_atom[p.j][1] - u_atom[i][1],
+                    u_atom[p.j][2] - u_atom[i][2],
+                ];
+                let dv_v = [
+                    v_atom[p.j][0] - v_atom[i][0],
+                    v_atom[p.j][1] - v_atom[i][1],
+                    v_atom[p.j][2] - v_atom[i][2],
+                ];
+                self.basis.eval_deriv_and_second(r, &mut g, &mut dg, &mut d2g);
+                real_spherical_harmonics_and_grad_jet(
+                    p.vec,
+                    dv_v,
+                    l_max,
+                    &mut ylm,
+                    &mut dylm,
+                    &mut dy_v,
+                    &mut ddy_v,
+                );
+
+                let sp_j = atom_species[p.j];
+                let inv_r = 1.0 / r;
+                let ur = [p.vec[0] * inv_r, p.vec[1] * inv_r, p.vec[2] * inv_r];
+                let dr_u = ur[0] * du[0] + ur[1] * du[1] + ur[2] * du[2];
+                let dr_v = ur[0] * dv_v[0] + ur[1] * dv_v[1] + ur[2] * dv_v[2];
+                let dur_v = [
+                    (dv_v[0] - dr_v * ur[0]) * inv_r,
+                    (dv_v[1] - dr_v * ur[1]) * inv_r,
+                    (dv_v[2] - dr_v * ur[2]) * inv_r,
+                ];
+                let dur_v_dot_du = dur_v[0] * du[0] + dur_v[1] * du[1] + dur_v[2] * du[2];
+
+                for n in 0..n_r {
+                    let chan = sp_j * n_r + n;
+                    let c_base = chan * nlm;
+                    for l in 0..=l_max {
+                        let g_nl = g[n * n_l_all + l];
+                        let dg_nl = dg[n * n_l_all + l];
+                        let d2g_nl = d2g[n * n_l_all + l];
+                        let rad = fc * g_nl;
+                        let drad = dfc * g_nl + fc * dg_nl;
+                        let d2rad = d2fc * g_nl + 2.0 * dfc * dg_nl + fc * d2g_nl;
+                        let m_start = l * l;
+                        let m_end = m_start + 2 * l + 1;
+                        for lm in m_start..m_end {
+                            let y = ylm[lm];
+                            let dy = dylm[lm];
+                            let dy_v_lm = dy_v[lm];
+                            let ddy_v_lm = ddy_v[lm];
+                            let dy_u_lm = dy[0] * du[0] + dy[1] * du[1] + dy[2] * du[2];
+                            let ddy_uv = ddy_v_lm[0] * du[0]
+                                + ddy_v_lm[1] * du[1]
+                                + ddy_v_lm[2] * du[2];
+
+                            c[i][c_base + lm] += rad * y;
+                            dc_u[i][c_base + lm] += drad * dr_u * y + rad * dy_u_lm;
+                            dc_v[i][c_base + lm] += drad * dr_v * y + rad * dy_v_lm;
+                            d2c_uv[i][c_base + lm] +=
+                                (d2rad * dr_v * y + drad * dy_v_lm) * dr_u
+                                + drad * y * dur_v_dot_du
+                                + drad * dr_v * dy_u_lm
+                                + rad * ddy_uv;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Per-atom raw power spectrum 2nd-order jets
+        let mut p_raw = vec![vec![0.0f64; self.d_atom]; n_atoms];
+        let mut dp_u_raw = vec![vec![0.0f64; self.d_atom]; n_atoms];
+        let mut dp_v_raw = vec![vec![0.0f64; self.d_atom]; n_atoms];
+        let mut d2p_uv_raw = vec![vec![0.0f64; self.d_atom]; n_atoms];
+        for i in 0..n_atoms {
+            let ci = &c[i];
+            let cui = &dc_u[i];
+            let cvi = &dc_v[i];
+            let c2i = &d2c_uv[i];
+            let mut feat = 0usize;
+            for c1 in 0..n_chan {
+                let b1 = c1 * nlm;
+                for c2 in c1..n_chan {
+                    let b2 = c2 * nlm;
+                    let sym_w = if self.config.off_diagonal_sqrt2 && c1 != c2 {
+                        SQRT_2
+                    } else {
+                        1.0
+                    };
+                    for l in self.l_start..=l_max {
+                        let scale = sym_w / ((2 * l + 1) as f64).sqrt();
+                        let m_start = l * l;
+                        let m_end = m_start + 2 * l + 1;
+                        let mut p_dot = 0.0;
+                        let mut dpu_dot = 0.0;
+                        let mut dpv_dot = 0.0;
+                        let mut d2p_dot = 0.0;
+                        for lm in m_start..m_end {
+                            let a0 = ci[b1 + lm];
+                            let b0 = ci[b2 + lm];
+                            let au = cui[b1 + lm];
+                            let bu = cui[b2 + lm];
+                            let av = cvi[b1 + lm];
+                            let bv = cvi[b2 + lm];
+                            let a2 = c2i[b1 + lm];
+                            let b2v = c2i[b2 + lm];
+                            p_dot += a0 * b0;
+                            dpu_dot += au * b0 + a0 * bu;
+                            dpv_dot += av * b0 + a0 * bv;
+                            d2p_dot += a2 * b0 + au * bv + av * bu + a0 * b2v;
+                        }
+                        p_raw[i][feat] = scale * p_dot;
+                        dp_u_raw[i][feat] = scale * dpu_dot;
+                        dp_v_raw[i][feat] = scale * dpv_dot;
+                        d2p_uv_raw[i][feat] = scale * d2p_dot;
+                        feat += 1;
+                    }
+                }
+            }
+        }
+
+        // Exact 2nd-order chain rule through Aggregation + Normalization
+        match self.config.aggregation {
+            Aggregation::PerAtom => {
+                for i in 0..n_atoms {
+                    let off = i * self.d_atom;
+                    apply_norm_second_order(
+                        &p_raw[i],
+                        &dp_u_raw[i],
+                        &dp_v_raw[i],
+                        &d2p_uv_raw[i],
+                        self.config.normalization,
+                        &mut out[off..off + self.d_atom],
+                    );
+                }
+            }
+            Aggregation::SystemMean | Aggregation::SystemSum => {
+                let w = if matches!(self.config.aggregation, Aggregation::SystemMean) {
+                    1.0 / (n_atoms as f64)
+                } else {
+                    1.0
+                };
+                let mut p_agg = vec![0.0; self.d_atom];
+                let mut dp_u_agg = vec![0.0; self.d_atom];
+                let mut dp_v_agg = vec![0.0; self.d_atom];
+                let mut d2p_agg = vec![0.0; self.d_atom];
+                for i in 0..n_atoms {
+                    for f in 0..self.d_atom {
+                        p_agg[f] += w * p_raw[i][f];
+                        dp_u_agg[f] += w * dp_u_raw[i][f];
+                        dp_v_agg[f] += w * dp_v_raw[i][f];
+                        d2p_agg[f] += w * d2p_uv_raw[i][f];
+                    }
+                }
+                apply_norm_second_order(
+                    &p_agg,
+                    &dp_u_agg,
+                    &dp_v_agg,
+                    &d2p_agg,
+                    self.config.normalization,
+                    out,
+                );
+            }
+            Aggregation::SpeciesMean => {
+                let counts = self.species_counts(&atom_species);
+                let mut p_agg = vec![0.0; d];
+                let mut dp_u_agg = vec![0.0; d];
+                let mut dp_v_agg = vec![0.0; d];
+                let mut d2p_agg = vec![0.0; d];
+                for i in 0..n_atoms {
+                    let s = atom_species[i];
+                    let w = 1.0 / (counts[s].max(1) as f64);
+                    let off = s * self.d_atom;
+                    for f in 0..self.d_atom {
+                        p_agg[off + f] += w * p_raw[i][f];
+                        dp_u_agg[off + f] += w * dp_u_raw[i][f];
+                        dp_v_agg[off + f] += w * dp_v_raw[i][f];
+                        d2p_agg[off + f] += w * d2p_uv_raw[i][f];
+                    }
+                }
+                apply_norm_second_order(
+                    &p_agg,
+                    &dp_u_agg,
+                    &dp_v_agg,
+                    &d2p_agg,
+                    self.config.normalization,
+                    out,
+                );
+            }
+            Aggregation::SpeciesLeftover => {
+                let counts = self.species_counts(&atom_species);
+                let mut sp_mean = vec![vec![0.0; self.d_atom]; self.n_species];
+                let mut sp_mean_u = vec![vec![0.0; self.d_atom]; self.n_species];
+                let mut sp_mean_v = vec![vec![0.0; self.d_atom]; self.n_species];
+                let mut sp_mean_uv = vec![vec![0.0; self.d_atom]; self.n_species];
+                for i in 0..n_atoms {
+                    let s = atom_species[i];
+                    let w = 1.0 / (counts[s].max(1) as f64);
+                    for f in 0..self.d_atom {
+                        sp_mean[s][f] += w * p_raw[i][f];
+                        sp_mean_u[s][f] += w * dp_u_raw[i][f];
+                        sp_mean_v[s][f] += w * dp_v_raw[i][f];
+                        sp_mean_uv[s][f] += w * d2p_uv_raw[i][f];
+                    }
+                }
+                let mut p_agg = vec![0.0; d];
+                let mut dp_u_agg = vec![0.0; d];
+                let mut dp_v_agg = vec![0.0; d];
+                let mut d2p_agg = vec![0.0; d];
+                for i in 0..n_atoms {
+                    let s = atom_species[i];
+                    let off = i * self.d_atom;
+                    for f in 0..self.d_atom {
+                        p_agg[off + f] = p_raw[i][f] - sp_mean[s][f];
+                        dp_u_agg[off + f] = dp_u_raw[i][f] - sp_mean_u[s][f];
+                        dp_v_agg[off + f] = dp_v_raw[i][f] - sp_mean_v[s][f];
+                        d2p_agg[off + f] = d2p_uv_raw[i][f] - sp_mean_uv[s][f];
+                    }
+                }
+                apply_norm_second_order(
+                    &p_agg,
+                    &dp_u_agg,
+                    &dp_v_agg,
+                    &d2p_agg,
+                    self.config.normalization,
+                    out,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn weighted_hessian_vec(
+        &self,
+        sys: &SystemView<'_>,
+        w: &[f64],
+        v: &[f64],
+        out: &mut [f64],
+    ) -> Result<(), DescError> {
+        if let Some(scaled) = self.resolve_for_system(sys)? {
+            return scaled.weighted_hessian_vec(sys, w, v, out);
+        }
+        let d = self.dim_for_system(sys)?;
+        let n_dof = 3 * sys.n_moving();
+        if w.len() != d {
+            return Err(DescError::DimensionMismatch {
+                expected: d,
+                got: w.len(),
+            });
+        }
+        if v.len() != n_dof {
+            return Err(DescError::DimensionMismatch {
+                expected: n_dof,
+                got: v.len(),
+            });
+        }
+        if out.len() != n_dof {
+            return Err(DescError::DimensionMismatch {
+                expected: n_dof,
+                got: out.len(),
+            });
+        }
+        out.fill(0.0);
+        let n_atoms = sys.n_atoms();
+        if n_atoms == 0 {
+            return Ok(());
+        }
+
+        let atom_species = self.resolve_atom_species(sys)?;
+        if n_dof == 0 {
+            return Ok(());
+        }
+        let nl = build_neighbor_list(sys, self.config.cutoff)?;
+
+        let mut atom_to_mov: Vec<Option<usize>> = vec![None; n_atoms];
+        let mut v_atom = vec![[0.0f64; 3]; n_atoms];
+        let mut mc = 0usize;
+        for i in 0..n_atoms {
+            if sys.moving_mask.is_none_or(|m| m[i]) {
+                atom_to_mov[i] = Some(mc);
+                v_atom[i] = [v[3 * mc], v[3 * mc + 1], v[3 * mc + 2]];
+                mc += 1;
+            }
+        }
+
+        let n_r = self.config.max_radial;
+        let l_max = self.config.max_angular;
+        let n_l_all = l_max + 1;
+        let nlm = n_lm(l_max);
+        let n_chan = self.n_species * n_r;
+
+        let mut center_radial = vec![0.0; n_r];
+        if self.config.center_atom_weight != 0.0 {
+            self.basis.eval_center_contribution(&mut center_radial);
+        }
+        let y00 = 1.0 / (4.0 * PI).sqrt();
+
+        // Step 1: Forward 1-jet (c, dc_v) + per-pair (grad_h, hess_h_v) for active pairs
+        let mut c = vec![vec![0.0f64; n_chan * nlm]; n_atoms];
+        let mut dc_v = vec![vec![0.0f64; n_chan * nlm]; n_atoms];
+        let mut pair_grad: Vec<Vec<[f64; 3]>> = vec![Vec::new(); nl.pairs.len()];
+        let mut pair_hess_v: Vec<Vec<[f64; 3]>> = vec![Vec::new(); nl.pairs.len()];
+
+        let mut g = vec![0.0; n_r * n_l_all];
+        let mut dg = vec![0.0; n_r * n_l_all];
+        let mut d2g = vec![0.0; n_r * n_l_all];
+        let mut ylm = vec![0.0; nlm];
+        let mut dylm = vec![[0.0; 3]; nlm];
+        let mut dy_v = vec![0.0; nlm];
+        let mut ddy_v = vec![[0.0; 3]; nlm];
+
+        for i in 0..n_atoms {
+            if self.config.center_atom_weight != 0.0 {
+                let sp_i = atom_species[i];
+                for n in 0..n_r {
+                    let chan = sp_i * n_r + n;
+                    c[i][chan * nlm] += self.config.center_atom_weight * center_radial[n] * y00;
+                }
+            }
+            let start = nl.offsets[i];
+            let end = nl.offsets[i + 1];
+            for p_idx in start..end {
+                let p = nl.pairs[p_idx];
+                let r = p.dist;
+                let active =
+                    p.i != p.j && (atom_to_mov[p.i].is_some() || atom_to_mov[p.j].is_some());
+                let sp_j = atom_species[p.j];
+
+                if !active {
+                    let (fc, _) = self.config.smoothing.eval_and_deriv(r, self.config.cutoff);
+                    if fc == 0.0 {
+                        continue;
+                    }
+                    self.basis.eval_and_deriv(r, &mut g, &mut dg);
+                    real_spherical_harmonics_and_grad(p.vec, l_max, &mut ylm, &mut dylm);
+                    for n in 0..n_r {
+                        let chan = sp_j * n_r + n;
+                        let c_base = chan * nlm;
+                        for l in 0..=l_max {
+                            let rad = fc * g[n * n_l_all + l];
+                            let m_start = l * l;
+                            let m_end = m_start + 2 * l + 1;
+                            for lm in m_start..m_end {
+                                c[i][c_base + lm] += rad * ylm[lm];
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                let (fc, dfc, d2fc) = self
+                    .config
+                    .smoothing
+                    .eval_deriv_and_second(r, self.config.cutoff);
+                if fc == 0.0 && dfc == 0.0 && d2fc == 0.0 {
+                    continue;
+                }
+                let dv_v = [
+                    v_atom[p.j][0] - v_atom[i][0],
+                    v_atom[p.j][1] - v_atom[i][1],
+                    v_atom[p.j][2] - v_atom[i][2],
+                ];
+                self.basis.eval_deriv_and_second(r, &mut g, &mut dg, &mut d2g);
+                real_spherical_harmonics_and_grad_jet(
+                    p.vec,
+                    dv_v,
+                    l_max,
+                    &mut ylm,
+                    &mut dylm,
+                    &mut dy_v,
+                    &mut ddy_v,
+                );
+
+                let inv_r = 1.0 / r;
+                let ur = [p.vec[0] * inv_r, p.vec[1] * inv_r, p.vec[2] * inv_r];
+                let dr_v = ur[0] * dv_v[0] + ur[1] * dv_v[1] + ur[2] * dv_v[2];
+                let dur_v = [
+                    (dv_v[0] - dr_v * ur[0]) * inv_r,
+                    (dv_v[1] - dr_v * ur[1]) * inv_r,
+                    (dv_v[2] - dr_v * ur[2]) * inv_r,
+                ];
+
+                let mut grad_buf = vec![[0.0f64; 3]; n_r * nlm];
+                let mut hess_buf = vec![[0.0f64; 3]; n_r * nlm];
+                for n in 0..n_r {
+                    let chan = sp_j * n_r + n;
+                    let c_base = chan * nlm;
+                    let p_base = n * nlm;
+                    for l in 0..=l_max {
+                        let g_nl = g[n * n_l_all + l];
+                        let dg_nl = dg[n * n_l_all + l];
+                        let d2g_nl = d2g[n * n_l_all + l];
+                        let rad = fc * g_nl;
+                        let drad = dfc * g_nl + fc * dg_nl;
+                        let d2rad = d2fc * g_nl + 2.0 * dfc * dg_nl + fc * d2g_nl;
+                        let m_start = l * l;
+                        let m_end = m_start + 2 * l + 1;
+                        for lm in m_start..m_end {
+                            let y = ylm[lm];
+                            let dy = dylm[lm];
+                            let dy_v_lm = dy_v[lm];
+                            let ddy_v_lm = ddy_v[lm];
+
+                            c[i][c_base + lm] += rad * y;
+                            dc_v[i][c_base + lm] += drad * dr_v * y + rad * dy_v_lm;
+
+                            grad_buf[p_base + lm] = [
+                                drad * ur[0] * y + rad * dy[0],
+                                drad * ur[1] * y + rad * dy[1],
+                                drad * ur[2] * y + rad * dy[2],
+                            ];
+                            let c_ur = d2rad * dr_v * y + drad * dy_v_lm;
+                            let c_dur = drad * y;
+                            let c_dy = drad * dr_v;
+                            hess_buf[p_base + lm] = [
+                                c_ur * ur[0] + c_dur * dur_v[0] + c_dy * dy[0] + rad * ddy_v_lm[0],
+                                c_ur * ur[1] + c_dur * dur_v[1] + c_dy * dy[1] + rad * ddy_v_lm[1],
+                                c_ur * ur[2] + c_dur * dur_v[2] + c_dy * dy[2] + rad * ddy_v_lm[2],
+                            ];
+                        }
+                    }
+                }
+                pair_grad[p_idx] = grad_buf;
+                pair_hess_v[p_idx] = hess_buf;
+            }
+        }
+
+        // Step 2: Forward 1-jet of raw per-atom power spectrum (p_raw, dp_v_raw)
+        let mut p_raw = vec![vec![0.0f64; self.d_atom]; n_atoms];
+        let mut dp_v_raw = vec![vec![0.0f64; self.d_atom]; n_atoms];
+        for i in 0..n_atoms {
+            let ci = &c[i];
+            let cvi = &dc_v[i];
+            let mut feat = 0usize;
+            for c1 in 0..n_chan {
+                let b1 = c1 * nlm;
+                for c2 in c1..n_chan {
+                    let b2 = c2 * nlm;
+                    let sym_w = if self.config.off_diagonal_sqrt2 && c1 != c2 {
+                        SQRT_2
+                    } else {
+                        1.0
+                    };
+                    for l in self.l_start..=l_max {
+                        let scale = sym_w / ((2 * l + 1) as f64).sqrt();
+                        let m_start = l * l;
+                        let m_end = m_start + 2 * l + 1;
+                        let mut p_dot = 0.0;
+                        let mut dpv_dot = 0.0;
+                        for lm in m_start..m_end {
+                            let a0 = ci[b1 + lm];
+                            let b0 = ci[b2 + lm];
+                            let av = cvi[b1 + lm];
+                            let bv = cvi[b2 + lm];
+                            p_dot += a0 * b0;
+                            dpv_dot += av * b0 + a0 * bv;
+                        }
+                        p_raw[i][feat] = scale * p_dot;
+                        dp_v_raw[i][feat] = scale * dpv_dot;
+                        feat += 1;
+                    }
+                }
+            }
+        }
+
+        // Step 3: Reverse-over-forward through Normalization + Aggregation -> (p_bar, dp_bar_v)
+        let mut p_bar = vec![vec![0.0f64; self.d_atom]; n_atoms];
+        let mut dp_bar_v = vec![vec![0.0f64; self.d_atom]; n_atoms];
+        match self.config.aggregation {
+            Aggregation::PerAtom => {
+                for i in 0..n_atoms {
+                    let off = i * self.d_atom;
+                    pullback_norm_jet(
+                        &p_raw[i],
+                        &dp_v_raw[i],
+                        &w[off..off + self.d_atom],
+                        self.config.normalization,
+                        &mut p_bar[i],
+                        &mut dp_bar_v[i],
+                    );
+                }
+            }
+            Aggregation::SystemMean | Aggregation::SystemSum => {
+                let scale_agg = if matches!(self.config.aggregation, Aggregation::SystemMean) {
+                    1.0 / (n_atoms as f64)
+                } else {
+                    1.0
+                };
+                let mut p_agg = vec![0.0; self.d_atom];
+                let mut dp_v_agg = vec![0.0; self.d_atom];
+                for i in 0..n_atoms {
+                    for f in 0..self.d_atom {
+                        p_agg[f] += scale_agg * p_raw[i][f];
+                        dp_v_agg[f] += scale_agg * dp_v_raw[i][f];
+                    }
+                }
+                let mut agg_bar = vec![0.0; self.d_atom];
+                let mut d_agg_bar_v = vec![0.0; self.d_atom];
+                pullback_norm_jet(
+                    &p_agg,
+                    &dp_v_agg,
+                    w,
+                    self.config.normalization,
+                    &mut agg_bar,
+                    &mut d_agg_bar_v,
+                );
+                for i in 0..n_atoms {
+                    for f in 0..self.d_atom {
+                        p_bar[i][f] = scale_agg * agg_bar[f];
+                        dp_bar_v[i][f] = scale_agg * d_agg_bar_v[f];
+                    }
+                }
+            }
+            Aggregation::SpeciesMean => {
+                let counts = self.species_counts(&atom_species);
+                let mut p_agg = vec![0.0; d];
+                let mut dp_v_agg = vec![0.0; d];
+                for i in 0..n_atoms {
+                    let s = atom_species[i];
+                    let scale_s = 1.0 / (counts[s].max(1) as f64);
+                    let off = s * self.d_atom;
+                    for f in 0..self.d_atom {
+                        p_agg[off + f] += scale_s * p_raw[i][f];
+                        dp_v_agg[off + f] += scale_s * dp_v_raw[i][f];
+                    }
+                }
+                let mut agg_bar = vec![0.0; d];
+                let mut d_agg_bar_v = vec![0.0; d];
+                pullback_norm_jet(
+                    &p_agg,
+                    &dp_v_agg,
+                    w,
+                    self.config.normalization,
+                    &mut agg_bar,
+                    &mut d_agg_bar_v,
+                );
+                for i in 0..n_atoms {
+                    let s = atom_species[i];
+                    let scale_s = 1.0 / (counts[s].max(1) as f64);
+                    let off = s * self.d_atom;
+                    for f in 0..self.d_atom {
+                        p_bar[i][f] = scale_s * agg_bar[off + f];
+                        dp_bar_v[i][f] = scale_s * d_agg_bar_v[off + f];
+                    }
+                }
+            }
+            Aggregation::SpeciesLeftover => {
+                let counts = self.species_counts(&atom_species);
+                let mut sp_mean = vec![vec![0.0; self.d_atom]; self.n_species];
+                let mut sp_mean_v = vec![vec![0.0; self.d_atom]; self.n_species];
+                for i in 0..n_atoms {
+                    let s = atom_species[i];
+                    let scale_s = 1.0 / (counts[s].max(1) as f64);
+                    for f in 0..self.d_atom {
+                        sp_mean[s][f] += scale_s * p_raw[i][f];
+                        sp_mean_v[s][f] += scale_s * dp_v_raw[i][f];
+                    }
+                }
+                let mut p_agg = vec![0.0; d];
+                let mut dp_v_agg = vec![0.0; d];
+                for i in 0..n_atoms {
+                    let s = atom_species[i];
+                    let off = i * self.d_atom;
+                    for f in 0..self.d_atom {
+                        p_agg[off + f] = p_raw[i][f] - sp_mean[s][f];
+                        dp_v_agg[off + f] = dp_v_raw[i][f] - sp_mean_v[s][f];
+                    }
+                }
+                let mut agg_bar = vec![0.0; d];
+                let mut d_agg_bar_v = vec![0.0; d];
+                pullback_norm_jet(
+                    &p_agg,
+                    &dp_v_agg,
+                    w,
+                    self.config.normalization,
+                    &mut agg_bar,
+                    &mut d_agg_bar_v,
+                );
+                // Adjoint of per-species centering is itself per-species centering.
+                let mut bar_mean = vec![vec![0.0; self.d_atom]; self.n_species];
+                let mut dbar_mean_v = vec![vec![0.0; self.d_atom]; self.n_species];
+                for i in 0..n_atoms {
+                    let s = atom_species[i];
+                    let scale_s = 1.0 / (counts[s].max(1) as f64);
+                    let off = i * self.d_atom;
+                    for f in 0..self.d_atom {
+                        bar_mean[s][f] += scale_s * agg_bar[off + f];
+                        dbar_mean_v[s][f] += scale_s * d_agg_bar_v[off + f];
+                    }
+                }
+                for i in 0..n_atoms {
+                    let s = atom_species[i];
+                    let off = i * self.d_atom;
+                    for f in 0..self.d_atom {
+                        p_bar[i][f] = agg_bar[off + f] - bar_mean[s][f];
+                        dp_bar_v[i][f] = d_agg_bar_v[off + f] - dbar_mean_v[s][f];
+                    }
+                }
+            }
+        }
+
+        // Steps 4 & 5: Reverse-over-forward through power spectrum -> (c_bar, dc_bar_v)
+        // and scatter pair forces to moving atoms.
+        let mut c_bar_i = vec![0.0f64; n_chan * nlm];
+        let mut dc_bar_v_i = vec![0.0f64; n_chan * nlm];
+        let lm_start = self.l_start * self.l_start;
+
+        for i in 0..n_atoms {
+            c_bar_i.fill(0.0);
+            dc_bar_v_i.fill(0.0);
+            let ci = &c[i];
+            let cvi = &dc_v[i];
+            let pbi = &p_bar[i];
+            let dpbi = &dp_bar_v[i];
+
+            let mut feat = 0usize;
+            for c1 in 0..n_chan {
+                let b1 = c1 * nlm;
+                for c2 in c1..n_chan {
+                    let b2 = c2 * nlm;
+                    let sym_w = if self.config.off_diagonal_sqrt2 && c1 != c2 {
+                        SQRT_2
+                    } else {
+                        1.0
+                    };
+                    for l in self.l_start..=l_max {
+                        let scale = sym_w / ((2 * l + 1) as f64).sqrt();
+                        let pb = pbi[feat];
+                        let dpb = dpbi[feat];
+                        let m_start = l * l;
+                        let m_end = m_start + 2 * l + 1;
+                        if c1 == c2 {
+                            let s2 = 2.0 * scale;
+                            for lm in m_start..m_end {
+                                let a0 = ci[b1 + lm];
+                                let av = cvi[b1 + lm];
+                                c_bar_i[b1 + lm] += s2 * pb * a0;
+                                dc_bar_v_i[b1 + lm] += s2 * (dpb * a0 + pb * av);
+                            }
+                        } else {
+                            for lm in m_start..m_end {
+                                let a0 = ci[b1 + lm];
+                                let b0 = ci[b2 + lm];
+                                let av = cvi[b1 + lm];
+                                let bv = cvi[b2 + lm];
+                                c_bar_i[b1 + lm] += scale * pb * b0;
+                                dc_bar_v_i[b1 + lm] += scale * (dpb * b0 + pb * bv);
+                                c_bar_i[b2 + lm] += scale * pb * a0;
+                                dc_bar_v_i[b2 + lm] += scale * (dpb * a0 + pb * av);
+                            }
+                        }
+                        feat += 1;
+                    }
+                }
+            }
+
+            let mi = atom_to_mov[i];
+            let start = nl.offsets[i];
+            let end = nl.offsets[i + 1];
+            for p_idx in start..end {
+                if pair_grad[p_idx].is_empty() {
+                    continue;
+                }
+                let p = nl.pairs[p_idx];
+                let mj = atom_to_mov[p.j];
+                let sp_j = atom_species[p.j];
+                let grad_p = &pair_grad[p_idx];
+                let hess_p = &pair_hess_v[p_idx];
+                let mut f_ij = [0.0f64; 3];
+                for n in 0..n_r {
+                    let chan = sp_j * n_r + n;
+                    let c_base = chan * nlm;
+                    let p_base = n * nlm;
+                    for lm in lm_start..nlm {
+                        let cb = c_bar_i[c_base + lm];
+                        let dcb = dc_bar_v_i[c_base + lm];
+                        let gh = grad_p[p_base + lm];
+                        let hh = hess_p[p_base + lm];
+                        f_ij[0] += dcb * gh[0] + cb * hh[0];
+                        f_ij[1] += dcb * gh[1] + cb * hh[1];
+                        f_ij[2] += dcb * gh[2] + cb * hh[2];
+                    }
+                }
+                if let Some(sj) = mj {
+                    out[3 * sj] += f_ij[0];
+                    out[3 * sj + 1] += f_ij[1];
+                    out[3 * sj + 2] += f_ij[2];
+                }
+                if let Some(si) = mi {
+                    out[3 * si] -= f_ij[0];
+                    out[3 * si + 1] -= f_ij[1];
+                    out[3 * si + 2] -= f_ij[2];
+                }
+            }
+        }
+
         Ok(())
     }
 }
@@ -1089,5 +1997,317 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn verify_soap_second_order(
+        soap: &SoapDescriptor,
+        pos: &[[f64; 3]],
+        species: Option<&[u32]>,
+        cell: CellSpec,
+        mask: Option<&[bool]>,
+        u: &[f64],
+        v: &[f64],
+        label: &str,
+    ) {
+        assert!(soap.supports_second_order(), "{label}: supports_second_order must be true");
+        let sys = SystemView::new(pos, species, cell, mask).unwrap();
+        let d = soap.dim_for_system(&sys).unwrap();
+        let n_dof = 3 * sys.n_moving();
+        assert_eq!(u.len(), n_dof);
+        assert_eq!(v.len(), n_dof);
+
+        let d2_uv = soap.compute_directional_second_derivative(&sys, u, v).unwrap();
+        let d2_vu = soap.compute_directional_second_derivative(&sys, v, u).unwrap();
+        assert_eq!(d2_uv.len(), d);
+
+        // 1. Exact bilinear symmetry D^2 p[u, v] == D^2 p[v, u]
+        for r in 0..d {
+            let err = (d2_uv[r] - d2_vu[r]).abs();
+            assert!(
+                err < 1e-13 * (1.0 + d2_uv[r].abs()),
+                "{label}: bilinear symmetry violated at r={r}: uv={}, vu={}, err={err}",
+                d2_uv[r],
+                d2_vu[r]
+            );
+        }
+
+        // 2. Central finite difference against analytic eval_with_jacobian
+        let mov = sys.moving_indices();
+        let h = 1e-6;
+        let mut pp = pos.to_vec();
+        let mut pm = pos.to_vec();
+        for (slot, &atom) in mov.iter().enumerate() {
+            for ax in 0..3 {
+                pp[atom][ax] += h * v[3 * slot + ax];
+                pm[atom][ax] -= h * v[3 * slot + ax];
+            }
+        }
+        let (_, jp) = soap
+            .compute_with_jacobian(&SystemView::new(&pp, species, cell, mask).unwrap())
+            .unwrap();
+        let (_, jm) = soap
+            .compute_with_jacobian(&SystemView::new(&pm, species, cell, mask).unwrap())
+            .unwrap();
+        for r in 0..d {
+            let mut fd = 0.0;
+            for c in 0..n_dof {
+                fd += ((jp[[r, c]] - jm[[r, c]]) / (2.0 * h)) * u[c];
+            }
+            let err = (d2_uv[r] - fd).abs();
+            assert!(
+                err < 1e-7 * (1.0 + fd.abs()),
+                "{label}: FD 2nd-deriv mismatch at r={r}: analytic={}, fd={fd}, err={err}",
+                d2_uv[r]
+            );
+        }
+
+        // 3. Exact adjoint duality <u, weighted_hessian_vec(w, v)> == <w, D^2 p[u, v]>
+        let w: Vec<f64> = (0..d)
+            .map(|i| ((i as f64 + 1.0) * 0.73).sin() + 0.25 * ((i as f64) * 1.19).cos())
+            .collect();
+        let h_wv = soap.compute_weighted_hessian_vec(&sys, &w, v).unwrap();
+        assert_eq!(h_wv.len(), n_dof);
+        let lhs: f64 = u.iter().zip(h_wv.iter()).map(|(a, b)| a * b).sum();
+        let rhs: f64 = w.iter().zip(d2_uv.iter()).map(|(a, b)| a * b).sum();
+        let dual_err = (lhs - rhs).abs();
+        assert!(
+            dual_err < 1e-13 * (1.0 + lhs.abs() + rhs.abs()),
+            "{label}: adjoint duality violated: <u, H(w,v)>={lhs}, <w, D^2[u,v]>={rhs}, err={dual_err}"
+        );
+    }
+
+    #[test]
+    fn soap_second_order_all_aggregations_norms_bases_and_smoothings() {
+        // 4-atom multi-species geometry with distinct pair distances (d(1,3) = 2.759 inside (2.4, 3.2))
+        let pos = [
+            [0.0, 0.0, 0.0],
+            [1.4, 0.2, -0.1],
+            [0.5, 1.6, 0.7],
+            [-1.1, 0.8, 0.9],
+        ];
+        let species = [6u32, 6, 1, 1];
+        let u12 = [0.27, -0.41, 0.19, -0.33, 0.51, -0.14, 0.23, 0.17, -0.38, -0.11, 0.29, 0.35];
+        let v12 = [-0.21, 0.34, -0.16, 0.42, -0.19, 0.28, -0.31, 0.47, 0.13, 0.25, -0.37, 0.08];
+
+        // Matrix over all Aggregations x Normalizations with multi-species GTO + ShiftedCosine
+        for agg in [
+            Aggregation::PerAtom,
+            Aggregation::SystemMean,
+            Aggregation::SystemSum,
+            Aggregation::SpeciesMean,
+            Aggregation::SpeciesLeftover,
+        ] {
+            for norm in [
+                Normalization::None,
+                Normalization::L2Unit,
+                Normalization::ContractiveL2,
+            ] {
+                let soap = SoapDescriptor::new(SoapConfig {
+                    cutoff: 3.2,
+                    smoothing: CutoffSmoothing::ShiftedCosine { width: 0.8 },
+                    gaussian_width: 0.35,
+                    max_radial: 3,
+                    max_angular: 3,
+                    radial_basis: RadialBasisKind::Gto,
+                    species_vocab: vec![1, 6],
+                    aggregation: agg,
+                    normalization: norm,
+                    ..Default::default()
+                })
+                .unwrap();
+                verify_soap_second_order(
+                    &soap,
+                    &pos,
+                    Some(&species),
+                    CellSpec::Free,
+                    None,
+                    &u12,
+                    &v12,
+                    &format!("soap_{agg:?}_{norm:?}"),
+                );
+            }
+        }
+
+        // All 3 radial basis families + PolynomialC2 + center_atom_weight=0 + include_l0=false
+        for radial_basis in [
+            RadialBasisKind::Gto,
+            RadialBasisKind::Chebyshev,
+            RadialBasisKind::SphericalBessel,
+        ] {
+            let soap = SoapDescriptor::new(SoapConfig {
+                cutoff: 3.2,
+                smoothing: CutoffSmoothing::PolynomialC2 { width: 0.8 },
+                gaussian_width: 0.35,
+                max_radial: 4,
+                max_angular: 3,
+                radial_basis,
+                include_l0: radial_basis != RadialBasisKind::SphericalBessel,
+                center_atom_weight: if radial_basis == RadialBasisKind::Chebyshev {
+                    0.0
+                } else {
+                    0.75
+                },
+                off_diagonal_sqrt2: radial_basis != RadialBasisKind::Chebyshev,
+                species_vocab: vec![1, 6],
+                aggregation: Aggregation::SystemMean,
+                normalization: Normalization::L2Unit,
+                ..Default::default()
+            })
+            .unwrap();
+            verify_soap_second_order(
+                &soap,
+                &pos,
+                Some(&species),
+                CellSpec::Free,
+                None,
+                &u12,
+                &v12,
+                &format!("soap_basis_{radial_basis:?}"),
+            );
+        }
+    }
+
+    #[test]
+    fn soap_second_order_pbc_frozen_polar_and_autoscale() {
+        // 1. Periodic triclinic cell with frozen atom
+        let pos_pbc = [
+            [0.3, 0.4, 0.2],
+            [1.8, 0.5, 0.4],
+            [0.9, 1.9, 0.7],
+            [2.4, 1.7, 2.1],
+        ];
+        let cell = CellSpec::Triclinic {
+            vectors: [[4.5, 0.0, 0.0], [0.6, 4.3, 0.0], [0.2, 0.3, 4.4]],
+            periodic: [true, true, true],
+        };
+        let mask = [true, true, false, true];
+        let u9 = [0.23, -0.37, 0.19, -0.41, 0.29, -0.17, 0.31, 0.13, -0.27];
+        let v9 = [-0.18, 0.33, -0.22, 0.39, -0.15, 0.44, -0.26, 0.35, 0.11];
+        for (agg, norm) in [
+            (Aggregation::PerAtom, Normalization::L2Unit),
+            (Aggregation::SystemMean, Normalization::ContractiveL2),
+        ] {
+            let soap = SoapDescriptor::new(SoapConfig {
+                cutoff: 3.5,
+                smoothing: CutoffSmoothing::PolynomialC2 { width: 0.6 },
+                gaussian_width: 0.4,
+                max_radial: 3,
+                max_angular: 3,
+                radial_basis: RadialBasisKind::Chebyshev,
+                aggregation: agg,
+                normalization: norm,
+                ..Default::default()
+            })
+            .unwrap();
+            verify_soap_second_order(
+                &soap,
+                &pos_pbc,
+                None,
+                cell,
+                Some(&mask),
+                &u9,
+                &v9,
+                &format!("soap_triclinic_{agg:?}_{norm:?}"),
+            );
+        }
+
+        // 2. Polar-aligned atoms (x = y = 0, z = +/- r) -- zero polar coordinate singularity!
+        let pos_polar = [
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.4],
+            [0.0, 0.0, -1.6],
+            [0.8, -0.5, 0.3],
+        ];
+        let u12 = [0.31, -0.27, 0.19, -0.23, 0.41, -0.13, 0.29, 0.37, -0.17, -0.15, 0.21, 0.33];
+        let v12 = [-0.25, 0.39, -0.14, 0.44, -0.18, 0.33, -0.29, 0.51, 0.17, 0.21, -0.34, 0.09];
+        let soap_polar = SoapDescriptor::new(SoapConfig {
+            cutoff: 3.5,
+            smoothing: CutoffSmoothing::ShiftedCosine { width: 0.8 },
+            gaussian_width: 0.35,
+            max_radial: 3,
+            max_angular: 4,
+            radial_basis: RadialBasisKind::Gto,
+            aggregation: Aggregation::PerAtom,
+            normalization: Normalization::L2Unit,
+            ..Default::default()
+        })
+        .unwrap();
+        verify_soap_second_order(
+            &soap_polar,
+            &pos_polar,
+            None,
+            CellSpec::Free,
+            None,
+            &u12,
+            &v12,
+            "soap_polar_aligned",
+        );
+
+        // 3. Auto-scaled SOAP: symmetry, duality, and exact match with resolved static plan
+        let auto = AutoScaleParams::default();
+        let soap_auto = SoapDescriptor::new(SoapConfig {
+            cutoff: 3.0,
+            smoothing: CutoffSmoothing::PolynomialC2 { width: 0.5 },
+            gaussian_width: 0.3,
+            max_radial: 3,
+            max_angular: 3,
+            radial_basis: RadialBasisKind::SphericalBessel,
+            aggregation: Aggregation::SystemMean,
+            normalization: Normalization::L2Unit,
+            auto_scale: Some(auto),
+            ..Default::default()
+        })
+        .unwrap();
+        let sys_polar = SystemView::new(&pos_polar, None, CellSpec::Free, None).unwrap();
+        let r_nn = median_nearest_neighbor_distance(&sys_polar).unwrap();
+        let soap_static = SoapDescriptor::new(SoapConfig {
+            cutoff: auto.cutoff_factor * r_nn,
+            smoothing: CutoffSmoothing::PolynomialC2 {
+                width: auto.smoothing_factor * r_nn,
+            },
+            gaussian_width: auto.gaussian_factor * r_nn,
+            max_radial: 3,
+            max_angular: 3,
+            radial_basis: RadialBasisKind::SphericalBessel,
+            aggregation: Aggregation::SystemMean,
+            normalization: Normalization::L2Unit,
+            auto_scale: None,
+            ..Default::default()
+        })
+        .unwrap();
+        let d2_auto = soap_auto
+            .compute_directional_second_derivative(&sys_polar, &u12, &v12)
+            .unwrap();
+        let d2_static = soap_static
+            .compute_directional_second_derivative(&sys_polar, &u12, &v12)
+            .unwrap();
+        for (a, b) in d2_auto.iter().zip(d2_static.iter()) {
+            assert!((a - b).abs() < 1e-13 * (1.0 + b.abs()));
+        }
+        let w: Vec<f64> = (0..d2_auto.len())
+            .map(|i| ((i as f64 + 1.0) * 0.59).sin())
+            .collect();
+        let h_auto = soap_auto
+            .compute_weighted_hessian_vec(&sys_polar, &w, &v12)
+            .unwrap();
+        let lhs: f64 = u12.iter().zip(h_auto.iter()).map(|(a, b)| a * b).sum();
+        let rhs: f64 = w.iter().zip(d2_auto.iter()).map(|(a, b)| a * b).sum();
+        assert!((lhs - rhs).abs() < 1e-13 * (1.0 + lhs.abs() + rhs.abs()));
+
+        // 4. Dimension mismatch validation
+        let mut bad_out = vec![0.0; 1];
+        assert!(matches!(
+            soap_polar.directional_second_derivative(&sys_polar, &u12, &v12, &mut bad_out),
+            Err(DescError::DimensionMismatch { .. })
+        ));
+        assert!(matches!(
+            soap_polar.directional_second_derivative(&sys_polar, &u12[..6], &v12, &mut vec![0.0; soap_polar.dim_for_system(&sys_polar).unwrap()]),
+            Err(DescError::DimensionMismatch { expected: 12, got: 6 })
+        ));
+        assert!(matches!(
+            soap_polar.weighted_hessian_vec(&sys_polar, &[0.0; 1], &v12, &mut [0.0; 12]),
+            Err(DescError::DimensionMismatch { .. })
+        ));
     }
 }

@@ -1,0 +1,709 @@
+#+TITLE: Riemannian pullback geometry and second-order AD
+#+OPTIONS: toc:nil num:nil
+
+This tutorial walks through a complete end-to-end workflow for exact
+matrix-free second-order differentiation and exact isometric-graph Levi-Civita
+Riemannian geometry in ~rgdesc~:
+
+1. Evaluating exact second directional derivatives (~directional_second_derivative~)
+   and adjoint weighted Hessian-vector products (~weighted_hessian_vec~) across
+   SOAP, ACE (\(\nu = 3\)), Morse-pair, and smooth Steinhardt descriptors.
+2. Pre-factoring the constrained pullback metric \(G_\lambda = J_Z^T W J_Z + \lambda I_k\)
+   via ~PullbackMetric::from_descriptor~ with parameter-free Oracle Approximating
+   Shrinkage (~damping == 0.0~) and optional Ozaki Scheme II certified Gram
+   assembly.
+3. Taking exact second-order ~geodesic_retraction~ and
+   ~curvature_adaptive_geodesic_retraction~ steps with zero magic constants.
+4. Computing exact Gauss ~normal_curvature~, ~sectional_curvature~,
+   ~ricci_curvature~, and ~scalar_curvature~ to detect descriptor-chart folding
+   in ~landfold~ and ~rgsaddle~.
+5. Running matrix-free ~riemannian_newton_cg~ for truncated-Newton manifold
+   optimization and negative-curvature detection, followed by concise C++20,
+   Fortran 2008, and Python equivalents.
+
+* Prerequisites
+
+Add ~rgdesc-core~, ~rgsafemath-core~, and ~ndarray~ to ~Cargo.toml~:
+
+#+begin_src toml
+[dependencies]
+rgdesc-core = "0.2"
+rgsafemath-core = "0.6"
+ndarray = "0.17"
+#+end_src
+
+Everything runs in pure Rust with zero CMake, zero BLAS, and zero libtorch
+dependencies. Every numerical tolerance inside ~rgdesc-core~ is derived
+analytically from IEEE-754 binary64 unit roundoff \(u = 2^{-53}\)
+(~rgsafemath_core::unit_roundoff()~).
+
+* Step 1: Matrix-free second-order AD across descriptor families
+
+Every second-order differentiable descriptor implements two matrix-free
+operators in \(O(\text{single eval})\) time via pole-free Cartesian
+solid-harmonic dual 1-jets (~real_spherical_harmonics_and_grad_jet~) and exact
+radial/cutoff second derivatives, never materializing the
+\(D \times 3N \times 3N\) Hessian tensor:
+
+- ~directional_second_derivative(sys, u, v, out)~:
+  \[
+    \big(D^2 \Phi(x)[u, v]\big)_\mu = u^T \big(\nabla_x^2 \Phi_\mu(x)\big) v,
+    \qquad \mu = 1, \dots, D.
+  \]
+- ~weighted_hessian_vec(sys, w, v, out)~:
+  \[
+    \big((D_v J(x))^T w\big)_a = \sum_{\mu=1}^D w_\mu \big(\nabla_x^2 \Phi_\mu(x)\, v\big)_a,
+    \qquad a = 1, \dots, 3 N_{\mathrm{mov}}.
+  \]
+
+Both operators satisfy exact bilinear symmetry
+\(D^2\Phi(x)[u, v] = D^2\Phi(x)[v, u]\) and exact adjoint duality
+\(\langle u, (D_v J(x))^T w \rangle = \langle w, D^2\Phi(x)[u, v] \rangle\)
+to \(< 10^{-13}\) across SOAP, ACE (\(\nu = 3\)), Morse-pair, inverse-distance,
+pair-angular-chiral, and smooth Steinhardt (\(q_l, \bar{q}_l\)) descriptors:
+
+#+begin_src rust
+use rgdesc_core::{
+    AceConfig, AceDescriptor, Aggregation, CellSpec, CutoffSmoothing,
+    Descriptor, MorsePairConfig, MorsePairDescriptor, Normalization,
+    SoapConfig, SoapDescriptor, SteinhardtConfig, SteinhardtDescriptor,
+    SystemView,
+};
+use rgsafemath_core::dot2;
+
+fn verify_second_order_duality(
+    desc: &dyn Descriptor,
+    sys: &SystemView<'_>,
+    u: &[f64],
+    v: &[f64],
+) -> Result<(), rgdesc_core::DescError> {
+    assert!(desc.supports_second_order());
+    let d = desc.dim_for_system(sys)?;
+    let n_dof = 3 * sys.n_moving();
+
+    let mut d2_uv = vec![0.0_f64; d];
+    let mut d2_vu = vec![0.0_f64; d];
+    desc.directional_second_derivative(sys, u, v, &mut d2_uv)?;
+    desc.directional_second_derivative(sys, v, u, &mut d2_vu)?;
+
+    // Exact Schwarz symmetry: D^2 Phi[u, v] == D^2 Phi[v, u]
+    for (&a, &b) in d2_uv.iter().zip(&d2_vu) {
+        assert!((a - b).abs() < 1e-13 * (1.0 + a.abs()));
+    }
+
+    // Exact adjoint duality: <u, (D_v J)^T w> == <w, D^2 Phi[u, v]>
+    let w: Vec<f64> = (0..d).map(|k| ((k as f64) * 0.61 + 0.3).cos()).collect();
+    let mut whv = vec![0.0_f64; n_dof];
+    desc.weighted_hessian_vec(sys, &w, v, &mut whv)?;
+
+    let lhs = dot2(u, &whv);
+    let rhs = dot2(&w, &d2_uv);
+    assert!((lhs - rhs).abs() < 1e-13 * (1.0 + rhs.abs()));
+    Ok(())
+}
+
+// 4-atom asymmetric cluster with mixed species (H, C, N, H)
+let positions = [
+    [0.00, 0.00, 0.00],
+    [1.34, 0.11, -0.07],
+    [-0.43, 1.39, 0.29],
+    [0.26, -0.54, 1.46],
+];
+let species = [6u32, 7, 1, 1];
+let sys = SystemView::new(&positions, Some(&species), CellSpec::Free, None)?;
+
+let u = [0.08, -0.05, 0.03, -0.04, 0.07, -0.02, 0.05, -0.01, 0.04, -0.09, -0.01, -0.05];
+let v = [-0.03, 0.06, -0.07, 0.06, -0.04, 0.05, -0.04, 0.07, -0.01, 0.01, -0.09, 0.03];
+
+let soap = SoapDescriptor::new(SoapConfig {
+    cutoff: 4.0,
+    max_radial: 5,
+    max_angular: 4,
+    species_vocab: vec![1, 6, 7],
+    aggregation: Aggregation::SystemMean,
+    normalization: Normalization::ContractiveL2,
+    ..Default::default()
+})?;
+let ace = AceDescriptor::new(AceConfig {
+    cutoff: 4.0,
+    max_radial: 3,
+    max_angular: 3,
+    species_vocab: vec![1, 6, 7],
+    aggregation: Aggregation::SystemMean,
+    ..Default::default()
+})?;
+let morse = MorsePairDescriptor::new(MorsePairConfig::default())?;
+let steinhardt = SteinhardtDescriptor::new(SteinhardtConfig {
+    cutoff: 3.5,
+    smoothing: CutoffSmoothing::PolynomialC2 { width: 0.5 },
+    l_values: vec![4, 6],
+    averaged_qbar: false,
+    aggregation: Aggregation::SystemMean,
+    ..Default::default()
+})?;
+
+for desc in [&soap as &dyn Descriptor, &ace, &morse, &steinhardt] {
+    verify_second_order_duality(desc, &sys, &u, &v)?;
+}
+#+end_src
+
+* Step 2: Pre-factor ~PullbackMetric~ with parameter-free OAS shrinkage
+
+Let \(\mathcal{H} = \operatorname{im}(Z) \subset \mathbb{R}^{3N_{\mathrm{mov}}}\)
+be the constrained horizontal subspace orthogonal to frozen coordinates, global
+center-of-mass translation, and optional rigid-group bond modes (\(Z^T Z = I_k\),
+polished by ~rgsafemath_core::mgs2_reorthogonalize~). By the Exact Isometric
+Graph Immersion Theorem, the augmented map
+
+\[
+  \tilde{\Phi}(x) = \begin{pmatrix} W^{1/2}\Phi(x) \\ \sqrt{\lambda}\, x \end{pmatrix}
+  \in \mathbb{R}^{D + 3N_{\mathrm{mov}}}
+\]
+
+is an exact isometric immersion of \((\mathcal{H}, G_\lambda)\) into flat
+Euclidean space whose induced pullback metric is identically
+\(G_\lambda = \tilde{J}_Z^T \tilde{J}_Z = J_Z^T W J_Z + \lambda I_k \succ 0\).
+
+Passing ~damping == 0.0~ computes \(\lambda > 0\) parameter-free via closed-form
+Oracle Approximating Shrinkage (~oas_shrinkage~). Pre-factoring once makes every
+subsequent geometric query cost only \(O(k^2)\) linear solves:
+
+#+begin_src rust
+use ndarray::Array1;
+use rgdesc_core::{
+    GramPrecision, PullbackConstraints, PullbackMetric,
+};
+
+let d = soap.dim_for_system(&sys)?;
+let weights = Array1::ones(d);
+let mut constraints = PullbackConstraints::unconstrained(3 * sys.n_moving());
+constraints.remove_translation = true;
+
+// Default: 106-bit compensated dot2 / Strassen-Winograd Gram + Ruiz-equilibrated Cholesky
+let metric = PullbackMetric::from_descriptor(
+    &soap,
+    &sys,
+    weights.view(),
+    &constraints,
+    0.0, // parameter-free closed-form OAS damping
+)?;
+
+println!(
+    "k = {}, eff_damping = {:.4e}, oas_rho = {:?}, tr(G) = {:.4e}",
+    metric.free_dim(),
+    metric.eff_damping(),
+    metric.oas_rho(),
+    metric.trace_gram(),
+);
+
+// Optional: Ozaki Scheme II certified modular Gram with outward-rounded error bounds
+let certified_metric = PullbackMetric::from_descriptor_with_precision(
+    &soap,
+    &sys,
+    weights.view(),
+    &constraints,
+    0.0,
+    GramPrecision::OzakiCertified,
+)?;
+assert!(certified_metric.gram_abs_bound().is_some());
+#+end_src
+
+Under OAS regularization (~damping == 0.0~), uniformly rescaling
+\(\Phi \mapsto \alpha \Phi\) leaves \(\rho_{\mathrm{OAS}}\), the Levi-Civita
+Christoffel contraction \(\Gamma(x)[u, v]\), geodesic retractions, and parallel
+transport strictly invariant.
+
+** Custom horizontal bases and unit-trace shrinkage (~from_descriptor_with_basis~)
+
+When a caller already maintains an orthonormal horizontal frame \(Z\) (for
+example, an \(\mathbb{R}^{3N}/SE(3)\) horizontal basis orthogonal to both
+translations and infinitesimal rigid rotations) or requires a dimensionless
+unit-trace metric \(\operatorname{tr}(\hat{G}) / k = 1\) invariant under global
+weight scaling \(W \mapsto \alpha W\), construct ~PullbackMetric~ via
+~from_descriptor_with_basis~ (or ~from_jacobian_with_basis~) with
+~unit_trace = true~:
+
+\[
+  \hat{G} = \frac{1 - \rho}{\bar{\mu}} J_Z^T W J_Z + \rho I_k
+          = J_Z^T W_{\mathrm{eff}} J_Z + \lambda_{\mathrm{eff}} I_k,
+  \qquad \bar{\mu} = \frac{\operatorname{tr}(J_Z^T W J_Z)}{k},
+  \qquad \frac{\operatorname{tr}(\hat{G})}{k} = 1.
+\]
+
+Because the rescaled weights \(W_{\mathrm{eff}} = \frac{1 - \rho}{\bar{\mu}} W\)
+and effective damping \(\lambda_{\mathrm{eff}} = \rho\) are stored directly on
+the metric, the exact isometric graph immersion
+\(\tilde{\Phi}(x) = (W_{\mathrm{eff}}^{1/2}\Phi(x), \sqrt{\lambda_{\mathrm{eff}}}\, x)\)
+is preserved identically across ~levi_civita_christoffel~, ~riemannian_hvp~,
+~second_fundamental_form~ (\(\tilde{J}_Z^T \widetilde{\mathrm{II}} \equiv 0\)),
+and all curvature diagnostics:
+
+#+begin_src rust
+// Reuse a caller-supplied orthonormal horizontal basis `z_basis` (k columns of length n_dof)
+let frozen = vec![false; 3 * sys.n_moving()];
+let unit_trace_metric = PullbackMetric::from_descriptor_with_basis(
+    &soap,
+    &sys,
+    weights.view(),
+    metric.z_basis().to_vec(),
+    frozen,
+    0.0,  // damping == 0.0 -> rho = rho_OAS
+    true, // unit_trace == true -> tr(G_hat) / k == 1
+    GramPrecision::AdaptiveCompensated,
+)?;
+let k = unit_trace_metric.free_dim();
+let g_hat = unit_trace_metric.gram_lambda();
+let mean_diag: f64 = (0..k).map(|i| g_hat[i * k + i]).sum::<f64>() / (k as f64);
+assert!((mean_diag - 1.0).abs() < 1e-13);
+#+end_src
+
+* Step 3: Exact second-order and curvature-adaptive geodesic retraction
+
+From tangential projection of the ambient Euclidean second derivative
+\(D^2 \tilde{\Phi}[v_H, v_H]\), the exact Levi-Civita Christoffel contraction
+satisfies \(G_\lambda \hat{\Gamma}(x)[u, v] = J_Z^T W\, D^2\Phi(x)[u_H, v_H]\),
+giving the exact second-order exponential-map retraction:
+
+\[
+  R_x^{(2)}(v) = x + v_H - \tfrac{1}{2}\Gamma(x)[v_H, v_H]
+    = \operatorname{Exp}_x(v_H) + O(\|v_H\|_{G_\lambda}^3).
+\]
+
+When a trial step \(v\) approaches a strongly curved region or chart fold
+(\(\kappa_N(x, v) \|v_H\|_{G_\lambda} > 1\) or large geodesic acceleration
+ratio \(\eta = \|\Gamma[v_H, v_H]\|_{G_\lambda} / \|v_H\|_{G_\lambda} > 2\)),
+a bare polynomial retraction can overshoot the local chart. Use
+~curvature_adaptive_geodesic_retraction~ to automatically compute the
+parameter-free geometric step scale
+
+\[
+  t_{\mathrm{eff}} = \min\!\left(1,\ \frac{1}{\kappa_N(x, v)\,\|v_H\|_{G_\lambda}},\ \frac{2}{\eta}\right) \in (0, 1],
+\]
+
+applying exact quadratic scaling
+\(\Delta x = t_{\mathrm{eff}} v_H - \tfrac{1}{2} t_{\mathrm{eff}}^2 \Gamma(x)[v_H, v_H]\)
+with zero extra second-derivative evaluations and zero ad-hoc magic constants:
+
+#+begin_src rust
+// 1. Direct exact second-order geodesic retraction
+let retr = metric.geodesic_retraction(&soap, &sys, &v)?;
+println!(
+    "Direct retraction: ||v||_G = {:.4e}, ||Gamma[v,v]||_G / ||v||_G = {:.4e}",
+    retr.velocity_metric_norm, retr.acceleration_ratio
+);
+
+// 2. Parameter-free curvature-adaptive geodesic retraction (bounds step by
+//    exact normal curvature radius 1 / kappa_N and geodesic acceleration ratio)
+let adaptive = metric.curvature_adaptive_geodesic_retraction(&soap, &sys, &v)?;
+let next_positions = &adaptive.retraction.retracted_positions;
+println!(
+    "Adaptive retraction: t_eff = {:.4}, clipped = {}, kappa_N = {:.4e}, r_curv = {:.4e}",
+    adaptive.step_scale, adaptive.clipped_by_curvature,
+    adaptive.kappa_normal, adaptive.curvature_radius
+);
+
+// 3. First-order Levi-Civita parallel transport of a previous direction u along v
+let transported_u = metric.parallel_transport(&soap, &sys, &v, &u)?;
+let _ = (next_positions, transported_u);
+#+end_src
+
+* Step 4: Gauss normal, sectional, Ricci, and scalar curvature diagnostics
+
+Because \(\tilde{\Phi}\) is an exact isometric immersion into flat
+\(\mathbb{R}^{D + 3N_{\mathrm{mov}}}\), the normal component of
+\(D^2 \tilde{\Phi}[u_H, v_H]\) is the exact Gauss second fundamental form:
+
+\[
+  \widetilde{\mathrm{II}}(u, v) =
+  \begin{pmatrix}
+    W^{1/2}\big(D^2\Phi(x)[u_H, v_H] - J(x)\Gamma(x)[u_H, v_H]\big) \\
+    -\sqrt{\lambda}\,\Gamma(x)[u_H, v_H]
+  \end{pmatrix},
+  \qquad
+  \tilde{J}_Z^T \widetilde{\mathrm{II}}(u, v) \equiv 0.
+\]
+
+Let \(\{e_1, \dots, e_k\}\) be a \(G_\lambda\)-orthonormal horizontal frame
+(formed directly from the pre-computed Cholesky factor of \(G_\lambda\)) and let
+\(H = \sum_{a=1}^k \widetilde{\mathrm{II}}(e_a, e_a)\) denote the ambient mean
+curvature vector. Every extrinsic and intrinsic curvature invariant follows
+directly from the Gauss equation without differentiating Christoffel symbols:
+
+- *Normal / chart-fold curvature* (~normal_curvature~):
+  \[
+    \kappa_N(x, v) = \frac{\|\widetilde{\mathrm{II}}(v, v)\|_2}{\|v_H\|_{G_\lambda}^2},
+    \qquad
+    r_{\mathrm{curv}}(x, v) = \frac{1}{\kappa_N(x, v)}.
+  \]
+- *Intrinsic sectional curvature* (~sectional_curvature~):
+  \[
+    R(u, v, v, u) = \langle \widetilde{\mathrm{II}}(u, u), \widetilde{\mathrm{II}}(v, v) \rangle -
+      \|\widetilde{\mathrm{II}}(u, v)\|_2^2,
+    \qquad
+    K(u, v) = \frac{R(u, v, v, u)}{\|u_H\|_{G_\lambda}^2 \|v_H\|_{G_\lambda}^2 - \langle u_H, v_H \rangle_{G_\lambda}^2}.
+  \]
+- *Intrinsic Ricci curvature* (~ricci_curvature~):
+  \[
+    \operatorname{Ric}(v, v) = \sum_{a=1}^k R(v, e_a, e_a, v)
+      = \langle \widetilde{\mathrm{II}}(v, v), H \rangle -
+        \sum_{a=1}^k \|\widetilde{\mathrm{II}}(v, e_a)\|_2^2.
+  \]
+- *Intrinsic scalar curvature* (~scalar_curvature~):
+  \[
+    S = \operatorname{tr}_{G_\lambda}(\operatorname{Ric})
+      = \sum_{a \ne b} K(e_a, e_b)
+      = \|H\|_2^2 - \sum_{a, b = 1}^k \|\widetilde{\mathrm{II}}(e_a, e_b)\|_2^2.
+  \]
+
+All sums are accumulated in 106-bit ~rgsafemath_core::Sum2~ accumulators so
+flat and developable charts cancel cleanly to zero, and every invariant is
+strictly invariant under rigid \(E(3)\) motions and 2-plane basis changes:
+
+#+begin_src rust
+// Directional normal / chart-fold curvature along v
+let nc = metric.normal_curvature(&soap, &sys, &v)?;
+let orth_res = metric.tangent_projection_residual(&nc.second_fundamental_form)?;
+assert!(orth_res.iter().all(|r| r.abs() < 1e-12));
+
+// Exact Gauss sectional curvature K(u, v) of the 2-plane span(u_H, v_H)
+let sc = metric.sectional_curvature(&soap, &sys, &u, &v)?;
+
+// Exact Gauss Ricci curvature report along v and scalar curvature report of (H, G_lambda)
+// (built internally over metric.metric_orthonormal_basis())
+let ric = metric.ricci_curvature(&soap, &sys, &v)?;
+let scal = metric.scalar_curvature(&soap, &sys)?;
+
+println!(
+    "kappa_N = {:.4e} (r_curv = {:.4e}), K(u,v) = {:.4e}, ric(v) = {:.4e}, S = {:.4e} (mean K = {:.4e})",
+    nc.kappa_normal,
+    nc.curvature_radius,
+    sc.sectional_curvature,
+    ric.normalized_ricci,
+    scal.scalar_curvature,
+    scal.mean_sectional_curvature,
+);
+#+end_src
+
+** Detecting chart folding in ~landfold~ and ~rgsaddle~
+
+Descriptor charts can pinch or fold near symmetric rearrangements, dissociation
+limits, or insufficient radial/angular resolution:
+
+- In *~rgsaddle~* (descriptor-space NEB, geodesic interpolation, and IRC), a
+  rapid rise in \(\kappa_N(x, \tau)\) along the band tangent \(\tau\) signals
+  that the immersion is bending sharply normal to the tangent space (shrinking
+  \(r_{\mathrm{curv}} = 1 / \kappa_N\)). Switching to
+  ~curvature_adaptive_geodesic_retraction~ keeps every band update inside the
+  valid chart radius.
+- In *~landfold~* (conformational basin charting), evaluating
+  ~sectional_curvature~, ~ricci_curvature~, and ~scalar_curvature~ across
+  representative basin samples flags regions of large negative or rapidly
+  oscillating intrinsic curvature where the chosen descriptor basis loses
+  injectivity and should be enriched (higher \(n_{\max}, l_{\max}\), species
+  resolution, or combined ACE/SOAP channels).
+
+* Step 5: Truncated-Newton optimization with ~riemannian_newton_cg~
+
+For a scalar potential energy surface \(E(x)\) with Euclidean gradient
+\(\nabla E(x)\) and matrix-free Euclidean Hessian-vector product
+\(d \mapsto H_E d\), the exact Riemannian Hessian-vector product on
+\((\mathcal{H}, G_\lambda)\) is:
+
+\[
+  g_R = Z G_\lambda^{-1} Z^T \nabla E(x),
+  \qquad
+  \operatorname{Hess}_{G_\lambda} E(x)[d_H]
+    = Z G_\lambda^{-1} Z^T \big(H_E d_H - (D_{d_H} J)^T W J g_R\big),
+\]
+
+evaluated matrix-free via a single ~weighted_hessian_vec~ call per CG
+iteration. ~riemannian_newton_cg~ runs Steihaug-Toint truncated Conjugate
+Gradient in the exact \(G_\lambda\)-inner product to solve
+\(\operatorname{Hess}_{G_\lambda} E(x)[s] = -g_R\) with zero magic constants
+(maximum iterations \(\max(k, 1)\), Eisenstat-Walker forcing tolerance
+\(\tau = \|g_R\|_G \max(\min(0.5, \|g_R\|_G^{1/2}), 2\sqrt{u})\)):
+
+- When the Riemannian Hessian is locally positive definite, CG converges
+  superlinearly to the intrinsic Newton direction ~cg.direction~ (matching
+  quadratic convergence on curved descriptor charts).
+- When CG encounters a non-positive curvature direction
+  \(\langle p, \operatorname{Hess}_{G_\lambda} E(x)[p] \rangle_{G_\lambda} \le 2 u \|p\|_{G_\lambda}^2\),
+  it stops immediately, sets ~cg.hit_negative_curvature = true~, and returns
+  ~cg.negative_curvature_direction~ -- enabling saddle-escape steps in ~rgmin~
+  and minimum-mode dimer/Lanczos seeding in ~rgsaddle~ without ever factoring a
+  dense \(3N \times 3N\) Hessian:
+
+#+begin_src rust
+// Harmonic test PES E(x) = 0.5 * sum_i k_i * (x_i - x0_i)^2 (replace with rgpot / MLIP HVP)
+let n_dof = 3 * sys.n_moving();
+let euc_grad: Vec<f64> = (0..n_dof).map(|i| 0.25 * ((i as f64) * 0.4).sin()).collect();
+let euc_hvp = |dir: &[f64]| -> Result<Vec<f64>, rgdesc_core::DescError> {
+    Ok(dir.iter().enumerate().map(|(i, &di)| (1.0 + 0.1 * (i as f64)) * di).collect())
+};
+
+let cg = metric.riemannian_newton_cg(&soap, &sys, &euc_grad, euc_hvp)?;
+let step_result = metric.curvature_adaptive_geodesic_retraction(&soap, &sys, &cg.direction)?;
+
+println!(
+    "Riemannian Newton-CG: iters = {}, converged = {}, neg_curv = {}, model_red = {:.4e}, t_eff = {:.4}, ||step||_G = {:.4e}",
+    cg.iterations,
+    cg.converged,
+    cg.hit_negative_curvature,
+    cg.model_reduction,
+    step_result.step_scale,
+    step_result.retraction.velocity_metric_norm,
+);
+#+end_src
+
+** Optional ~eindir~ and ~readcon~ feature bridges
+
+Enable the optional ~eindir~ and/or ~readcon~ Cargo features on ~rgdesc-core~ to
+couple ~eindir_core::DifferentiableObjective~ objectives directly with
+~PullbackMetric~ or evaluate descriptors directly on ~readcon_core::types::ConFrame~
+structures:
+
+#+begin_src toml
+[dependencies]
+rgdesc-core = { version = "0.2", features = ["eindir", "readcon"] }
+#+end_src
+
+#+begin_src rust
+// Requires --features eindir
+use eindir_core::Rosenbrock;
+use rgdesc_core::{
+    CellSpec, MorsePairConfig, MorsePairDescriptor, PullbackConstraints, PullbackObjective,
+};
+
+let rosen = Rosenbrock::<9>::new();
+let morse = MorsePairDescriptor::new(MorsePairConfig::default())?;
+let moving_mask = vec![true, true, false]; // fix atom 2; 6 moving DOFs remain
+let constraints = PullbackConstraints::unconstrained(6);
+
+let bridge = PullbackObjective::new(
+    &rosen,
+    &morse,
+    None,
+    CellSpec::Free,
+    Some(moving_mask),
+    constraints,
+    0.0, // parameter-free OAS shrinkage
+)?;
+let x0 = [0.1, 0.2, 0.3, 1.3, 0.4, 0.2, -0.4, 1.1, 0.5];
+let step = bridge.curvature_adaptive_descent_step(&x0, 1e-3)?;
+println!(
+    "E: {:.4e} -> {:.4e}, ||g_R||_G = {:.4e}, t_eff = {:.4}",
+    step.evaluation.value,
+    step.next_value,
+    step.evaluation.riemannian_grad_norm,
+    step.retraction.step_scale,
+);
+#+end_src
+
+#+begin_src rust
+// Requires --features readcon
+use readcon_core::types::ConFrame;
+use rgdesc_core::{
+    eval_con_frame, eval_con_frame_with_jacobian, system_from_con_frame,
+    MorsePairConfig, MorsePairDescriptor,
+};
+
+let mut builder = ConFrame::builder([10.0, 10.0, 10.0], [90.0, 90.0, 90.0]);
+builder
+    .add_atom("C", 1.0, 1.0, 1.0, [false, false, false], 0, 12.011)
+    .add_atom("N", 2.15, 1.12, 0.95, [false, false, false], 1, 14.007)
+    .add_atom("H", 0.55, 2.02, 1.18, [true, true, true], 2, 1.008);
+let frame = builder.build().unwrap();
+
+let owned = system_from_con_frame(&frame)?;
+let morse = MorsePairDescriptor::new(MorsePairConfig::default())?;
+let vals = eval_con_frame(&morse, &frame)?;
+let (_vals_j, jac) = eval_con_frame_with_jacobian(&morse, &frame)?;
+assert_eq!(jac.ncols(), 3 * owned.as_view()?.n_moving());
+#+end_src
+
+* Polyglot equivalents: C++20, Fortran 2008, and Python
+
+** C++20 (~include/rgdesc.hpp~)
+
+~rgdesc::Plan~ and ~rgdesc::PullbackMetric~ provide move-only RAII wrappers over
+the stable C11 ABI (~include/rgdesc.h~):
+
+#+begin_src cpp
+#include <array>
+#include <iostream>
+#include "rgdesc.hpp"
+
+int main() {
+    const std::array<uint32_t, 3> vocab{1u, 6u, 7u};
+    rgdesc_soap_config_t cfg = rgdesc_soap_config_default();
+    cfg.cutoff = 4.0;
+    cfg.max_radial = 5u;
+    cfg.max_angular = 4u;
+    cfg.species_vocab = vocab.data();
+    cfg.n_species = vocab.size();
+    cfg.aggregation = RGDESC_AGG_SYSTEM_MEAN;
+    cfg.normalization = RGDESC_NORM_CONTRACTIVE_L2;
+
+    auto plan = rgdesc::Plan::soap(cfg);
+    const std::array<double, 12> pos{
+        0.00, 0.00, 0.00,
+        1.34, 0.11, -0.07,
+       -0.43, 1.39, 0.29,
+        0.26, -0.54, 1.46,
+    };
+    const std::array<uint32_t, 4> species{6u, 7u, 1u, 1u};
+    const auto sys = rgdesc::SystemView::free(pos, species);
+
+    // Parameter-free OAS pullback metric (damping = 0.0, remove_translation = true)
+    auto metric = rgdesc::PullbackMetric::create(plan, sys, {}, {}, true, 0.0);
+
+    const std::array<double, 12> u{0.08,-0.05,0.03,-0.04,0.07,-0.02,0.05,-0.01,0.04,-0.09,-0.01,-0.05};
+    const std::array<double, 12> v{-0.03,0.06,-0.07,0.06,-0.04,0.05,-0.04,0.07,-0.01,0.01,-0.09,0.03};
+
+    const auto d2 = plan.directional_second_derivative(sys, u, v);
+    const auto retr = metric.geodesic_retract(plan, sys, v);
+    const auto nc = metric.normal_curvature(plan, sys, v);
+    const auto sc = metric.sectional_curvature(plan, sys, u, v);
+
+    std::cout << "d2[0]=" << d2[0]
+              << " kappa_N=" << nc.kappa_normal
+              << " K(u,v)=" << sc.sectional_curvature
+              << " accel_ratio=" << retr.acceleration_ratio << '\n';
+    return 0;
+}
+#+end_src
+
+** Fortran 2008 (~fortran/src/rgdesc.f90~)
+
+The Fortran 2008 bindings expose ~rgdesc_plan~ and ~rgdesc_pullback_metric~
+with deterministic ~final~ cleanup and zero-copy ~(3, n_atoms)~ coordinate
+storage:
+
+#+begin_src fortran
+program riemannian_soap_demo
+  use, intrinsic :: iso_c_binding, only: c_double, c_int, c_int32_t, c_loc, c_size_t
+  use rgdesc
+  implicit none
+
+  type(rgdesc_soap_config_t) :: cfg
+  type(rgdesc_plan) :: plan
+  type(rgdesc_pullback_metric) :: metric
+  real(c_double), target :: pos(3, 4)
+  integer(c_int32_t), target :: species(4)
+  integer(c_int32_t), target :: vocab(3)
+  real(c_double) :: u(12), v(12)
+  real(c_double), allocatable :: d2(:), step(:)
+  real(c_double) :: kappa_n, r_curv, accel, k_sec, r_uvvu, area_sq
+  integer(c_int) :: st
+
+  pos(:, 1) = [0.00_c_double,  0.00_c_double,  0.00_c_double]
+  pos(:, 2) = [1.34_c_double,  0.11_c_double, -0.07_c_double]
+  pos(:, 3) = [-0.43_c_double, 1.39_c_double,  0.29_c_double]
+  pos(:, 4) = [0.26_c_double, -0.54_c_double,  1.46_c_double]
+  species = [6_c_int32_t, 7_c_int32_t, 1_c_int32_t, 1_c_int32_t]
+  vocab   = [1_c_int32_t, 6_c_int32_t, 7_c_int32_t]
+
+  u = [0.08_c_double, -0.05_c_double,  0.03_c_double, -0.04_c_double, &
+       0.07_c_double, -0.02_c_double,  0.05_c_double, -0.01_c_double, &
+       0.04_c_double, -0.09_c_double, -0.01_c_double, -0.05_c_double]
+  v = [-0.03_c_double,  0.06_c_double, -0.07_c_double,  0.06_c_double, &
+       -0.04_c_double,  0.05_c_double, -0.04_c_double,  0.07_c_double, &
+       -0.01_c_double,  0.01_c_double, -0.09_c_double,  0.03_c_double]
+
+  cfg = rgdesc_soap_config_t()
+  cfg%cutoff = 4.0_c_double
+  cfg%max_radial = 5_c_int32_t
+  cfg%max_angular = 4_c_int32_t
+  cfg%species_vocab = c_loc(vocab(1))
+  cfg%n_species = 3_c_size_t
+  cfg%aggregation = RGDESC_AGG_SYSTEM_MEAN
+  cfg%normalization = RGDESC_NORM_CONTRACTIVE_L2
+  call plan%init_soap(cfg, st)
+  if (st /= RGDESC_OK) error stop "plan%init_soap failed"
+  if (.not. plan%supports_second_order()) error stop "expected 2nd-order AD"
+
+  call plan%directional_second_derivative(pos, u, v, d2, st, atomic_numbers=species)
+  if (st /= RGDESC_OK) error stop "directional_second_derivative failed"
+  call metric%init(plan, pos, st, atomic_numbers=species, remove_translation=.true., damping=0.0_c_double)
+  if (st /= RGDESC_OK) error stop "metric%init failed"
+  call metric%geodesic_retract(plan, pos, v, step, kappa_n, accel, st, atomic_numbers=species)
+  if (st /= RGDESC_OK) error stop "metric%geodesic_retract failed"
+  call metric%normal_curvature(plan, pos, v, kappa_n, r_curv, accel, st, atomic_numbers=species)
+  if (st /= RGDESC_OK) error stop "metric%normal_curvature failed"
+  call metric%sectional_curvature(plan, pos, u, v, k_sec, r_uvvu, area_sq, st, atomic_numbers=species)
+  if (st /= RGDESC_OK) error stop "metric%sectional_curvature failed"
+
+  print '(A,ES13.5,A,ES13.5)', "kappa_N = ", kappa_n, ", K(u,v) = ", k_sec
+  ! metric and plan finalize deterministically on scope exit
+end program riemannian_soap_demo
+#+end_src
+
+** Python (~rgdesc~)
+
+The Python API releases the GIL around every second-order and geometric query
+and returns standard NumPy ~float64~ arrays:
+
+#+begin_src python
+import numpy as np
+import rgdesc
+
+positions = np.array(
+    [
+        [0.00, 0.00, 0.00],
+        [1.34, 0.11, -0.07],
+        [-0.43, 1.39, 0.29],
+        [0.26, -0.54, 1.46],
+    ],
+    dtype=np.float64,
+)
+species = np.array([6, 7, 1, 1], dtype=np.uint32)
+u = np.array([0.08, -0.05, 0.03, -0.04, 0.07, -0.02, 0.05, -0.01, 0.04, -0.09, -0.01, -0.05])
+v = np.array([-0.03, 0.06, -0.07, 0.06, -0.04, 0.05, -0.04, 0.07, -0.01, 0.01, -0.09, 0.03])
+
+plan = rgdesc.Plan.soap(
+    cutoff=4.0,
+    n_max=5,
+    l_max=4,
+    species=[1, 6, 7],
+    pooling="system_mean",
+    normalize="contractive_l2",
+)
+assert plan.supports_second_order()
+
+# Matrix-free second-order derivatives
+d2 = plan.directional_second_derivative(positions, u, v, atomic_numbers=species)
+whv = plan.weighted_hessian_vec(positions, np.ones_like(d2), v, atomic_numbers=species)
+
+# Pre-factored OAS PullbackMetric (damping=0.0 selects parameter-free OAS)
+metric = plan.pullback_metric(
+    positions,
+    atomic_numbers=species,
+    remove_translation=True,
+    damping=0.0,
+    certified_gram=True,
+)
+retr = metric.geodesic_retraction(v)
+nc = metric.normal_curvature(v)
+sc = metric.sectional_curvature(u, v)
+
+# Exact matrix-free Riemannian Hessian-vector product
+euc_grad = np.linspace(-0.1, 0.1, 12)
+euc_hvp = 1.5 * v
+rhvp = metric.riemannian_hvp(euc_grad, euc_hvp, v)
+
+print(
+    f"k={metric.free_dim}, oas_rho={metric.oas_rho:.4f}, "
+    f"kappa_N={nc['kappa_normal']:.4e}, K(u,v)={sc['sectional_curvature']:.4e}"
+)
+#+end_src
+
+* Next steps
+
+- See @@rst::doc:`../explanation/architecture_and_math`@@ for the full
+  derivation of the Exact Isometric Graph Immersion Theorem, dual 1-jet
+  solid-harmonic recurrences, and ~rgsafemath~ 0.6.0 certified numerics.
+- See @@rst::doc:`../howto/descriptor_space_neb_and_pullback`@@ for integrating
+  ~PullbackMetric~ into descriptor-space NEB and rigid-group constrained
+  workflows.
+- See @@rst::doc:`../reference/descriptors`@@ and @@rst::doc:`../reference/c_abi`@@
+  for the complete Rust, C ABI v1.0, C++20, and Fortran symbol reference.

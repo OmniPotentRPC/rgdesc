@@ -15,13 +15,13 @@ use rgdesc_conf::{
 use rgdesc_core::{
     AceConfig, AceDescriptor, Aggregation, AutoScaleParams, CellSpec, CutoffSmoothing, DescError,
     Descriptor, InverseDistanceConfig, InverseDistanceDescriptor, MorsePairConfig,
-    MorsePairDescriptor, Normalization, PullbackConfig, PullbackConstraints, RadialBasisKind,
-    SoapConfig, SoapDescriptor, SteinhardtConfig, SteinhardtDescriptor, SystemView,
-    regularized_pullback, select_active_atoms,
+    MorsePairDescriptor, Normalization, PullbackConfig, PullbackConstraints, PullbackMetric,
+    RadialBasisKind, SoapConfig, SoapDescriptor, SteinhardtConfig, SteinhardtDescriptor,
+    SystemView, regularized_pullback, select_active_atoms,
 };
 use std::any::Any;
 use std::cell::RefCell;
-use std::ffi::{CString, c_char, c_void};
+use std::ffi::{CString, c_char, c_int, c_void};
 use std::panic::AssertUnwindSafe;
 
 /// Major ABI version matching `RGDESC_ABI_MAJOR` in `include/rgdesc_version.h`.
@@ -188,6 +188,11 @@ pub struct DLManagedTensor {
 /// Opaque precomputed descriptor plan handle.
 pub struct rgdesc_plan_t {
     inner: Box<dyn Descriptor>,
+}
+
+/// Opaque pre-factored constrained Riemannian pullback metric handle.
+pub struct rgdesc_pullback_metric_t {
+    inner: PullbackMetric,
 }
 
 type FfiResult<T> = Result<T, (rgdesc_status_t, String)>;
@@ -515,6 +520,35 @@ fn borrow_plan<'a>(plan: *const rgdesc_plan_t) -> FfiResult<&'a rgdesc_plan_t> {
         return Err((rgdesc_status_t::RGDESC_ERR_NULL, "plan is NULL".into()));
     }
     Ok(unsafe { &*plan })
+}
+
+fn borrow_metric<'a>(
+    metric: *const rgdesc_pullback_metric_t,
+) -> FfiResult<&'a rgdesc_pullback_metric_t> {
+    if metric.is_null() {
+        return Err((rgdesc_status_t::RGDESC_ERR_NULL, "metric is NULL".into()));
+    }
+    Ok(unsafe { &*metric })
+}
+
+fn read_f64_slice<'a>(ptr: *const f64, len: usize, name: &str) -> FfiResult<&'a [f64]> {
+    if len == 0 {
+        return Ok(&[]);
+    }
+    if ptr.is_null() {
+        return Err((rgdesc_status_t::RGDESC_ERR_NULL, format!("{name} is NULL")));
+    }
+    Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
+}
+
+fn read_f64_slice_mut<'a>(ptr: *mut f64, len: usize, name: &str) -> FfiResult<&'a mut [f64]> {
+    if len == 0 {
+        return Ok(&mut []);
+    }
+    if ptr.is_null() {
+        return Err((rgdesc_status_t::RGDESC_ERR_NULL, format!("{name} is NULL")));
+    }
+    Ok(unsafe { std::slice::from_raw_parts_mut(ptr, len) })
 }
 
 struct OwnedDlpackContext {
@@ -1419,6 +1453,835 @@ pub extern "C" fn rgdesc_eval_dlpack(
     })
 }
 
+/// Return 1 if `plan` implements exact analytic second-order derivatives, 0 otherwise.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_supports_second_order(plan: *const rgdesc_plan_t) -> c_int {
+    std::panic::catch_unwind(AssertUnwindSafe(|| {
+        if plan.is_null() {
+            return 0;
+        }
+        let p = unsafe { &*plan };
+        c_int::from(p.inner.supports_second_order())
+    }))
+    .unwrap_or_default()
+}
+
+/// Evaluate the exact analytic second directional derivative `out = D^2 p(x)[u, v]`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_directional_second_derivative(
+    plan: *const rgdesc_plan_t,
+    sys: *const rgdesc_system_t,
+    u: *const f64,
+    v: *const f64,
+    n_dof: usize,
+    out: *mut f64,
+    out_len: usize,
+) -> rgdesc_status_t {
+    ffi_guard(|| {
+        let p = borrow_plan(plan)?;
+        let bufs = OwnedSystemBuffers::from_raw(sys)?;
+        let view = bufs.as_view()?;
+        let d = p.inner.dim_for_system(&view).map_err(map_core_error)?;
+        let expected_dof = view.n_moving().checked_mul(3).ok_or_else(|| {
+            (
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                "3 * n_moving overflows usize".into(),
+            )
+        })?;
+        if n_dof != expected_dof {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                format!("n_dof mismatch: expected {expected_dof}, got {n_dof}"),
+            ));
+        }
+        if out_len != d {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                format!("out_len mismatch: expected {d}, got {out_len}"),
+            ));
+        }
+        let u_slice = read_f64_slice(u, n_dof, "u")?;
+        let v_slice = read_f64_slice(v, n_dof, "v")?;
+        let out_slice = read_f64_slice_mut(out, d, "out")?;
+
+        p.inner
+            .directional_second_derivative(&view, u_slice, v_slice, out_slice)
+            .map_err(map_core_error)
+    })
+}
+
+/// Evaluate the exact analytic weighted Hessian-vector product `out = (D_v J(x))^T w`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_weighted_hessian_vec(
+    plan: *const rgdesc_plan_t,
+    sys: *const rgdesc_system_t,
+    w: *const f64,
+    w_len: usize,
+    v: *const f64,
+    n_dof: usize,
+    out: *mut f64,
+    out_len: usize,
+) -> rgdesc_status_t {
+    ffi_guard(|| {
+        let p = borrow_plan(plan)?;
+        let bufs = OwnedSystemBuffers::from_raw(sys)?;
+        let view = bufs.as_view()?;
+        let d = p.inner.dim_for_system(&view).map_err(map_core_error)?;
+        let expected_dof = view.n_moving().checked_mul(3).ok_or_else(|| {
+            (
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                "3 * n_moving overflows usize".into(),
+            )
+        })?;
+        if w_len != d {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                format!("w_len mismatch: expected {d}, got {w_len}"),
+            ));
+        }
+        if n_dof != expected_dof {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                format!("n_dof mismatch: expected {expected_dof}, got {n_dof}"),
+            ));
+        }
+        if out_len != expected_dof {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                format!("out_len mismatch: expected {expected_dof}, got {out_len}"),
+            ));
+        }
+        let w_slice = read_f64_slice(w, d, "w")?;
+        let v_slice = read_f64_slice(v, expected_dof, "v")?;
+        let out_slice = read_f64_slice_mut(out, expected_dof, "out")?;
+
+        p.inner
+            .weighted_hessian_vec(&view, w_slice, v_slice, out_slice)
+            .map_err(map_core_error)
+    })
+}
+
+/// Pre-factor the constrained Riemannian pullback metric `G_lambda = J_Z^T W J_Z + lambda I_k`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_create(
+    plan: *const rgdesc_plan_t,
+    sys: *const rgdesc_system_t,
+    weights: *const f64,
+    weights_len: usize,
+    frozen_mask: *const u8,
+    n_dof: usize,
+    remove_translation: u8,
+    damping: f64,
+    status_out: *mut rgdesc_status_t,
+) -> *mut rgdesc_pullback_metric_t {
+    clear_last_error();
+    let result = std::panic::catch_unwind(AssertUnwindSafe(
+        || -> FfiResult<*mut rgdesc_pullback_metric_t> {
+            let p = borrow_plan(plan)?;
+            let bufs = OwnedSystemBuffers::from_raw(sys)?;
+            let view = bufs.as_view()?;
+            let d = p.inner.dim_for_system(&view).map_err(map_core_error)?;
+            let expected_dof = view.n_moving().checked_mul(3).ok_or_else(|| {
+                (
+                    rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                    "3 * n_moving overflows usize".into(),
+                )
+            })?;
+
+            let weights_owned: Vec<f64> = if weights.is_null() {
+                if weights_len != 0 && weights_len != d {
+                    return Err((
+                        rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                        format!(
+                            "weights_len mismatch with NULL weights: expected 0 or {d}, got {weights_len}"
+                        ),
+                    ));
+                }
+                vec![1.0; d]
+            } else {
+                if weights_len != d {
+                    return Err((
+                        rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                        format!("weights_len mismatch: expected {d}, got {weights_len}"),
+                    ));
+                }
+                if d == 0 {
+                    Vec::new()
+                } else {
+                    unsafe { std::slice::from_raw_parts(weights, d) }.to_vec()
+                }
+            };
+
+            let frozen_coordinates: Vec<bool> = if frozen_mask.is_null() {
+                if n_dof != 0 && n_dof != expected_dof {
+                    return Err((
+                        rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                        format!(
+                            "n_dof mismatch with NULL frozen_mask: expected 0 or {expected_dof}, got {n_dof}"
+                        ),
+                    ));
+                }
+                vec![false; expected_dof]
+            } else {
+                if n_dof != expected_dof {
+                    return Err((
+                        rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                        format!("n_dof mismatch: expected {expected_dof}, got {n_dof}"),
+                    ));
+                }
+                if expected_dof == 0 {
+                    Vec::new()
+                } else {
+                    unsafe { std::slice::from_raw_parts(frozen_mask, expected_dof) }
+                        .iter()
+                        .map(|&b| b != 0)
+                        .collect()
+                }
+            };
+
+            let constraints = PullbackConstraints {
+                frozen_coordinates,
+                rigid_group_labels: Vec::new(),
+                remove_translation: remove_translation != 0,
+            };
+
+            let metric = PullbackMetric::from_descriptor(
+                p.inner.as_ref(),
+                &view,
+                ArrayView1::from(weights_owned.as_slice()),
+                &constraints,
+                damping,
+            )
+            .map_err(map_core_error)?;
+
+            Ok(Box::into_raw(Box::new(rgdesc_pullback_metric_t {
+                inner: metric,
+            })))
+        },
+    ));
+
+    match result {
+        Ok(Ok(ptr)) => {
+            if !status_out.is_null() {
+                unsafe {
+                    *status_out = rgdesc_status_t::RGDESC_OK;
+                }
+            }
+            ptr
+        }
+        Ok(Err((code, msg))) => {
+            set_last_error(&msg);
+            if !status_out.is_null() {
+                unsafe {
+                    *status_out = code;
+                }
+            }
+            std::ptr::null_mut()
+        }
+        Err(payload) => {
+            let msg = panic_payload_to_string(payload);
+            set_last_error(&format!("panic across FFI boundary: {msg}"));
+            if !status_out.is_null() {
+                unsafe {
+                    *status_out = rgdesc_status_t::RGDESC_ERR_PANIC;
+                }
+            }
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Destroy a pullback metric handle (`NULL` is a safe no-op).
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_free(metric: *mut rgdesc_pullback_metric_t) {
+    let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        if !metric.is_null() {
+            drop(unsafe { Box::from_raw(metric) });
+        }
+    }));
+}
+
+/// Return effective Tikhonov damping `lambda > 0` (`0.0` if `metric == NULL`).
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_eff_damping(
+    metric: *const rgdesc_pullback_metric_t,
+) -> f64 {
+    std::panic::catch_unwind(AssertUnwindSafe(|| {
+        if metric.is_null() {
+            return 0.0;
+        }
+        unsafe { &*metric }.inner.eff_damping()
+    }))
+    .unwrap_or(0.0)
+}
+
+/// Return closed-form OAS shrinkage coefficient (`NaN` if explicit damping or `metric == NULL`).
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_oas_rho(
+    metric: *const rgdesc_pullback_metric_t,
+) -> f64 {
+    std::panic::catch_unwind(AssertUnwindSafe(|| {
+        if metric.is_null() {
+            return f64::NAN;
+        }
+        unsafe { &*metric }.inner.oas_rho().unwrap_or(f64::NAN)
+    }))
+    .unwrap_or(f64::NAN)
+}
+
+/// Return unregularized weighted Gram trace `tr(J_Z^T W J_Z)` (`0.0` if `metric == NULL`).
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_trace_gram(
+    metric: *const rgdesc_pullback_metric_t,
+) -> f64 {
+    std::panic::catch_unwind(AssertUnwindSafe(|| {
+        if metric.is_null() {
+            return 0.0;
+        }
+        unsafe { &*metric }.inner.trace_gram()
+    }))
+    .unwrap_or(0.0)
+}
+
+/// Return constrained horizontal subspace dimension `k = dim(H)` (`0` if `metric == NULL`).
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_free_dim(
+    metric: *const rgdesc_pullback_metric_t,
+) -> usize {
+    std::panic::catch_unwind(AssertUnwindSafe(|| {
+        if metric.is_null() {
+            return 0;
+        }
+        unsafe { &*metric }.inner.free_dim()
+    }))
+    .unwrap_or(0)
+}
+
+/// Return ambient moving Cartesian DOF count `n_dof = 3 * n_moving` (`0` if `metric == NULL`).
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_n_dof(
+    metric: *const rgdesc_pullback_metric_t,
+) -> usize {
+    std::panic::catch_unwind(AssertUnwindSafe(|| {
+        if metric.is_null() {
+            return 0;
+        }
+        unsafe { &*metric }.inner.n_dof()
+    }))
+    .unwrap_or(0)
+}
+
+/// Compute exact pullback metric inner product `<u_H, v_H>_{G_lambda}`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_inner(
+    metric: *const rgdesc_pullback_metric_t,
+    u: *const f64,
+    v: *const f64,
+    n_dof: usize,
+    inner_out: *mut f64,
+) -> rgdesc_status_t {
+    ffi_guard(|| {
+        let m = borrow_metric(metric)?;
+        if inner_out.is_null() {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_NULL,
+                "inner_out is NULL".into(),
+            ));
+        }
+        let expected_dof = m.inner.n_dof();
+        if n_dof != expected_dof {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                format!("n_dof mismatch: expected {expected_dof}, got {n_dof}"),
+            ));
+        }
+        let u_slice = read_f64_slice(u, n_dof, "u")?;
+        let v_slice = read_f64_slice(v, n_dof, "v")?;
+        let val = m.inner.metric_inner(u_slice, v_slice).map_err(map_core_error)?;
+        unsafe {
+            *inner_out = val;
+        }
+        Ok(())
+    })
+}
+
+/// Compute overflow-safe pullback metric norm `||v_H||_{G_lambda}`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_norm(
+    metric: *const rgdesc_pullback_metric_t,
+    v: *const f64,
+    n_dof: usize,
+    norm_out: *mut f64,
+) -> rgdesc_status_t {
+    ffi_guard(|| {
+        let m = borrow_metric(metric)?;
+        if norm_out.is_null() {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_NULL,
+                "norm_out is NULL".into(),
+            ));
+        }
+        let expected_dof = m.inner.n_dof();
+        if n_dof != expected_dof {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                format!("n_dof mismatch: expected {expected_dof}, got {n_dof}"),
+            ));
+        }
+        let v_slice = read_f64_slice(v, n_dof, "v")?;
+        let val = m.inner.metric_norm(v_slice).map_err(map_core_error)?;
+        unsafe {
+            *norm_out = val;
+        }
+        Ok(())
+    })
+}
+
+/// Compute constrained Riemannian gradient `g_R = Z G_lambda^{-1} Z^T euc_grad`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_riemannian_gradient(
+    metric: *const rgdesc_pullback_metric_t,
+    euc_grad: *const f64,
+    n_dof: usize,
+    rgrad_out: *mut f64,
+) -> rgdesc_status_t {
+    ffi_guard(|| {
+        let m = borrow_metric(metric)?;
+        let expected_dof = m.inner.n_dof();
+        if n_dof != expected_dof {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                format!("n_dof mismatch: expected {expected_dof}, got {n_dof}"),
+            ));
+        }
+        let g_slice = read_f64_slice(euc_grad, n_dof, "euc_grad")?;
+        let out_slice = read_f64_slice_mut(rgrad_out, n_dof, "rgrad_out")?;
+        let rgrad = m.inner.riemannian_gradient(g_slice).map_err(map_core_error)?;
+        out_slice.copy_from_slice(&rgrad);
+        Ok(())
+    })
+}
+
+/// Compute exact Levi-Civita Christoffel contraction `gamma_out = Gamma(x)[u_H, v_H]`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_christoffel(
+    metric: *const rgdesc_pullback_metric_t,
+    plan: *const rgdesc_plan_t,
+    sys: *const rgdesc_system_t,
+    u: *const f64,
+    v: *const f64,
+    n_dof: usize,
+    gamma_out: *mut f64,
+) -> rgdesc_status_t {
+    ffi_guard(|| {
+        let m = borrow_metric(metric)?;
+        let p = borrow_plan(plan)?;
+        let bufs = OwnedSystemBuffers::from_raw(sys)?;
+        let view = bufs.as_view()?;
+        let expected_dof = m.inner.n_dof();
+        if n_dof != expected_dof {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                format!("n_dof mismatch: expected {expected_dof}, got {n_dof}"),
+            ));
+        }
+        let u_slice = read_f64_slice(u, n_dof, "u")?;
+        let v_slice = read_f64_slice(v, n_dof, "v")?;
+        let out_slice = read_f64_slice_mut(gamma_out, n_dof, "gamma_out")?;
+        let gamma = m
+            .inner
+            .levi_civita_christoffel(p.inner.as_ref(), &view, u_slice, v_slice)
+            .map_err(map_core_error)?;
+        out_slice.copy_from_slice(&gamma);
+        Ok(())
+    })
+}
+
+/// Compute exact second-order geodesic retraction displacement `step_out = v_H - 0.5 * Gamma[v_H, v_H]`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_geodesic_retract(
+    metric: *const rgdesc_pullback_metric_t,
+    plan: *const rgdesc_plan_t,
+    sys: *const rgdesc_system_t,
+    v: *const f64,
+    n_dof: usize,
+    step_out: *mut f64,
+    kappa_normal_out: *mut f64,
+    accel_ratio_out: *mut f64,
+) -> rgdesc_status_t {
+    ffi_guard(|| {
+        let m = borrow_metric(metric)?;
+        let p = borrow_plan(plan)?;
+        let bufs = OwnedSystemBuffers::from_raw(sys)?;
+        let view = bufs.as_view()?;
+        let expected_dof = m.inner.n_dof();
+        if n_dof != expected_dof {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                format!("n_dof mismatch: expected {expected_dof}, got {n_dof}"),
+            ));
+        }
+        let v_slice = read_f64_slice(v, n_dof, "v")?;
+        let out_slice = read_f64_slice_mut(step_out, n_dof, "step_out")?;
+
+        if kappa_normal_out.is_null() {
+            let res = m
+                .inner
+                .geodesic_retraction(p.inner.as_ref(), &view, v_slice)
+                .map_err(map_core_error)?;
+            out_slice.copy_from_slice(&res.displacement);
+            if !accel_ratio_out.is_null() {
+                unsafe {
+                    *accel_ratio_out = res.acceleration_ratio;
+                }
+            }
+        } else {
+            let nc = m
+                .inner
+                .normal_curvature(p.inner.as_ref(), &view, v_slice)
+                .map_err(map_core_error)?;
+            let v_h = m.inner.project_horizontal(v_slice).map_err(map_core_error)?;
+            for i in 0..n_dof {
+                out_slice[i] = v_h[i] - 0.5 * nc.second_fundamental_form.christoffel[i];
+            }
+            unsafe {
+                *kappa_normal_out = nc.kappa_normal;
+            }
+            if !accel_ratio_out.is_null() {
+                unsafe {
+                    *accel_ratio_out = nc.geodesic_acceleration_ratio;
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Compute exact first-order Levi-Civita parallel transport `out = w_H - Gamma(x)[v_H, w_H]`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_parallel_transport(
+    metric: *const rgdesc_pullback_metric_t,
+    plan: *const rgdesc_plan_t,
+    sys: *const rgdesc_system_t,
+    v: *const f64,
+    w: *const f64,
+    n_dof: usize,
+    out: *mut f64,
+) -> rgdesc_status_t {
+    ffi_guard(|| {
+        let m = borrow_metric(metric)?;
+        let p = borrow_plan(plan)?;
+        let bufs = OwnedSystemBuffers::from_raw(sys)?;
+        let view = bufs.as_view()?;
+        let expected_dof = m.inner.n_dof();
+        if n_dof != expected_dof {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                format!("n_dof mismatch: expected {expected_dof}, got {n_dof}"),
+            ));
+        }
+        let v_slice = read_f64_slice(v, n_dof, "v")?;
+        let w_slice = read_f64_slice(w, n_dof, "w")?;
+        let out_slice = read_f64_slice_mut(out, n_dof, "out")?;
+        let pt = m
+            .inner
+            .parallel_transport(p.inner.as_ref(), &view, v_slice, w_slice)
+            .map_err(map_core_error)?;
+        out_slice.copy_from_slice(&pt);
+        Ok(())
+    })
+}
+
+/// Compute exact matrix-free Riemannian Hessian-vector product `Hess_{G_lambda} E(x)[v_H]`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_riemannian_hvp(
+    metric: *const rgdesc_pullback_metric_t,
+    plan: *const rgdesc_plan_t,
+    sys: *const rgdesc_system_t,
+    euc_grad: *const f64,
+    euc_hvp: *const f64,
+    v: *const f64,
+    n_dof: usize,
+    rhvp_out: *mut f64,
+) -> rgdesc_status_t {
+    ffi_guard(|| {
+        let m = borrow_metric(metric)?;
+        let p = borrow_plan(plan)?;
+        let bufs = OwnedSystemBuffers::from_raw(sys)?;
+        let view = bufs.as_view()?;
+        let expected_dof = m.inner.n_dof();
+        if n_dof != expected_dof {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                format!("n_dof mismatch: expected {expected_dof}, got {n_dof}"),
+            ));
+        }
+        let g_slice = read_f64_slice(euc_grad, n_dof, "euc_grad")?;
+        let h_slice = read_f64_slice(euc_hvp, n_dof, "euc_hvp")?;
+        let v_slice = read_f64_slice(v, n_dof, "v")?;
+        let out_slice = read_f64_slice_mut(rhvp_out, n_dof, "rhvp_out")?;
+        let rhvp = m
+            .inner
+            .riemannian_hvp(p.inner.as_ref(), &view, g_slice, v_slice, h_slice)
+            .map_err(map_core_error)?;
+        out_slice.copy_from_slice(&rhvp);
+        Ok(())
+    })
+}
+
+/// Compute parameter-free directional normal curvature diagnostics along `v`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_normal_curvature(
+    metric: *const rgdesc_pullback_metric_t,
+    plan: *const rgdesc_plan_t,
+    sys: *const rgdesc_system_t,
+    v: *const f64,
+    n_dof: usize,
+    kappa_normal_out: *mut f64,
+    curvature_radius_out: *mut f64,
+    accel_ratio_out: *mut f64,
+) -> rgdesc_status_t {
+    ffi_guard(|| {
+        let m = borrow_metric(metric)?;
+        let p = borrow_plan(plan)?;
+        let bufs = OwnedSystemBuffers::from_raw(sys)?;
+        let view = bufs.as_view()?;
+        let expected_dof = m.inner.n_dof();
+        if n_dof != expected_dof {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                format!("n_dof mismatch: expected {expected_dof}, got {n_dof}"),
+            ));
+        }
+        let v_slice = read_f64_slice(v, n_dof, "v")?;
+        let rep = m
+            .inner
+            .normal_curvature(p.inner.as_ref(), &view, v_slice)
+            .map_err(map_core_error)?;
+        if !kappa_normal_out.is_null() {
+            unsafe {
+                *kappa_normal_out = rep.kappa_normal;
+            }
+        }
+        if !curvature_radius_out.is_null() {
+            unsafe {
+                *curvature_radius_out = rep.curvature_radius;
+            }
+        }
+        if !accel_ratio_out.is_null() {
+            unsafe {
+                *accel_ratio_out = rep.geodesic_acceleration_ratio;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Compute exact intrinsic Riemannian sectional curvature `K(u, v)` of `span(u_H, v_H)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_sectional_curvature(
+    metric: *const rgdesc_pullback_metric_t,
+    plan: *const rgdesc_plan_t,
+    sys: *const rgdesc_system_t,
+    u: *const f64,
+    v: *const f64,
+    n_dof: usize,
+    k_out: *mut f64,
+    riemann_out: *mut f64,
+    area_sq_out: *mut f64,
+) -> rgdesc_status_t {
+    ffi_guard(|| {
+        let m = borrow_metric(metric)?;
+        let p = borrow_plan(plan)?;
+        let bufs = OwnedSystemBuffers::from_raw(sys)?;
+        let view = bufs.as_view()?;
+        let expected_dof = m.inner.n_dof();
+        if n_dof != expected_dof {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                format!("n_dof mismatch: expected {expected_dof}, got {n_dof}"),
+            ));
+        }
+        let u_slice = read_f64_slice(u, n_dof, "u")?;
+        let v_slice = read_f64_slice(v, n_dof, "v")?;
+        let rep = m
+            .inner
+            .sectional_curvature(p.inner.as_ref(), &view, u_slice, v_slice)
+            .map_err(map_core_error)?;
+        if !k_out.is_null() {
+            unsafe {
+                *k_out = rep.sectional_curvature;
+            }
+        }
+        if !riemann_out.is_null() {
+            unsafe {
+                *riemann_out = rep.riemann_uvvu;
+            }
+        }
+        if !area_sq_out.is_null() {
+            unsafe {
+                *area_sq_out = rep.area_sq;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Compute parameter-free curvature-adaptive second-order geodesic retraction.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_curvature_adaptive_retract(
+    metric: *const rgdesc_pullback_metric_t,
+    plan: *const rgdesc_plan_t,
+    sys: *const rgdesc_system_t,
+    v: *const f64,
+    n_dof: usize,
+    step_out: *mut f64,
+    step_scale_out: *mut f64,
+    clipped_out: *mut u8,
+    kappa_normal_out: *mut f64,
+    curvature_radius_out: *mut f64,
+) -> rgdesc_status_t {
+    ffi_guard(|| {
+        let m = borrow_metric(metric)?;
+        let p = borrow_plan(plan)?;
+        let bufs = OwnedSystemBuffers::from_raw(sys)?;
+        let view = bufs.as_view()?;
+        let expected_dof = m.inner.n_dof();
+        if n_dof != expected_dof {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                format!("n_dof mismatch: expected {expected_dof}, got {n_dof}"),
+            ));
+        }
+        if n_dof > 0 && step_out.is_null() {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_NULL,
+                "step_out is NULL".into(),
+            ));
+        }
+        let v_slice = read_f64_slice(v, n_dof, "v")?;
+        let res = m
+            .inner
+            .curvature_adaptive_geodesic_retraction(p.inner.as_ref(), &view, v_slice)
+            .map_err(map_core_error)?;
+        let out_slice = read_f64_slice_mut(step_out, n_dof, "step_out")?;
+        out_slice.copy_from_slice(&res.retraction.displacement);
+        if !step_scale_out.is_null() {
+            unsafe {
+                *step_scale_out = res.step_scale;
+            }
+        }
+        if !clipped_out.is_null() {
+            unsafe {
+                *clipped_out = u8::from(res.clipped_by_curvature);
+            }
+        }
+        if !kappa_normal_out.is_null() {
+            unsafe {
+                *kappa_normal_out = res.kappa_normal;
+            }
+        }
+        if !curvature_radius_out.is_null() {
+            unsafe {
+                *curvature_radius_out = res.curvature_radius;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Compute exact intrinsic directional Ricci curvature along `u_H`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_ricci_curvature(
+    metric: *const rgdesc_pullback_metric_t,
+    plan: *const rgdesc_plan_t,
+    sys: *const rgdesc_system_t,
+    u: *const f64,
+    n_dof: usize,
+    ricci_uu_out: *mut f64,
+    normalized_ricci_out: *mut f64,
+    mean_curvature_norm_out: *mut f64,
+) -> rgdesc_status_t {
+    ffi_guard(|| {
+        let m = borrow_metric(metric)?;
+        let p = borrow_plan(plan)?;
+        let bufs = OwnedSystemBuffers::from_raw(sys)?;
+        let view = bufs.as_view()?;
+        let expected_dof = m.inner.n_dof();
+        if n_dof != expected_dof {
+            return Err((
+                rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH,
+                format!("n_dof mismatch: expected {expected_dof}, got {n_dof}"),
+            ));
+        }
+        let u_slice = read_f64_slice(u, n_dof, "u")?;
+        let rep = m
+            .inner
+            .ricci_curvature(p.inner.as_ref(), &view, u_slice)
+            .map_err(map_core_error)?;
+        if !ricci_uu_out.is_null() {
+            unsafe {
+                *ricci_uu_out = rep.ricci_uu;
+            }
+        }
+        if !normalized_ricci_out.is_null() {
+            unsafe {
+                *normalized_ricci_out = rep.normalized_ricci;
+            }
+        }
+        if !mean_curvature_norm_out.is_null() {
+            unsafe {
+                *mean_curvature_norm_out = rep.mean_curvature_norm;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Compute exact intrinsic Riemannian scalar curvature `S(x)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_pullback_metric_scalar_curvature(
+    metric: *const rgdesc_pullback_metric_t,
+    plan: *const rgdesc_plan_t,
+    sys: *const rgdesc_system_t,
+    scalar_curvature_out: *mut f64,
+    mean_curvature_norm_out: *mut f64,
+    frobenius_ii_sq_out: *mut f64,
+    mean_sectional_curvature_out: *mut f64,
+) -> rgdesc_status_t {
+    ffi_guard(|| {
+        let m = borrow_metric(metric)?;
+        let p = borrow_plan(plan)?;
+        let bufs = OwnedSystemBuffers::from_raw(sys)?;
+        let view = bufs.as_view()?;
+        let rep = m
+            .inner
+            .scalar_curvature(p.inner.as_ref(), &view)
+            .map_err(map_core_error)?;
+        if !scalar_curvature_out.is_null() {
+            unsafe {
+                *scalar_curvature_out = rep.scalar_curvature;
+            }
+        }
+        if !mean_curvature_norm_out.is_null() {
+            unsafe {
+                *mean_curvature_norm_out = rep.mean_curvature_norm;
+            }
+        }
+        if !frobenius_ii_sq_out.is_null() {
+            unsafe {
+                *frobenius_ii_sq_out = rep.frobenius_ii_sq;
+            }
+        }
+        if !mean_sectional_curvature_out.is_null() {
+            unsafe {
+                *mean_sectional_curvature_out = rep.mean_sectional_curvature;
+            }
+        }
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1816,5 +2679,942 @@ mod tests {
             rgdesc_status_t::RGDESC_OK
         );
         assert_eq!(mask_diff[19], 1);
+    }
+
+    #[test]
+    fn second_order_and_pullback_metric_c_abi() {
+        let pos = [
+            0.0, 0.0, 0.0, //
+            1.35, 0.12, -0.08, //
+            -0.45, 1.38, 0.31, //
+            0.28, -0.52, 1.44,
+        ];
+        let n_atoms = 4usize;
+        let n_dof = 3 * n_atoms;
+        let sys = default_sys(&pos, None, None);
+
+        let mut cfg = default_soap_cfg();
+        cfg.max_radial = 3;
+        cfg.max_angular = 2;
+        cfg.normalization = RGDESC_NORM_NONE;
+
+        let mut soap_plan: *mut rgdesc_plan_t = std::ptr::null_mut();
+        assert_eq!(
+            rgdesc_plan_create_soap(&cfg, &mut soap_plan),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert_eq!(rgdesc_supports_second_order(std::ptr::null()), 0);
+        assert_eq!(rgdesc_supports_second_order(soap_plan), 1);
+
+        // Steinhardt implements exact analytic second-order AD (smooth C2 q_l)
+        let l_vals = [4u32, 6u32];
+        let st_cfg = rgdesc_steinhardt_config_t {
+            version: rgdesc_version_t {
+                major: RGDESC_ABI_MAJOR,
+                minor: RGDESC_ABI_MINOR,
+            },
+            flags: 0,
+            cutoff: 2.8,
+            smoothing_kind: RGDESC_SMOOTHING_POLYNOMIAL_C2,
+            aggregation: RGDESC_AGG_PER_ATOM,
+            smoothing_width: 1.0,
+            norm_eps: 1e-16,
+            normalization: RGDESC_NORM_NONE,
+            averaged_qbar: 0,
+            _pad0: [0; 3],
+            l_values: l_vals.as_ptr(),
+            n_l_values: l_vals.len(),
+        };
+        let mut st_plan: *mut rgdesc_plan_t = std::ptr::null_mut();
+        assert_eq!(
+            rgdesc_plan_create_steinhardt(&st_cfg, &mut st_plan),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert_eq!(rgdesc_supports_second_order(st_plan), 1);
+
+        let mut dim = 0usize;
+        assert_eq!(
+            rgdesc_plan_dim(soap_plan, &sys, &mut dim),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert!(dim > 0);
+
+        // Mean-centered tangent vectors so they lie in the zero-translation horizontal subspace
+        let center_vec = |raw: [f64; 12]| -> [f64; 12] {
+            let mut out = raw;
+            for ax in 0..3 {
+                let mean = (0..n_atoms).map(|a| raw[3 * a + ax]).sum::<f64>() / (n_atoms as f64);
+                for a in 0..n_atoms {
+                    out[3 * a + ax] -= mean;
+                }
+            }
+            out
+        };
+        let u = center_vec([
+            0.14, -0.22, 0.09, -0.18, 0.31, -0.11, 0.25, -0.07, 0.16, -0.21, -0.02, -0.14,
+        ]);
+        let v = center_vec([
+            -0.09, 0.17, -0.24, 0.23, -0.13, 0.19, -0.16, 0.28, -0.05, 0.02, -0.32, 0.10,
+        ]);
+        let w_tan = center_vec([
+            0.11, 0.08, -0.15, -0.20, 0.14, 0.22, 0.05, -0.26, 0.09, 0.04, 0.04, -0.16,
+        ]);
+
+        // 1. Directional second derivative: Schwarz symmetry + central FD vs JVP
+        let mut d2_uv = vec![0.0; dim];
+        let mut d2_vu = vec![0.0; dim];
+        assert_eq!(
+            rgdesc_directional_second_derivative(
+                soap_plan,
+                &sys,
+                u.as_ptr(),
+                v.as_ptr(),
+                n_dof,
+                d2_uv.as_mut_ptr(),
+                dim,
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert_eq!(
+            rgdesc_directional_second_derivative(
+                soap_plan,
+                &sys,
+                v.as_ptr(),
+                u.as_ptr(),
+                n_dof,
+                d2_vu.as_mut_ptr(),
+                dim,
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        for i in 0..dim {
+            assert!((d2_uv[i] - d2_vu[i]).abs() < 1e-12 * (1.0 + d2_uv[i].abs()));
+        }
+
+        let h = 1e-6_f64;
+        let mut pos_p = pos;
+        let mut pos_m = pos;
+        for i in 0..n_dof {
+            pos_p[i] += h * u[i];
+            pos_m[i] -= h * u[i];
+        }
+        let sys_p = default_sys(&pos_p, None, None);
+        let sys_m = default_sys(&pos_m, None, None);
+        let mut jvp_p = vec![0.0; dim];
+        let mut jvp_m = vec![0.0; dim];
+        assert_eq!(
+            rgdesc_jvp(soap_plan, &sys_p, v.as_ptr(), n_dof, jvp_p.as_mut_ptr(), dim),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert_eq!(
+            rgdesc_jvp(soap_plan, &sys_m, v.as_ptr(), n_dof, jvp_m.as_mut_ptr(), dim),
+            rgdesc_status_t::RGDESC_OK
+        );
+        for i in 0..dim {
+            let fd = (jvp_p[i] - jvp_m[i]) / (2.0 * h);
+            assert!(
+                (d2_uv[i] - fd).abs() < 1e-5 * (1.0 + fd.abs()),
+                "d2 FD mismatch at {i}: analytic={}, fd={fd}",
+                d2_uv[i]
+            );
+        }
+
+        // Steinhardt passes exact second-order AD & PullbackMetric checks
+        let eps = f64::EPSILON;
+        let tol_dual = eps * 4096.0;
+        let tol_solve = eps * 65536.0;
+        let tol_fd = 4.0 * eps.cbrt();
+        let mut st_dim = 0usize;
+        assert_eq!(
+            rgdesc_plan_dim(st_plan, &sys, &mut st_dim),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert_eq!(st_dim, n_atoms * l_vals.len());
+        let mut st_d2_uv = vec![0.0; st_dim];
+        let mut st_d2_vu = vec![0.0; st_dim];
+        assert_eq!(
+            rgdesc_directional_second_derivative(
+                st_plan,
+                &sys,
+                u.as_ptr(),
+                v.as_ptr(),
+                n_dof,
+                st_d2_uv.as_mut_ptr(),
+                st_dim,
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert_eq!(
+            rgdesc_directional_second_derivative(
+                st_plan,
+                &sys,
+                v.as_ptr(),
+                u.as_ptr(),
+                n_dof,
+                st_d2_vu.as_mut_ptr(),
+                st_dim,
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        for i in 0..st_dim {
+            assert!(st_d2_uv[i].is_finite());
+            assert!((st_d2_uv[i] - st_d2_vu[i]).abs() <= tol_dual * (1.0 + st_d2_uv[i].abs()));
+        }
+        let mut st_jvp_p = vec![0.0; st_dim];
+        let mut st_jvp_m = vec![0.0; st_dim];
+        assert_eq!(
+            rgdesc_jvp(
+                st_plan,
+                &sys_p,
+                v.as_ptr(),
+                n_dof,
+                st_jvp_p.as_mut_ptr(),
+                st_dim
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert_eq!(
+            rgdesc_jvp(
+                st_plan,
+                &sys_m,
+                v.as_ptr(),
+                n_dof,
+                st_jvp_m.as_mut_ptr(),
+                st_dim
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        for i in 0..st_dim {
+            let fd = (st_jvp_p[i] - st_jvp_m[i]) / (2.0 * h);
+            assert!((st_d2_uv[i] - fd).abs() <= tol_fd * (1.0 + fd.abs()));
+        }
+        let st_w: Vec<f64> = (0..st_dim)
+            .map(|i| ((i as f64 + 1.0) * 0.41).sin())
+            .collect();
+        let mut st_hwv = vec![0.0; n_dof];
+        assert_eq!(
+            rgdesc_weighted_hessian_vec(
+                st_plan,
+                &sys,
+                st_w.as_ptr(),
+                st_dim,
+                v.as_ptr(),
+                n_dof,
+                st_hwv.as_mut_ptr(),
+                n_dof,
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        let st_lhs: f64 = u.iter().zip(st_hwv.iter()).map(|(a, b)| a * b).sum();
+        let st_rhs: f64 = st_w.iter().zip(st_d2_uv.iter()).map(|(a, b)| a * b).sum();
+        assert!((st_lhs - st_rhs).abs() <= tol_dual * (1.0 + st_lhs.abs()));
+
+        let mut st_metric_status = rgdesc_status_t::RGDESC_ERR_NULL;
+        let st_metric = rgdesc_pullback_metric_create(
+            st_plan,
+            &sys,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            1,
+            0.0,
+            &mut st_metric_status,
+        );
+        assert_eq!(st_metric_status, rgdesc_status_t::RGDESC_OK);
+        assert!(!st_metric.is_null());
+        let mut st_ric_uu = 0.0;
+        let mut st_norm_ric = 0.0;
+        let mut st_h_ric = 0.0;
+        assert_eq!(
+            rgdesc_pullback_metric_ricci_curvature(
+                st_metric,
+                st_plan,
+                &sys,
+                u.as_ptr(),
+                n_dof,
+                &mut st_ric_uu,
+                &mut st_norm_ric,
+                &mut st_h_ric,
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        let mut st_scal = 0.0;
+        let mut st_h_sc = 0.0;
+        let mut st_frob_sq = 0.0;
+        let mut st_mean_k = 0.0;
+        assert_eq!(
+            rgdesc_pullback_metric_scalar_curvature(
+                st_metric,
+                st_plan,
+                &sys,
+                &mut st_scal,
+                &mut st_h_sc,
+                &mut st_frob_sq,
+                &mut st_mean_k,
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert!(st_ric_uu.is_finite() && st_norm_ric.is_finite() && st_h_ric >= 0.0);
+        assert!(st_scal.is_finite() && st_h_sc >= 0.0 && st_frob_sq >= 0.0 && st_mean_k.is_finite());
+        assert!((st_h_ric - st_h_sc).abs() <= tol_solve * (1.0 + st_h_sc));
+        assert!(
+            ((st_h_sc * st_h_sc - st_frob_sq) - st_scal).abs()
+                <= tol_solve * (1.0 + st_scal.abs() + st_frob_sq)
+        );
+        rgdesc_pullback_metric_free(st_metric);
+        rgdesc_plan_destroy(st_plan);
+
+        // 2. Weighted Hessian-vector product adjoint duality: <u, H(w, v)> == <w, D^2 p[u, v]>
+        let w_desc: Vec<f64> = (0..dim).map(|i| ((i as f64 + 1.0) * 0.37).sin()).collect();
+        let mut hwv = vec![0.0; n_dof];
+        assert_eq!(
+            rgdesc_weighted_hessian_vec(
+                soap_plan,
+                &sys,
+                w_desc.as_ptr(),
+                dim,
+                v.as_ptr(),
+                n_dof,
+                hwv.as_mut_ptr(),
+                n_dof,
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        let lhs: f64 = u.iter().zip(hwv.iter()).map(|(a, b)| a * b).sum();
+        let rhs: f64 = w_desc.iter().zip(d2_uv.iter()).map(|(a, b)| a * b).sum();
+        assert!((lhs - rhs).abs() < 1e-11 * (1.0 + lhs.abs()));
+
+        // 3. Opaque PullbackMetric with OAS (damping == 0.0) and translation removal
+        let mut status = rgdesc_status_t::RGDESC_ERR_NULL;
+        let metric = rgdesc_pullback_metric_create(
+            soap_plan,
+            &sys,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            1,
+            0.0,
+            &mut status,
+        );
+        assert_eq!(status, rgdesc_status_t::RGDESC_OK);
+        assert!(!metric.is_null());
+
+        let eff_lam = rgdesc_pullback_metric_eff_damping(metric);
+        let oas_rho = rgdesc_pullback_metric_oas_rho(metric);
+        let tr_g = rgdesc_pullback_metric_trace_gram(metric);
+        assert!(eff_lam.is_finite() && eff_lam > 0.0);
+        assert!(oas_rho.is_finite() && oas_rho > 0.0 && oas_rho <= 1.0);
+        assert!(tr_g.is_finite() && tr_g > 0.0);
+        assert_eq!(rgdesc_pullback_metric_free_dim(metric), n_dof - 3);
+        assert_eq!(rgdesc_pullback_metric_n_dof(metric), n_dof);
+
+        // Inner product & norm
+        let mut ip_vv = 0.0;
+        let mut norm_v = 0.0;
+        assert_eq!(
+            rgdesc_pullback_metric_inner(metric, v.as_ptr(), v.as_ptr(), n_dof, &mut ip_vv),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert_eq!(
+            rgdesc_pullback_metric_norm(metric, v.as_ptr(), n_dof, &mut norm_v),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert!((norm_v * norm_v - ip_vv).abs() < 1e-12 * (1.0 + ip_vv));
+
+        // Riemannian gradient identity: <u, g_R>_G == <u, g>_2 for horizontal u
+        let euc_grad: Vec<f64> = (0..n_dof).map(|i| ((i as f64 + 1.0) * 0.53).cos()).collect();
+        let mut rgrad = vec![0.0; n_dof];
+        assert_eq!(
+            rgdesc_pullback_metric_riemannian_gradient(
+                metric,
+                euc_grad.as_ptr(),
+                n_dof,
+                rgrad.as_mut_ptr(),
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        let mut ip_u_rgrad = 0.0;
+        assert_eq!(
+            rgdesc_pullback_metric_inner(metric, u.as_ptr(), rgrad.as_ptr(), n_dof, &mut ip_u_rgrad),
+            rgdesc_status_t::RGDESC_OK
+        );
+        let euc_ip: f64 = u.iter().zip(euc_grad.iter()).map(|(a, b)| a * b).sum();
+        assert!((ip_u_rgrad - euc_ip).abs() < 1e-11 * (1.0 + euc_ip.abs()));
+
+        // Christoffel symmetry and horizontal constraint preservation
+        let mut gamma_uv = vec![0.0; n_dof];
+        let mut gamma_vu = vec![0.0; n_dof];
+        let mut gamma_vv = vec![0.0; n_dof];
+        assert_eq!(
+            rgdesc_pullback_metric_christoffel(
+                metric,
+                soap_plan,
+                &sys,
+                u.as_ptr(),
+                v.as_ptr(),
+                n_dof,
+                gamma_uv.as_mut_ptr(),
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert_eq!(
+            rgdesc_pullback_metric_christoffel(
+                metric,
+                soap_plan,
+                &sys,
+                v.as_ptr(),
+                u.as_ptr(),
+                n_dof,
+                gamma_vu.as_mut_ptr(),
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert_eq!(
+            rgdesc_pullback_metric_christoffel(
+                metric,
+                soap_plan,
+                &sys,
+                v.as_ptr(),
+                v.as_ptr(),
+                n_dof,
+                gamma_vv.as_mut_ptr(),
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        for i in 0..n_dof {
+            assert!((gamma_uv[i] - gamma_vu[i]).abs() < 1e-12);
+        }
+        for ax in 0..3 {
+            let net_t: f64 = (0..n_atoms).map(|a| gamma_uv[3 * a + ax]).sum();
+            assert!(net_t.abs() < 1e-12);
+        }
+
+        // Geodesic retraction & normal curvature parity
+        let mut step = vec![0.0; n_dof];
+        let mut kappa_retr = -1.0;
+        let mut accel_retr = -1.0;
+        assert_eq!(
+            rgdesc_pullback_metric_geodesic_retract(
+                metric,
+                soap_plan,
+                &sys,
+                v.as_ptr(),
+                n_dof,
+                step.as_mut_ptr(),
+                &mut kappa_retr,
+                &mut accel_retr,
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        for i in 0..n_dof {
+            assert!((step[i] - (v[i] - 0.5 * gamma_vv[i])).abs() < 1e-12);
+        }
+        let mut kappa_nc = -1.0;
+        let mut radius_nc = -1.0;
+        let mut accel_nc = -1.0;
+        assert_eq!(
+            rgdesc_pullback_metric_normal_curvature(
+                metric,
+                soap_plan,
+                &sys,
+                v.as_ptr(),
+                n_dof,
+                &mut kappa_nc,
+                &mut radius_nc,
+                &mut accel_nc,
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert!(kappa_nc >= 0.0 && kappa_nc.is_finite());
+        assert!((kappa_retr - kappa_nc).abs() < 1e-13);
+        assert!((accel_retr - accel_nc).abs() < 1e-13);
+        if kappa_nc > 0.0 {
+            assert!((radius_nc - 1.0 / kappa_nc).abs() < 1e-12 * radius_nc);
+        }
+
+        // Parallel transport matches w_H - Gamma[v_H, w_H]
+        let mut gamma_vw = vec![0.0; n_dof];
+        let mut pt = vec![0.0; n_dof];
+        assert_eq!(
+            rgdesc_pullback_metric_christoffel(
+                metric,
+                soap_plan,
+                &sys,
+                v.as_ptr(),
+                w_tan.as_ptr(),
+                n_dof,
+                gamma_vw.as_mut_ptr(),
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert_eq!(
+            rgdesc_pullback_metric_parallel_transport(
+                metric,
+                soap_plan,
+                &sys,
+                v.as_ptr(),
+                w_tan.as_ptr(),
+                n_dof,
+                pt.as_mut_ptr(),
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        for i in 0..n_dof {
+            assert!((pt[i] - (w_tan[i] - gamma_vw[i])).abs() < 1e-12);
+        }
+
+        // Riemannian HVP self-adjointness: <u, Hess_G E[v]>_G == <v, Hess_G E[u]>_G
+        let apply_sym_hess = |vec_in: &[f64]| -> Vec<f64> {
+            let mut out = vec![0.0; n_dof];
+            for (i, dst) in out.iter_mut().enumerate() {
+                for (j, &val) in vec_in.iter().enumerate() {
+                    let a_ij = (if i == j { 2.0 } else { 0.0 })
+                        + 0.25 * (((i + 1) * (j + 1)) as f64 * 0.43).cos();
+                    *dst += a_ij * val;
+                }
+            }
+            out
+        };
+        let hu = apply_sym_hess(&u);
+        let hv = apply_sym_hess(&v);
+        let mut rhvp_u = vec![0.0; n_dof];
+        let mut rhvp_v = vec![0.0; n_dof];
+        assert_eq!(
+            rgdesc_pullback_metric_riemannian_hvp(
+                metric,
+                soap_plan,
+                &sys,
+                euc_grad.as_ptr(),
+                hu.as_ptr(),
+                u.as_ptr(),
+                n_dof,
+                rhvp_u.as_mut_ptr(),
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert_eq!(
+            rgdesc_pullback_metric_riemannian_hvp(
+                metric,
+                soap_plan,
+                &sys,
+                euc_grad.as_ptr(),
+                hv.as_ptr(),
+                v.as_ptr(),
+                n_dof,
+                rhvp_v.as_mut_ptr(),
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        let mut sym_lhs = 0.0;
+        let mut sym_rhs = 0.0;
+        assert_eq!(
+            rgdesc_pullback_metric_inner(metric, u.as_ptr(), rhvp_v.as_ptr(), n_dof, &mut sym_lhs),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert_eq!(
+            rgdesc_pullback_metric_inner(metric, v.as_ptr(), rhvp_u.as_ptr(), n_dof, &mut sym_rhs),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert!((sym_lhs - sym_rhs).abs() < 1e-11 * (1.0 + sym_lhs.abs()));
+
+        // Sectional curvature: exact K = R / area_sq and 2-plane basis invariance
+        let mut k1 = 0.0;
+        let mut r1 = 0.0;
+        let mut a1 = 0.0;
+        assert_eq!(
+            rgdesc_pullback_metric_sectional_curvature(
+                metric,
+                soap_plan,
+                &sys,
+                u.as_ptr(),
+                v.as_ptr(),
+                n_dof,
+                &mut k1,
+                &mut r1,
+                &mut a1,
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert!(a1 > 0.0 && k1.is_finite() && r1.is_finite());
+        assert!((k1 - r1 / a1).abs() < 1e-12 * (1.0 + k1.abs()));
+
+        let mut u2 = [0.0; 12];
+        let mut v2 = [0.0; 12];
+        for i in 0..n_dof {
+            u2[i] = u[i] + 0.6 * v[i];
+            v2[i] = -0.4 * u[i] + 1.3 * v[i];
+        }
+        let mut k2 = 0.0;
+        assert_eq!(
+            rgdesc_pullback_metric_sectional_curvature(
+                metric,
+                soap_plan,
+                &sys,
+                u2.as_ptr(),
+                v2.as_ptr(),
+                n_dof,
+                &mut k2,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert!((k1 - k2).abs() < 1e-11 * (1.0 + k1.abs()));
+
+        // Degenerate collinear vectors fail with RGDESC_ERR_INVALID_GEOMETRY
+        assert_eq!(
+            rgdesc_pullback_metric_sectional_curvature(
+                metric,
+                soap_plan,
+                &sys,
+                u.as_ptr(),
+                u.as_ptr(),
+                n_dof,
+                &mut k2,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            ),
+            rgdesc_status_t::RGDESC_ERR_INVALID_GEOMETRY
+        );
+
+        // Curvature-adaptive geodesic retraction: unclipped small step, clipped large step, zero step, NULL opts
+        let rate = (kappa_nc * norm_v).max(0.5 * accel_nc);
+        assert!(rate > eps);
+        let s_small = 0.25 / (1.0 + rate);
+        let v_small: Vec<f64> = v.iter().map(|&x| s_small * x).collect();
+        let mut step_adap = vec![0.0; n_dof];
+        let mut step_scale = 0.0;
+        let mut clipped_u8 = 1u8;
+        let mut kappa_adap = -1.0;
+        let mut radius_adap = -1.0;
+        assert_eq!(
+            rgdesc_pullback_metric_curvature_adaptive_retract(
+                metric,
+                soap_plan,
+                &sys,
+                v_small.as_ptr(),
+                n_dof,
+                step_adap.as_mut_ptr(),
+                &mut step_scale,
+                &mut clipped_u8,
+                &mut kappa_adap,
+                &mut radius_adap,
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert!((step_scale - 1.0).abs() <= tol_dual);
+        assert_eq!(clipped_u8, 0);
+        assert!((kappa_adap - kappa_nc).abs() <= tol_dual * (1.0 + kappa_nc));
+        for i in 0..n_dof {
+            let lin = s_small * v[i];
+            let quad = 0.5 * s_small * s_small * gamma_vv[i];
+            let expected = lin - quad;
+            assert!((step_adap[i] - expected).abs() <= tol_solve * (1.0 + lin.abs() + quad.abs()));
+        }
+
+        let s_large = 4.0 / rate;
+        let v_large: Vec<f64> = v.iter().map(|&x| s_large * x).collect();
+        assert_eq!(
+            rgdesc_pullback_metric_curvature_adaptive_retract(
+                metric,
+                soap_plan,
+                &sys,
+                v_large.as_ptr(),
+                n_dof,
+                step_adap.as_mut_ptr(),
+                &mut step_scale,
+                &mut clipped_u8,
+                &mut kappa_adap,
+                &mut radius_adap,
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert_eq!(clipped_u8, 1);
+        assert!(step_scale > 0.0 && step_scale < 1.0);
+        assert!((step_scale - 0.25).abs() <= tol_solve);
+        let eff_scale = step_scale * s_large;
+        assert!(kappa_adap * eff_scale * norm_v <= 1.0 + tol_solve);
+        if kappa_adap > eps {
+            assert!((radius_adap - 1.0 / kappa_adap).abs() <= tol_dual * (1.0 + radius_adap));
+        }
+        for i in 0..n_dof {
+            let lin = eff_scale * v[i];
+            let quad = 0.5 * eff_scale * eff_scale * gamma_vv[i];
+            let expected = lin - quad;
+            assert!((step_adap[i] - expected).abs() <= tol_solve * (1.0 + lin.abs() + quad.abs()));
+        }
+
+        let mut step_adap_null = vec![0.0; n_dof];
+        assert_eq!(
+            rgdesc_pullback_metric_curvature_adaptive_retract(
+                metric,
+                soap_plan,
+                &sys,
+                v_large.as_ptr(),
+                n_dof,
+                step_adap_null.as_mut_ptr(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        for i in 0..n_dof {
+            assert!(
+                (step_adap[i] - step_adap_null[i]).abs() <= tol_dual * (1.0 + step_adap[i].abs())
+            );
+        }
+
+        let v_zero = vec![0.0; n_dof];
+        assert_eq!(
+            rgdesc_pullback_metric_curvature_adaptive_retract(
+                metric,
+                soap_plan,
+                &sys,
+                v_zero.as_ptr(),
+                n_dof,
+                step_adap.as_mut_ptr(),
+                &mut step_scale,
+                &mut clipped_u8,
+                &mut kappa_adap,
+                &mut radius_adap,
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert!((step_scale - 1.0).abs() <= tol_dual);
+        assert_eq!(clipped_u8, 0);
+        assert!(kappa_adap.abs() <= tol_dual);
+        assert!(radius_adap.is_infinite() && radius_adap.is_sign_positive());
+        assert!(step_adap.iter().all(|&x| x.abs() <= tol_dual));
+
+        // Intrinsic Ricci curvature: normalized ratio, quadratic scaling, zero tangent, NULL opts
+        let mut ip_uu = 0.0;
+        assert_eq!(
+            rgdesc_pullback_metric_inner(metric, u.as_ptr(), u.as_ptr(), n_dof, &mut ip_uu),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert!(ip_uu > 0.0);
+        let mut ric_uu = 0.0;
+        let mut norm_ric = 0.0;
+        let mut h_norm_ric = 0.0;
+        assert_eq!(
+            rgdesc_pullback_metric_ricci_curvature(
+                metric,
+                soap_plan,
+                &sys,
+                u.as_ptr(),
+                n_dof,
+                &mut ric_uu,
+                &mut norm_ric,
+                &mut h_norm_ric,
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert!(ric_uu.is_finite() && norm_ric.is_finite() && h_norm_ric.is_finite());
+        assert!(h_norm_ric >= 0.0);
+        assert!((norm_ric - ric_uu / ip_uu).abs() <= tol_solve * (1.0 + norm_ric.abs()));
+
+        let u_twice: Vec<f64> = u.iter().map(|&x| 2.0 * x).collect();
+        let mut ric_2u = 0.0;
+        let mut norm_ric_2u = 0.0;
+        assert_eq!(
+            rgdesc_pullback_metric_ricci_curvature(
+                metric,
+                soap_plan,
+                &sys,
+                u_twice.as_ptr(),
+                n_dof,
+                &mut ric_2u,
+                &mut norm_ric_2u,
+                std::ptr::null_mut(),
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert!((ric_2u - 4.0 * ric_uu).abs() <= tol_solve * (1.0 + ric_2u.abs()));
+        assert!((norm_ric_2u - norm_ric).abs() <= tol_solve * (1.0 + norm_ric.abs()));
+
+        let mut ric_zero = 1.0;
+        let mut norm_ric_zero = 1.0;
+        assert_eq!(
+            rgdesc_pullback_metric_ricci_curvature(
+                metric,
+                soap_plan,
+                &sys,
+                v_zero.as_ptr(),
+                n_dof,
+                &mut ric_zero,
+                &mut norm_ric_zero,
+                std::ptr::null_mut(),
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert!(ric_zero.abs() <= tol_dual && norm_ric_zero.abs() <= tol_dual);
+        assert_eq!(
+            rgdesc_pullback_metric_ricci_curvature(
+                metric,
+                soap_plan,
+                &sys,
+                u.as_ptr(),
+                n_dof,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+
+        // Intrinsic scalar curvature: Gauss identity S == ||H||^2 - ||II||_F^2, mean K, NULL opts
+        let mut scal_s = 0.0;
+        let mut h_norm_sc = 0.0;
+        let mut frob_sq = 0.0;
+        let mut mean_k = 0.0;
+        assert_eq!(
+            rgdesc_pullback_metric_scalar_curvature(
+                metric,
+                soap_plan,
+                &sys,
+                &mut scal_s,
+                &mut h_norm_sc,
+                &mut frob_sq,
+                &mut mean_k,
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert!(
+            scal_s.is_finite()
+                && h_norm_sc.is_finite()
+                && h_norm_sc >= 0.0
+                && frob_sq.is_finite()
+                && frob_sq >= 0.0
+                && mean_k.is_finite()
+        );
+        assert!((h_norm_ric - h_norm_sc).abs() <= tol_solve * (1.0 + h_norm_sc));
+        assert!(
+            ((h_norm_sc * h_norm_sc - frob_sq) - scal_s).abs()
+                <= tol_solve * (1.0 + scal_s.abs() + frob_sq)
+        );
+        let k_free = rgdesc_pullback_metric_free_dim(metric);
+        assert!(k_free >= 2);
+        let expected_mean_k = scal_s / ((k_free * (k_free - 1)) as f64);
+        assert!((mean_k - expected_mean_k).abs() <= tol_dual * (1.0 + mean_k.abs()));
+        assert_eq!(
+            rgdesc_pullback_metric_scalar_curvature(
+                metric,
+                soap_plan,
+                &sys,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+
+        // Error-path validation for the 3 new C ABI functions
+        assert_eq!(
+            rgdesc_pullback_metric_curvature_adaptive_retract(
+                metric,
+                soap_plan,
+                &sys,
+                v.as_ptr(),
+                n_dof - 1,
+                step_adap.as_mut_ptr(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            ),
+            rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH
+        );
+        assert_eq!(
+            rgdesc_pullback_metric_curvature_adaptive_retract(
+                metric,
+                soap_plan,
+                &sys,
+                v.as_ptr(),
+                n_dof,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            ),
+            rgdesc_status_t::RGDESC_ERR_NULL
+        );
+        assert_eq!(
+            rgdesc_pullback_metric_ricci_curvature(
+                metric,
+                soap_plan,
+                &sys,
+                u.as_ptr(),
+                n_dof - 1,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            ),
+            rgdesc_status_t::RGDESC_ERR_DIM_MISMATCH
+        );
+        assert_eq!(
+            rgdesc_pullback_metric_scalar_curvature(
+                std::ptr::null(),
+                soap_plan,
+                &sys,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            ),
+            rgdesc_status_t::RGDESC_ERR_NULL
+        );
+
+        // Explicit weights, frozen coordinate, and fixed damping
+        let custom_w = vec![1.5; dim];
+        let mut frozen = vec![0u8; n_dof];
+        frozen[2] = 1;
+        let metric_fixed = rgdesc_pullback_metric_create(
+            soap_plan,
+            &sys,
+            custom_w.as_ptr(),
+            dim,
+            frozen.as_ptr(),
+            n_dof,
+            0,
+            0.25,
+            &mut status,
+        );
+        assert_eq!(status, rgdesc_status_t::RGDESC_OK);
+        assert!(!metric_fixed.is_null());
+        assert!((rgdesc_pullback_metric_eff_damping(metric_fixed) - 0.25).abs() < 1e-15);
+        assert!(rgdesc_pullback_metric_oas_rho(metric_fixed).is_nan());
+        assert_eq!(rgdesc_pullback_metric_free_dim(metric_fixed), n_dof - 1);
+        let mut gamma_f = vec![1.0; n_dof];
+        assert_eq!(
+            rgdesc_pullback_metric_christoffel(
+                metric_fixed,
+                soap_plan,
+                &sys,
+                u.as_ptr(),
+                v.as_ptr(),
+                n_dof,
+                gamma_f.as_mut_ptr(),
+            ),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert_eq!(gamma_f[2], 0.0);
+
+        // Null-handle safety
+        assert_eq!(rgdesc_pullback_metric_eff_damping(std::ptr::null()), 0.0);
+        assert!(rgdesc_pullback_metric_oas_rho(std::ptr::null()).is_nan());
+        assert_eq!(rgdesc_pullback_metric_trace_gram(std::ptr::null()), 0.0);
+        assert_eq!(rgdesc_pullback_metric_free_dim(std::ptr::null()), 0);
+        assert_eq!(rgdesc_pullback_metric_n_dof(std::ptr::null()), 0);
+
+        rgdesc_pullback_metric_free(metric_fixed);
+        rgdesc_pullback_metric_free(metric);
+        rgdesc_pullback_metric_free(std::ptr::null_mut());
+        rgdesc_plan_destroy(soap_plan);
     }
 }

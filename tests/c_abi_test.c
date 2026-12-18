@@ -1,6 +1,7 @@
 #include "rgdesc.h"
 
 #include <assert.h>
+#include <float.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -10,6 +11,13 @@
 static void check_ok(rgdesc_status_t st, const char *ctx) {
   if (st != RGDESC_OK) {
     fprintf(stderr, "FAIL [%s]: status=%d msg=%s\n", ctx, (int)st, rgdesc_last_error());
+    exit(1);
+  }
+}
+
+static void require_cond(int cond, const char *ctx, const char *label) {
+  if (!cond) {
+    fprintf(stderr, "FAIL [%s:%s]\n", label, ctx);
     exit(1);
   }
 }
@@ -383,12 +391,740 @@ static void test_pullback_and_active_atoms(void) {
   assert(scores[19] > 3.0);
 }
 
+static void center_tangent_c(const double *raw, double *out, size_t n_atoms) {
+  for (size_t ax = 0u; ax < 3u; ++ax) {
+    double mean = 0.0;
+    for (size_t a = 0u; a < n_atoms; ++a) {
+      mean += raw[3u * a + ax];
+    }
+    mean /= (double)n_atoms;
+    for (size_t a = 0u; a < n_atoms; ++a) {
+      out[3u * a + ax] = raw[3u * a + ax] - mean;
+    }
+  }
+}
+
+static void apply_sym_hess_c(const double *vec_in, double *out, size_t n_dof) {
+  for (size_t i = 0u; i < n_dof; ++i) {
+    double acc = 0.0;
+    for (size_t j = 0u; j < n_dof; ++j) {
+      double a_ij = ((i == j) ? 2.0 : 0.0) +
+          0.25 * cos(0.43 * (double)((i + 1u) * (j + 1u)));
+      acc += a_ij * vec_in[j];
+    }
+    out[i] = acc;
+  }
+}
+
+static void verify_second_order_and_metric(
+    const rgdesc_plan_t *plan,
+    const double *pos,
+    size_t n_atoms,
+    const uint32_t *species,
+    const char *label) {
+  const double eps = DBL_EPSILON;
+  /* 2^12 * eps (~9.09e-13 < 1e-12) for exact bilinear / adjoint identities. */
+  const double tol_dual = ldexp(eps, 12);
+  /* 2^16 * eps (~1.46e-11) for Cholesky-factored pullback metric identities. */
+  const double tol_solve = ldexp(eps, 16);
+  /* O(eps^(1/3)) optimal central FD step and derived FD tolerance. */
+  const double fd_step = 0.25 * cbrt(eps);
+  const double tol_fd = 4.0 * cbrt(eps);
+
+  require_cond(rgdesc_supports_second_order(plan) == 1, "supports_second_order", label);
+
+  rgdesc_system_t sys = rgdesc_system_default();
+  sys.n_atoms = n_atoms;
+  sys.positions = pos;
+  sys.atomic_numbers = species;
+
+  size_t dim = 0u;
+  check_ok(rgdesc_plan_dim(plan, &sys, &dim), "plan_dim (2nd order)");
+  require_cond(dim > 0u, "dim > 0", label);
+
+  const size_t n_dof = 3u * n_atoms;
+  double *u = (double *)calloc(n_dof, sizeof(double));
+  double *v = (double *)calloc(n_dof, sizeof(double));
+  double *w_tan = (double *)calloc(n_dof, sizeof(double));
+  double *u_raw = (double *)calloc(n_dof, sizeof(double));
+  double *v_raw = (double *)calloc(n_dof, sizeof(double));
+  double *w_raw = (double *)calloc(n_dof, sizeof(double));
+  double *u2 = (double *)calloc(n_dof, sizeof(double));
+  double *v2 = (double *)calloc(n_dof, sizeof(double));
+  double *d2_uv = (double *)calloc(dim, sizeof(double));
+  double *d2_vu = (double *)calloc(dim, sizeof(double));
+  double *pos_p = (double *)calloc(n_dof, sizeof(double));
+  double *pos_m = (double *)calloc(n_dof, sizeof(double));
+  double *jvp_p = (double *)calloc(dim, sizeof(double));
+  double *jvp_m = (double *)calloc(dim, sizeof(double));
+  double *w_desc = (double *)calloc(dim, sizeof(double));
+  double *hwv = (double *)calloc(n_dof, sizeof(double));
+  double *euc_grad = (double *)calloc(n_dof, sizeof(double));
+  double *rgrad = (double *)calloc(n_dof, sizeof(double));
+  double *gamma_uv = (double *)calloc(n_dof, sizeof(double));
+  double *gamma_vu = (double *)calloc(n_dof, sizeof(double));
+  double *gamma_vv = (double *)calloc(n_dof, sizeof(double));
+  double *gamma_vw = (double *)calloc(n_dof, sizeof(double));
+  double *step_retr = (double *)calloc(n_dof, sizeof(double));
+  double *step_null_opt = (double *)calloc(n_dof, sizeof(double));
+  double *pt_vec = (double *)calloc(n_dof, sizeof(double));
+  double *hu = (double *)calloc(n_dof, sizeof(double));
+  double *hv = (double *)calloc(n_dof, sizeof(double));
+  double *rhvp_u = (double *)calloc(n_dof, sizeof(double));
+  double *rhvp_v = (double *)calloc(n_dof, sizeof(double));
+  double *custom_w = (double *)calloc(dim, sizeof(double));
+  uint8_t *frozen = (uint8_t *)calloc(n_dof, sizeof(uint8_t));
+  double *gamma_f = (double *)calloc(n_dof, sizeof(double));
+  double *v_small = (double *)calloc(n_dof, sizeof(double));
+  double *v_large = (double *)calloc(n_dof, sizeof(double));
+  double *v_zero = (double *)calloc(n_dof, sizeof(double));
+  double *u_twice = (double *)calloc(n_dof, sizeof(double));
+  double *step_adap = (double *)calloc(n_dof, sizeof(double));
+  double *step_adap_null = (double *)calloc(n_dof, sizeof(double));
+
+  require_cond(
+      u != NULL && v != NULL && w_tan != NULL && u_raw != NULL && v_raw != NULL &&
+          w_raw != NULL && u2 != NULL && v2 != NULL && d2_uv != NULL && d2_vu != NULL &&
+          pos_p != NULL && pos_m != NULL && jvp_p != NULL && jvp_m != NULL &&
+          w_desc != NULL && hwv != NULL && euc_grad != NULL && rgrad != NULL &&
+          gamma_uv != NULL && gamma_vu != NULL && gamma_vv != NULL && gamma_vw != NULL &&
+          step_retr != NULL && step_null_opt != NULL && pt_vec != NULL && hu != NULL &&
+          hv != NULL && rhvp_u != NULL && rhvp_v != NULL && custom_w != NULL &&
+          frozen != NULL && gamma_f != NULL && v_small != NULL && v_large != NULL &&
+          v_zero != NULL && u_twice != NULL && step_adap != NULL && step_adap_null != NULL,
+      "calloc",
+      label);
+
+  for (size_t i = 0u; i < n_dof; ++i) {
+    u_raw[i] = 0.25 * sin(0.71 * (double)(i + 1u));
+    v_raw[i] = 0.25 * cos(1.13 * (double)(i + 1u));
+    w_raw[i] = 0.25 * sin(1.79 * (double)(i + 1u) + 0.5);
+    euc_grad[i] = cos(0.53 * (double)(i + 1u));
+  }
+  center_tangent_c(u_raw, u, n_atoms);
+  center_tangent_c(v_raw, v, n_atoms);
+  center_tangent_c(w_raw, w_tan, n_atoms);
+
+  /* 1. Directional second derivative: Schwarz symmetry + central FD vs JVP */
+  check_ok(
+      rgdesc_directional_second_derivative(plan, &sys, u, v, n_dof, d2_uv, dim),
+      "directional_second_derivative(u, v)");
+  check_ok(
+      rgdesc_directional_second_derivative(plan, &sys, v, u, n_dof, d2_vu, dim),
+      "directional_second_derivative(v, u)");
+  for (size_t r = 0u; r < dim; ++r) {
+    require_cond(isfinite(d2_uv[r]), "d2_uv finite", label);
+    require_cond(
+        fabs(d2_uv[r] - d2_vu[r]) <= tol_dual * (1.0 + fabs(d2_uv[r])),
+        "d2 bilinear symmetry",
+        label);
+  }
+
+  for (size_t i = 0u; i < n_dof; ++i) {
+    pos_p[i] = pos[i] + fd_step * u[i];
+    pos_m[i] = pos[i] - fd_step * u[i];
+  }
+  rgdesc_system_t sys_p = sys;
+  rgdesc_system_t sys_m = sys;
+  sys_p.positions = pos_p;
+  sys_m.positions = pos_m;
+  check_ok(rgdesc_jvp(plan, &sys_p, v, n_dof, jvp_p, dim), "jvp(+h)");
+  check_ok(rgdesc_jvp(plan, &sys_m, v, n_dof, jvp_m, dim), "jvp(-h)");
+  for (size_t r = 0u; r < dim; ++r) {
+    double fd = (jvp_p[r] - jvp_m[r]) / (2.0 * fd_step);
+    require_cond(
+        fabs(d2_uv[r] - fd) <= tol_fd * (1.0 + fabs(fd)),
+        "d2 central FD vs JVP",
+        label);
+  }
+
+  /* 2. Weighted Hessian-vector product adjoint duality: <u, H(w, v)> == <w, D^2 p[u, v]> */
+  for (size_t r = 0u; r < dim; ++r) {
+    w_desc[r] = sin(0.37 * (double)(r + 1u));
+  }
+  check_ok(
+      rgdesc_weighted_hessian_vec(plan, &sys, w_desc, dim, v, n_dof, hwv, n_dof),
+      "weighted_hessian_vec");
+  double dual_lhs = 0.0;
+  double dual_rhs = 0.0;
+  for (size_t i = 0u; i < n_dof; ++i) {
+    require_cond(isfinite(hwv[i]), "hwv finite", label);
+    dual_lhs += u[i] * hwv[i];
+  }
+  for (size_t r = 0u; r < dim; ++r) {
+    dual_rhs += w_desc[r] * d2_uv[r];
+  }
+  require_cond(
+      fabs(dual_lhs - dual_rhs) <= tol_dual * (1.0 + fabs(dual_lhs)),
+      "weighted_hessian_vec adjoint duality",
+      label);
+
+  /* 3. PullbackMetric with parameter-free OAS (damping == 0.0) & translation removal */
+  rgdesc_status_t metric_st = RGDESC_ERR_NULL;
+  rgdesc_pullback_metric_t *metric = rgdesc_pullback_metric_create(
+      plan, &sys, NULL, 0u, NULL, 0u, 1u, 0.0, &metric_st);
+  check_ok(metric_st, "pullback_metric_create (OAS)");
+  require_cond(metric != NULL, "metric != NULL", label);
+
+  double eff_lam = rgdesc_pullback_metric_eff_damping(metric);
+  double oas_rho = rgdesc_pullback_metric_oas_rho(metric);
+  double tr_g = rgdesc_pullback_metric_trace_gram(metric);
+  require_cond(isfinite(eff_lam) && eff_lam > 0.0, "eff_damping > 0", label);
+  require_cond(isfinite(oas_rho) && oas_rho > 0.0 && oas_rho <= 1.0, "oas_rho in (0, 1]", label);
+  require_cond(isfinite(tr_g) && tr_g > 0.0, "trace_gram > 0", label);
+  require_cond(rgdesc_pullback_metric_free_dim(metric) == n_dof - 3u, "free_dim", label);
+  require_cond(rgdesc_pullback_metric_n_dof(metric) == n_dof, "n_dof", label);
+
+  /* Inner product & norm */
+  double ip_vv = 0.0;
+  double norm_v = 0.0;
+  check_ok(rgdesc_pullback_metric_inner(metric, v, v, n_dof, &ip_vv), "metric_inner(v, v)");
+  check_ok(rgdesc_pullback_metric_norm(metric, v, n_dof, &norm_v), "metric_norm(v)");
+  require_cond(
+      fabs(norm_v * norm_v - ip_vv) <= tol_dual * (1.0 + ip_vv),
+      "norm^2 == inner",
+      label);
+
+  /* Riemannian gradient duality: <u, g_R>_G == <u, g>_2 */
+  check_ok(
+      rgdesc_pullback_metric_riemannian_gradient(metric, euc_grad, n_dof, rgrad),
+      "riemannian_gradient");
+  double ip_u_rgrad = 0.0;
+  check_ok(
+      rgdesc_pullback_metric_inner(metric, u, rgrad, n_dof, &ip_u_rgrad),
+      "metric_inner(u, rgrad)");
+  double euc_ip = 0.0;
+  for (size_t i = 0u; i < n_dof; ++i) {
+    euc_ip += u[i] * euc_grad[i];
+  }
+  require_cond(
+      fabs(ip_u_rgrad - euc_ip) <= tol_solve * (1.0 + fabs(euc_ip)),
+      "riemannian_gradient duality",
+      label);
+
+  /* Christoffel symmetry & horizontal translation invariance */
+  check_ok(
+      rgdesc_pullback_metric_christoffel(metric, plan, &sys, u, v, n_dof, gamma_uv),
+      "christoffel(u, v)");
+  check_ok(
+      rgdesc_pullback_metric_christoffel(metric, plan, &sys, v, u, n_dof, gamma_vu),
+      "christoffel(v, u)");
+  check_ok(
+      rgdesc_pullback_metric_christoffel(metric, plan, &sys, v, v, n_dof, gamma_vv),
+      "christoffel(v, v)");
+  for (size_t i = 0u; i < n_dof; ++i) {
+    require_cond(isfinite(gamma_uv[i]), "gamma_uv finite", label);
+    require_cond(
+        fabs(gamma_uv[i] - gamma_vu[i]) <= tol_dual * (1.0 + fabs(gamma_uv[i])),
+        "christoffel symmetry",
+        label);
+  }
+  for (size_t ax = 0u; ax < 3u; ++ax) {
+    double net_t = 0.0;
+    for (size_t a = 0u; a < n_atoms; ++a) {
+      net_t += gamma_uv[3u * a + ax];
+    }
+    require_cond(fabs(net_t) <= tol_solve, "christoffel zero translation", label);
+  }
+
+  /* Geodesic retraction & normal curvature parity (including NULL optional pointers) */
+  double kappa_retr = -1.0;
+  double accel_retr = -1.0;
+  check_ok(
+      rgdesc_pullback_metric_geodesic_retract(
+          metric, plan, &sys, v, n_dof, step_retr, &kappa_retr, &accel_retr),
+      "geodesic_retract");
+  check_ok(
+      rgdesc_pullback_metric_geodesic_retract(
+          metric, plan, &sys, v, n_dof, step_null_opt, NULL, NULL),
+      "geodesic_retract (NULL opts)");
+  for (size_t i = 0u; i < n_dof; ++i) {
+    require_cond(isfinite(step_retr[i]), "step_retr finite", label);
+    require_cond(
+        fabs(step_retr[i] - (v[i] - 0.5 * gamma_vv[i])) <= tol_dual * (1.0 + fabs(v[i])),
+        "geodesic_retract step",
+        label);
+    require_cond(
+        fabs(step_retr[i] - step_null_opt[i]) <= tol_dual * (1.0 + fabs(step_retr[i])),
+        "geodesic_retract NULL opts parity",
+        label);
+  }
+
+  double kappa_nc = -1.0;
+  double radius_nc = -1.0;
+  double accel_nc = -1.0;
+  check_ok(
+      rgdesc_pullback_metric_normal_curvature(
+          metric, plan, &sys, v, n_dof, &kappa_nc, &radius_nc, &accel_nc),
+      "normal_curvature");
+  require_cond(isfinite(kappa_nc) && kappa_nc >= 0.0, "kappa_nc >= 0", label);
+  require_cond(
+      fabs(kappa_retr - kappa_nc) <= tol_dual * (1.0 + fabs(kappa_nc)),
+      "kappa_retr == kappa_nc",
+      label);
+  require_cond(
+      fabs(accel_retr - accel_nc) <= tol_dual * (1.0 + fabs(accel_nc)),
+      "accel_retr == accel_nc",
+      label);
+  if (kappa_nc > eps) {
+    require_cond(
+        fabs(radius_nc - 1.0 / kappa_nc) <= tol_dual * (1.0 + fabs(radius_nc)),
+        "radius_nc == 1 / kappa_nc",
+        label);
+  }
+  check_ok(
+      rgdesc_pullback_metric_normal_curvature(
+          metric, plan, &sys, v, n_dof, NULL, NULL, NULL),
+      "normal_curvature (NULL opts)");
+
+  /* Parallel transport: w_H - Gamma[v_H, w_H] */
+  check_ok(
+      rgdesc_pullback_metric_christoffel(metric, plan, &sys, v, w_tan, n_dof, gamma_vw),
+      "christoffel(v, w)");
+  check_ok(
+      rgdesc_pullback_metric_parallel_transport(metric, plan, &sys, v, w_tan, n_dof, pt_vec),
+      "parallel_transport");
+  for (size_t i = 0u; i < n_dof; ++i) {
+    require_cond(isfinite(pt_vec[i]), "pt_vec finite", label);
+    require_cond(
+        fabs(pt_vec[i] - (w_tan[i] - gamma_vw[i])) <= tol_dual * (1.0 + fabs(w_tan[i])),
+        "parallel_transport formula",
+        label);
+  }
+
+  /* Riemannian HVP self-adjointness: <u, Hess_G E[v]>_G == <v, Hess_G E[u]>_G */
+  apply_sym_hess_c(u, hu, n_dof);
+  apply_sym_hess_c(v, hv, n_dof);
+  check_ok(
+      rgdesc_pullback_metric_riemannian_hvp(
+          metric, plan, &sys, euc_grad, hu, u, n_dof, rhvp_u),
+      "riemannian_hvp(u)");
+  check_ok(
+      rgdesc_pullback_metric_riemannian_hvp(
+          metric, plan, &sys, euc_grad, hv, v, n_dof, rhvp_v),
+      "riemannian_hvp(v)");
+  double sym_lhs = 0.0;
+  double sym_rhs = 0.0;
+  check_ok(
+      rgdesc_pullback_metric_inner(metric, u, rhvp_v, n_dof, &sym_lhs),
+      "inner(u, rhvp_v)");
+  check_ok(
+      rgdesc_pullback_metric_inner(metric, v, rhvp_u, n_dof, &sym_rhs),
+      "inner(v, rhvp_u)");
+  require_cond(
+      fabs(sym_lhs - sym_rhs) <= tol_solve * (1.0 + fabs(sym_lhs)),
+      "riemannian_hvp self-adjointness",
+      label);
+
+  /* Sectional curvature: K = R / area_sq, 2-plane invariance, collinear rejection */
+  double k1 = 0.0;
+  double r1 = 0.0;
+  double a1 = 0.0;
+  check_ok(
+      rgdesc_pullback_metric_sectional_curvature(
+          metric, plan, &sys, u, v, n_dof, &k1, &r1, &a1),
+      "sectional_curvature(u, v)");
+  require_cond(isfinite(k1) && isfinite(r1) && isfinite(a1) && a1 > 0.0, "sectional finite", label);
+  require_cond(fabs(k1 - r1 / a1) <= tol_dual * (1.0 + fabs(k1)), "K == R / area_sq", label);
+
+  for (size_t i = 0u; i < n_dof; ++i) {
+    u2[i] = u[i] + 0.6 * v[i];
+    v2[i] = -0.4 * u[i] + 1.3 * v[i];
+  }
+  double k2 = 0.0;
+  check_ok(
+      rgdesc_pullback_metric_sectional_curvature(
+          metric, plan, &sys, u2, v2, n_dof, &k2, NULL, NULL),
+      "sectional_curvature(u2, v2)");
+  require_cond(
+      fabs(k1 - k2) <= tol_solve * (1.0 + fabs(k1)),
+      "sectional 2-plane invariance",
+      label);
+
+  require_cond(
+      rgdesc_pullback_metric_sectional_curvature(
+          metric, plan, &sys, u, u, n_dof, &k2, NULL, NULL) == RGDESC_ERR_INVALID_GEOMETRY,
+      "collinear sectional error",
+      label);
+
+  /* Curvature-adaptive geodesic retraction: unclipped, clipped, zero, and NULL opts */
+  const double rate = fmax(kappa_nc * norm_v, 0.5 * accel_nc);
+  require_cond(rate > eps, "curvature rate > eps", label);
+  const double s_small = 0.25 / (1.0 + rate);
+  const double s_large = 4.0 / rate;
+  for (size_t i = 0u; i < n_dof; ++i) {
+    v_small[i] = s_small * v[i];
+    v_large[i] = s_large * v[i];
+    v_zero[i] = 0.0;
+    u_twice[i] = 2.0 * u[i];
+  }
+
+  double step_scale = 0.0;
+  uint8_t clipped_u8 = 1u;
+  double kappa_adap = -1.0;
+  double radius_adap = -1.0;
+  check_ok(
+      rgdesc_pullback_metric_curvature_adaptive_retract(
+          metric, plan, &sys, v_small, n_dof, step_adap, &step_scale, &clipped_u8,
+          &kappa_adap, &radius_adap),
+      "curvature_adaptive_retract (small)");
+  require_cond(fabs(step_scale - 1.0) <= tol_dual, "small step_scale == 1", label);
+  require_cond(clipped_u8 == 0u, "small unclipped", label);
+  require_cond(
+      fabs(kappa_adap - kappa_nc) <= tol_dual * (1.0 + kappa_nc),
+      "small kappa_adap == kappa_nc",
+      label);
+  for (size_t i = 0u; i < n_dof; ++i) {
+    const double lin = s_small * v[i];
+    const double quad = 0.5 * s_small * s_small * gamma_vv[i];
+    const double expected = lin - quad;
+    require_cond(
+        fabs(step_adap[i] - expected) <= tol_solve * (1.0 + fabs(lin) + fabs(quad)),
+        "small adaptive step formula",
+        label);
+  }
+
+  check_ok(
+      rgdesc_pullback_metric_curvature_adaptive_retract(
+          metric, plan, &sys, v_large, n_dof, step_adap, &step_scale, &clipped_u8,
+          &kappa_adap, &radius_adap),
+      "curvature_adaptive_retract (large)");
+  require_cond(clipped_u8 == 1u, "large clipped", label);
+  require_cond(step_scale > 0.0 && step_scale < 1.0, "large step_scale in (0, 1)", label);
+  require_cond(fabs(step_scale - 0.25) <= tol_solve, "large step_scale == 0.25", label);
+  const double eff_scale = step_scale * s_large;
+  require_cond(
+      kappa_adap * eff_scale * norm_v <= 1.0 + tol_solve,
+      "large normal deflection <= 1",
+      label);
+  if (kappa_adap > eps) {
+    require_cond(
+        fabs(radius_adap - 1.0 / kappa_adap) <= tol_dual * (1.0 + fabs(radius_adap)),
+        "adaptive curvature_radius == 1 / kappa",
+        label);
+  }
+  for (size_t i = 0u; i < n_dof; ++i) {
+    const double lin = eff_scale * v[i];
+    const double quad = 0.5 * eff_scale * eff_scale * gamma_vv[i];
+    const double expected = lin - quad;
+    require_cond(
+        fabs(step_adap[i] - expected) <= tol_solve * (1.0 + fabs(lin) + fabs(quad)),
+        "large adaptive step formula",
+        label);
+  }
+
+  check_ok(
+      rgdesc_pullback_metric_curvature_adaptive_retract(
+          metric, plan, &sys, v_large, n_dof, step_adap_null, NULL, NULL, NULL, NULL),
+      "curvature_adaptive_retract (NULL opts)");
+  for (size_t i = 0u; i < n_dof; ++i) {
+    require_cond(
+        fabs(step_adap[i] - step_adap_null[i]) <= tol_dual * (1.0 + fabs(step_adap[i])),
+        "adaptive NULL opts parity",
+        label);
+  }
+
+  check_ok(
+      rgdesc_pullback_metric_curvature_adaptive_retract(
+          metric, plan, &sys, v_zero, n_dof, step_adap, &step_scale, &clipped_u8,
+          &kappa_adap, &radius_adap),
+      "curvature_adaptive_retract (zero)");
+  require_cond(fabs(step_scale - 1.0) <= tol_dual && clipped_u8 == 0u, "zero unclipped", label);
+  require_cond(fabs(kappa_adap) <= tol_dual && isinf(radius_adap) && radius_adap > 0.0,
+      "zero flat radius inf", label);
+  for (size_t i = 0u; i < n_dof; ++i) {
+    require_cond(fabs(step_adap[i]) <= tol_dual, "zero adaptive step == 0", label);
+  }
+
+  /* Intrinsic Ricci curvature: ratio, quadratic scaling, zero tangent, NULL opts */
+  double ip_uu = 0.0;
+  check_ok(rgdesc_pullback_metric_inner(metric, u, u, n_dof, &ip_uu), "metric_inner(u, u)");
+  require_cond(ip_uu > 0.0, "ip_uu > 0", label);
+  double ric_uu = 0.0;
+  double norm_ric = 0.0;
+  double h_norm_ric = 0.0;
+  check_ok(
+      rgdesc_pullback_metric_ricci_curvature(
+          metric, plan, &sys, u, n_dof, &ric_uu, &norm_ric, &h_norm_ric),
+      "ricci_curvature(u)");
+  require_cond(
+      isfinite(ric_uu) && isfinite(norm_ric) && isfinite(h_norm_ric) && h_norm_ric >= 0.0,
+      "ricci finite",
+      label);
+  require_cond(
+      fabs(norm_ric - ric_uu / ip_uu) <= tol_solve * (1.0 + fabs(norm_ric)),
+      "normalized_ricci == ricci_uu / ||u||_G^2",
+      label);
+
+  double ric_2u = 0.0;
+  double norm_ric_2u = 0.0;
+  check_ok(
+      rgdesc_pullback_metric_ricci_curvature(
+          metric, plan, &sys, u_twice, n_dof, &ric_2u, &norm_ric_2u, NULL),
+      "ricci_curvature(2u)");
+  require_cond(
+      fabs(ric_2u - 4.0 * ric_uu) <= tol_solve * (1.0 + fabs(ric_2u)),
+      "ricci quadratic scaling",
+      label);
+  require_cond(
+      fabs(norm_ric_2u - norm_ric) <= tol_solve * (1.0 + fabs(norm_ric)),
+      "normalized_ricci scale invariance",
+      label);
+
+  double ric_zero = 1.0;
+  double norm_ric_zero = 1.0;
+  check_ok(
+      rgdesc_pullback_metric_ricci_curvature(
+          metric, plan, &sys, v_zero, n_dof, &ric_zero, &norm_ric_zero, NULL),
+      "ricci_curvature(0)");
+  require_cond(fabs(ric_zero) <= tol_dual && fabs(norm_ric_zero) <= tol_dual, "ricci(0) == 0", label);
+  check_ok(
+      rgdesc_pullback_metric_ricci_curvature(
+          metric, plan, &sys, u, n_dof, NULL, NULL, NULL),
+      "ricci_curvature (NULL opts)");
+
+  /* Intrinsic scalar curvature: Gauss identity, mean curvature parity, mean K, NULL opts */
+  double scal_s = 0.0;
+  double h_norm_sc = 0.0;
+  double frob_sq = 0.0;
+  double mean_k = 0.0;
+  check_ok(
+      rgdesc_pullback_metric_scalar_curvature(
+          metric, plan, &sys, &scal_s, &h_norm_sc, &frob_sq, &mean_k),
+      "scalar_curvature");
+  require_cond(
+      isfinite(scal_s) && isfinite(h_norm_sc) && h_norm_sc >= 0.0 &&
+          isfinite(frob_sq) && frob_sq >= 0.0 && isfinite(mean_k),
+      "scalar_curvature finite",
+      label);
+  require_cond(
+      fabs(h_norm_ric - h_norm_sc) <= tol_solve * (1.0 + h_norm_sc),
+      "ricci/scalar mean_curvature_norm parity",
+      label);
+  require_cond(
+      fabs((h_norm_sc * h_norm_sc - frob_sq) - scal_s) <=
+          tol_solve * (1.0 + fabs(scal_s) + frob_sq),
+      "Gauss scalar curvature identity",
+      label);
+  const size_t k_free = rgdesc_pullback_metric_free_dim(metric);
+  require_cond(k_free >= 2u, "k_free >= 2", label);
+  const double expected_mean_k = scal_s / (double)(k_free * (k_free - 1u));
+  require_cond(
+      fabs(mean_k - expected_mean_k) <= tol_dual * (1.0 + fabs(mean_k)),
+      "mean_sectional_curvature == S / (k*(k-1))",
+      label);
+  check_ok(
+      rgdesc_pullback_metric_scalar_curvature(metric, plan, &sys, NULL, NULL, NULL, NULL),
+      "scalar_curvature (NULL opts)");
+
+  /* Error-path checks for the 3 new curvature/retraction entry points */
+  require_cond(
+      rgdesc_pullback_metric_curvature_adaptive_retract(
+          metric, plan, &sys, v, n_dof - 1u, step_adap, NULL, NULL, NULL, NULL) ==
+          RGDESC_ERR_DIM_MISMATCH,
+      "adaptive retract dim mismatch",
+      label);
+  require_cond(
+      rgdesc_pullback_metric_curvature_adaptive_retract(
+          metric, plan, &sys, v, n_dof, NULL, NULL, NULL, NULL, NULL) == RGDESC_ERR_NULL,
+      "adaptive retract NULL step_out",
+      label);
+  require_cond(
+      rgdesc_pullback_metric_ricci_curvature(
+          metric, plan, &sys, u, n_dof - 1u, NULL, NULL, NULL) == RGDESC_ERR_DIM_MISMATCH,
+      "ricci dim mismatch",
+      label);
+  require_cond(
+      rgdesc_pullback_metric_scalar_curvature(NULL, plan, &sys, NULL, NULL, NULL, NULL) ==
+          RGDESC_ERR_NULL,
+      "scalar NULL metric",
+      label);
+
+  /* 4. Explicit damping, custom weights, and frozen coordinate */
+  for (size_t r = 0u; r < dim; ++r) {
+    custom_w[r] = 1.5;
+  }
+  frozen[2] = 1u;
+  rgdesc_pullback_metric_t *metric_fixed = rgdesc_pullback_metric_create(
+      plan, &sys, custom_w, dim, frozen, n_dof, 0u, 0.25, &metric_st);
+  check_ok(metric_st, "pullback_metric_create (fixed)");
+  require_cond(metric_fixed != NULL, "metric_fixed != NULL", label);
+  require_cond(
+      fabs(rgdesc_pullback_metric_eff_damping(metric_fixed) - 0.25) <= tol_dual,
+      "fixed eff_damping",
+      label);
+  require_cond(isnan(rgdesc_pullback_metric_oas_rho(metric_fixed)), "fixed oas_rho NaN", label);
+  require_cond(
+      rgdesc_pullback_metric_free_dim(metric_fixed) == n_dof - 1u,
+      "fixed free_dim",
+      label);
+  check_ok(
+      rgdesc_pullback_metric_christoffel(metric_fixed, plan, &sys, u, v, n_dof, gamma_f),
+      "christoffel (fixed)");
+  require_cond(
+      isfinite(gamma_f[2]) && fabs(gamma_f[2]) <= 0.0,
+      "frozen coordinate zeroed",
+      label);
+
+  rgdesc_pullback_metric_free(metric_fixed);
+  rgdesc_pullback_metric_free(metric);
+  free(step_adap_null);
+  free(step_adap);
+  free(u_twice);
+  free(v_zero);
+  free(v_large);
+  free(v_small);
+  free(gamma_f);
+  free(frozen);
+  free(custom_w);
+  free(rhvp_v);
+  free(rhvp_u);
+  free(hv);
+  free(hu);
+  free(pt_vec);
+  free(step_null_opt);
+  free(step_retr);
+  free(gamma_vw);
+  free(gamma_vv);
+  free(gamma_vu);
+  free(gamma_uv);
+  free(rgrad);
+  free(euc_grad);
+  free(hwv);
+  free(w_desc);
+  free(jvp_m);
+  free(jvp_p);
+  free(pos_m);
+  free(pos_p);
+  free(d2_vu);
+  free(d2_uv);
+  free(v2);
+  free(u2);
+  free(w_raw);
+  free(v_raw);
+  free(u_raw);
+  free(w_tan);
+  free(v);
+  free(u);
+}
+
+static void test_second_order_and_pullback_metric(void) {
+  /* Null-handle safety */
+  require_cond(rgdesc_supports_second_order(NULL) == 0, "null supports_second_order", "null");
+  require_cond(rgdesc_pullback_metric_eff_damping(NULL) == 0.0, "null eff_damping", "null");
+  require_cond(isnan(rgdesc_pullback_metric_oas_rho(NULL)), "null oas_rho", "null");
+  require_cond(rgdesc_pullback_metric_trace_gram(NULL) == 0.0, "null trace_gram", "null");
+  require_cond(rgdesc_pullback_metric_free_dim(NULL) == 0u, "null free_dim", "null");
+  require_cond(rgdesc_pullback_metric_n_dof(NULL) == 0u, "null n_dof", "null");
+  rgdesc_pullback_metric_free(NULL);
+
+  const double pos[12] = {
+      0.0, 0.0, 0.0,
+      1.35, 0.12, -0.08,
+      -0.45, 1.38, 0.31,
+      0.28, -0.52, 1.44,
+  };
+  const uint32_t species[4] = {6u, 7u, 1u, 1u};
+  const uint32_t vocab[3] = {1u, 6u, 7u};
+
+  /* SOAP */
+  rgdesc_soap_config_t soap_cfg = rgdesc_soap_config_default();
+  soap_cfg.cutoff = 4.0;
+  soap_cfg.smoothing_width = 0.5;
+  soap_cfg.gaussian_width = 0.35;
+  soap_cfg.max_radial = 3u;
+  soap_cfg.max_angular = 2u;
+  soap_cfg.normalization = RGDESC_NORM_NONE;
+  soap_cfg.species_vocab = vocab;
+  soap_cfg.n_species = 3u;
+  rgdesc_plan_t *soap_plan = NULL;
+  check_ok(rgdesc_plan_create_soap(&soap_cfg, &soap_plan), "create_soap (2nd order)");
+  verify_second_order_and_metric(soap_plan, pos, 4u, species, "soap");
+  rgdesc_plan_destroy(soap_plan);
+
+  /* ACE */
+  rgdesc_ace_config_t ace_cfg = rgdesc_ace_config_default();
+  ace_cfg.cutoff = 4.0;
+  ace_cfg.smoothing_width = 0.5;
+  ace_cfg.gaussian_width = 0.35;
+  ace_cfg.max_radial = 3u;
+  ace_cfg.max_angular = 2u;
+  ace_cfg.radial_basis = RGDESC_RADIAL_CHEBYSHEV;
+  ace_cfg.normalization = RGDESC_NORM_NONE;
+  ace_cfg.species_vocab = vocab;
+  ace_cfg.n_species = 3u;
+  rgdesc_plan_t *ace_plan = NULL;
+  check_ok(rgdesc_plan_create_ace(&ace_cfg, &ace_plan), "create_ace (2nd order)");
+  verify_second_order_and_metric(ace_plan, pos, 4u, species, "ace");
+  rgdesc_plan_destroy(ace_plan);
+
+  /* Morse */
+  rgdesc_pair_config_t pair_cfg = rgdesc_pair_config_default();
+  rgdesc_plan_t *morse_plan = NULL;
+  check_ok(rgdesc_plan_create_morse(&pair_cfg, &morse_plan), "create_morse (2nd order)");
+  verify_second_order_and_metric(morse_plan, pos, 4u, NULL, "morse");
+
+  /* Error-path validation (dim mismatch and invalid negative damping) */
+  rgdesc_system_t sys = rgdesc_system_default();
+  sys.n_atoms = 4u;
+  sys.positions = pos;
+  double dummy_v[12] = {0.0};
+  double dummy_hvp[12] = {0.0};
+  double dummy_out[6] = {0.0};
+  require_cond(
+      rgdesc_directional_second_derivative(
+          morse_plan, &sys, dummy_v, dummy_v, 11u, dummy_out, 6u) == RGDESC_ERR_DIM_MISMATCH,
+      "d2 dim mismatch rejects cleanly",
+      "morse");
+  require_cond(
+      rgdesc_weighted_hessian_vec(
+          morse_plan, &sys, dummy_out, 5u, dummy_v, 12u, dummy_hvp, 12u) == RGDESC_ERR_DIM_MISMATCH,
+      "weighted_hessian_vec dim mismatch rejects cleanly",
+      "morse");
+  rgdesc_status_t bad_st = RGDESC_OK;
+  rgdesc_pullback_metric_t *bad_metric = rgdesc_pullback_metric_create(
+      morse_plan, &sys, NULL, 0u, NULL, 0u, 1u, -1.0, &bad_st);
+  require_cond(
+      bad_metric == NULL && bad_st == RGDESC_ERR_INVALID_CONFIG,
+      "negative damping rejected",
+      "morse");
+  rgdesc_plan_destroy(morse_plan);
+
+  /* InvDist */
+  rgdesc_plan_t *inv_plan = NULL;
+  check_ok(rgdesc_plan_create_invdist(&pair_cfg, &inv_plan), "create_invdist (2nd order)");
+  verify_second_order_and_metric(inv_plan, pos, 4u, NULL, "invdist");
+  rgdesc_plan_destroy(inv_plan);
+
+  /* Steinhardt (smooth C2 q_l and Lechner-Dellago averaged qbar_l) */
+  const uint32_t l_vals[2] = {4u, 6u};
+  rgdesc_steinhardt_config_t st_cfg = rgdesc_steinhardt_config_default();
+  st_cfg.cutoff = 2.8;
+  st_cfg.smoothing_kind = RGDESC_SMOOTHING_POLYNOMIAL_C2;
+  st_cfg.smoothing_width = 1.0;
+  st_cfg.aggregation = RGDESC_AGG_PER_ATOM;
+  st_cfg.l_values = l_vals;
+  st_cfg.n_l_values = 2u;
+  st_cfg.averaged_qbar = 0u;
+  rgdesc_plan_t *st_ql = NULL;
+  check_ok(rgdesc_plan_create_steinhardt(&st_cfg, &st_ql), "create_steinhardt ql (2nd order)");
+  verify_second_order_and_metric(st_ql, pos, 4u, NULL, "steinhardt_ql");
+  rgdesc_plan_destroy(st_ql);
+
+  st_cfg.averaged_qbar = 1u;
+  rgdesc_plan_t *st_qbar = NULL;
+  check_ok(rgdesc_plan_create_steinhardt(&st_cfg, &st_qbar), "create_steinhardt qbar (2nd order)");
+  verify_second_order_and_metric(st_qbar, pos, 4u, NULL, "steinhardt_qbar");
+  rgdesc_plan_destroy(st_qbar);
+}
+
 int main(void) {
   test_abi_and_errors();
   test_soap_and_dlpack();
   test_ace_pair_steinhardt();
   test_ini_and_toml_parsers();
   test_pullback_and_active_atoms();
+  test_second_order_and_pullback_metric();
   printf("c_abi_test: ALL PASSED\n");
   return 0;
 }

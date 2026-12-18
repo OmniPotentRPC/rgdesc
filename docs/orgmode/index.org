@@ -5,20 +5,22 @@
 .. raw:: html
 
    <div class="rgdesc-hero">
-     <img class="rgdesc-hero-logo rgdesc-hero-logo-light" src="_static/logo-light.svg" alt="rgdesc -- Differentiable Descriptors">
-     <img class="rgdesc-hero-logo rgdesc-hero-logo-dark" src="_static/logo-dark.svg" alt="rgdesc -- Differentiable Descriptors">
-     <p class="rgdesc-hero-lead">Pure-Rust differentiable atomistic structural descriptors, exact analytic Jacobians, sparse environment blocks, matrix-free JVP/VJP operators, and parameter-free OAS Riemannian pullback.</p>
+     <img class="rgdesc-hero-logo rgdesc-hero-logo-light" src="_static/logo-light.svg" alt="rgdesc -- Differentiable Descriptors and Riemannian Pullback Geometry">
+     <img class="rgdesc-hero-logo rgdesc-hero-logo-dark" src="_static/logo-dark.svg" alt="rgdesc -- Differentiable Descriptors and Riemannian Pullback Geometry">
+     <p class="rgdesc-hero-lead">Pure-Rust differentiable atomistic structural descriptors, exact matrix-free first- and second-order analytic derivatives, exact isometric-graph Levi-Civita Riemannian pullback geometry (curvature-adaptive retraction, Gauss sectional/Ricci/scalar curvature, Riemannian Newton-CG), and certified rgsafemath 0.6.0 numerics.</p>
      <div class="rgdesc-hero-pills">
        <span>SOAP &amp; ACE (nu=2,3)</span>
-       <span>Exact Analytic Jacobians</span>
-       <span>rgsafemath Compensated Gram</span>
-       <span>Zero CMake / Zero libtorch</span>
-       <span>Rust | C | C++20 | Fortran | Python</span>
+       <span>Exact 1st &amp; 2nd-Order AD</span>
+       <span>Isometric-Graph Riemannian Geometry</span>
+       <span>Riemannian Newton-CG &amp; Gauss Curvature</span>
+       <span>rgsafemath 0.6.0 Certified Numerics</span>
+       <span>Rust | C11 | C++20 | Fortran 2008 | Python</span>
      </div>
      <div class="rgdesc-hero-actions">
-       <a class="rgdesc-btn rgdesc-btn-primary" href="tutorials/getting_started_rust.html">Get started (Rust)</a>
+       <a class="rgdesc-btn rgdesc-btn-primary" href="tutorials/riemannian_pullback_geometry.html">Riemannian Geometry Tutorial</a>
+       <a class="rgdesc-btn rgdesc-btn-ghost" href="tutorials/getting_started_rust.html">Get started (Rust)</a>
        <a class="rgdesc-btn rgdesc-btn-ghost" href="tutorials/getting_started_python.html">Python / NumPy / ASE</a>
-       <a class="rgdesc-btn rgdesc-btn-ghost" href="howto/descriptor_space_neb_and_pullback.html">Riemannian NEB &amp; Pullback</a>
+       <a class="rgdesc-btn rgdesc-btn-ghost" href="howto/descriptor_space_neb_and_pullback.html">NEB &amp; Pullback Guide</a>
      </div>
    </div>
 
@@ -34,6 +36,16 @@
        <div class="rgd-metric-sub">Worst central finite-difference error across SOAP, ACE, Morse, and Steinhardt</div>
      </div>
      <div class="rgdesc-metric-card">
+       <div class="rgd-metric-value">&lt; 1e-13</div>
+       <div class="rgd-metric-label">2nd-Order Adjoint Duality</div>
+       <div class="rgd-metric-sub">Exact bilinear symmetry and &lt;u, (D_v J)^T w&gt; = &lt;w, D^2 Phi[u,v]&gt; via solid-harmonic dual 1-jets</div>
+     </div>
+     <div class="rgdesc-metric-card">
+       <div class="rgd-metric-value">&lt; 1e-13</div>
+       <div class="rgd-metric-label">Gauss Curvature &amp; II Orthogonality</div>
+       <div class="rgd-metric-sub">Exact isometric-graph Christoffel, normal, sectional, Ricci, and scalar curvature</div>
+     </div>
+     <div class="rgdesc-metric-card">
        <div class="rgd-metric-value">1.23x</div>
        <div class="rgd-metric-label">N=320 SOAP Jacobian Ratio</div>
        <div class="rgd-metric-sub">476 ms eval+Jacobian vs 387 ms eval-only; 20.8% sparse support storage</div>
@@ -47,20 +59,26 @@
 #+end_export
 
 ~rgdesc~ computes rotationally and permutationally invariant atomistic structural
-descriptors together with exact analytic Cartesian derivatives across Rust, C, C++20,
-Fortran, and Python. Its core (~rgdesc-core~) builds with zero CMake and zero
-libtorch dependencies directly on [[https://lode-org.github.io/minimage][minimage]], [[https://docs.rs/linkcell][linkcell]], and [[https://rgsafemath.rgoswami.me][rgsafemath]] for free clusters,
-orthorhombic boxes, general triclinic cells, and mixed periodic/open slab or wire
-geometries.
+descriptors together with exact analytic first- and second-order Cartesian
+derivatives and exact isometric-graph Levi-Civita Riemannian pullback geometry
+across the [[https://scimap.rgoswami.me][scimap.rgoswami.me]] scientific stack. Its core (~rgdesc-core~)
+builds with zero CMake and zero libtorch dependencies directly on
+[[https://lode-org.github.io/minimage][minimage]], [[https://docs.rs/linkcell][linkcell]], and [[https://rgsafemath.rgoswami.me][rgsafemath]] 0.6.0 (certified
+~dot2~ / ~Sum2~ / ~blue_norm2~ / ~mgs2_reorthogonalize~ / ~ruiz_equilibrate~ /
+~ozaki2_gemm~ / ~angle_rad~ / ~unit_roundoff~, with zero hardcoded magic
+tolerances) for free clusters, orthorhombic boxes, general triclinic cells, and
+mixed periodic/open slab or wire geometries.
 
 Every descriptor configuration carries a canonical versioned ~DescriptorSchema~ and
 deterministic SHA-256 ~DescriptorDigest~, ensuring catalog provenance across
-surrogate training, saddle-point searches, and multi-language runtimes.
+surrogate training (~gpridge~), local Riemannian optimization (~rgmin~),
+saddle-point searches (~rgsaddle~), landscape mapping (~landfold~), active-atom
+screening (~amsel~), and descriptor-space annealing (~anneal~).
 
 * Install
 
 #+begin_src console
-$ cargo add rgdesc-core                      # Pure-Rust core with faer SIMD + rgsafemath dot2
+$ cargo add rgdesc-core                      # Pure-Rust core: 1st/2nd-order AD, PullbackMetric, rgsafemath 0.6
 $ cargo add rgdesc-conf                      # INI / TOML / JSON / rgconf Cap'n Proto adapters
 $ cargo cinstall --manifest-path crates/rgdesc-capi/Cargo.toml --prefix /usr/local
 $ pip install rgdesc                         # PyO3 abi3-py310 wheels (NumPy + DLPack + ASE)
@@ -68,14 +86,18 @@ $ pip install rgdesc                         # PyO3 abi3-py310 wheels (NumPy + D
 
 * First minute
 
-Evaluate a species-resolved SOAP power spectrum, its exact analytic dense Jacobian,
-and a parameter-free OAS Riemannian geometry pullback on an HCN molecule:
+Evaluate a species-resolved SOAP power spectrum, pre-factor its exact
+isometric-graph Riemannian metric \(G_\lambda = J_Z^T W J_Z + \lambda I_k\) with
+parameter-free OAS shrinkage (~damping == 0.0~), take a second-order geodesic
+retraction step, and query normal and Gauss-equation sectional curvature on an
+HCN molecule:
 
 #+begin_src rust
 use ndarray::Array1;
 use rgdesc_core::{
     regularized_pullback, Aggregation, CellSpec, Descriptor, Normalization,
-    PullbackConfig, PullbackConstraints, SoapConfig, SoapDescriptor, SystemView,
+    PullbackConfig, PullbackConstraints, PullbackMetric, SoapConfig,
+    SoapDescriptor, SystemView,
 };
 
 let positions = [[0.0, 0.0, 0.0], [1.06, 0.0, 0.0], [2.22, 0.0, 0.0]];
@@ -93,32 +115,76 @@ let soap = SoapDescriptor::new(SoapConfig {
 })?;
 
 let (val, jac) = soap.compute_with_jacobian(&sys)?;
-let desired = Array1::from_elem(val.len(), 1e-3);
 let weights = Array1::ones(val.len());
+let mut constraints = PullbackConstraints::unconstrained(3 * sys.n_moving());
+constraints.remove_translation = true;
+
+// First-order parameter-free OAS pullback step
+let desired = Array1::from_elem(val.len(), 1e-3);
 let pb = regularized_pullback(
     jac.view(),
     desired.view(),
     weights.view(),
     None,
-    &PullbackConstraints::unconstrained(3 * sys.n_moving()),
+    &constraints,
     PullbackConfig::oas(0.05, 1.0),
 )?;
+
+// Exact isometric-graph Levi-Civita Riemannian geometry over (H, G_lambda)
+let metric = PullbackMetric::from_descriptor(
+    &soap,
+    &sys,
+    weights.view(),
+    &constraints,
+    0.0, // parameter-free closed-form OAS damping
+)?;
+let v = vec![0.02, 0.0, 0.0, -0.01, 0.01, 0.0, -0.01, -0.01, 0.0];
+let u = vec![0.0, 0.02, 0.0, 0.01, -0.01, 0.0, -0.01, -0.01, 0.0];
+let retr = metric.geodesic_retraction(&soap, &sys, &v)?;
+let nc = metric.normal_curvature(&soap, &sys, &v)?;
+let sc = metric.sectional_curvature(&soap, &sys, &u, &v)?;
 #+end_src
+
+* Ecosystem integration
+
+~rgdesc~ fits into the [[https://scimap.rgoswami.me][scimap.rgoswami.me]] scientific computing ecosystem:
+
+- *~rgsafemath~ (0.6.0)*: certified compensated reductions (~dot2~, ~Sum2~),
+  overflow-free ~blue_norm2~, ~mgs2_reorthogonalize~, ~ruiz_equilibrate~, Ozaki
+  Scheme II ~ozaki2_gemm~, Kahan ~angle_rad~, and ~unit_roundoff~ thresholds.
+- *~rgmin~*: consumes ~PullbackMetric~ (~riemannian_gradient~, ~riemannian_hvp~,
+  ~riemannian_newton_cg~, ~geodesic_retraction~,
+  ~curvature_adaptive_geodesic_retraction~, ~parallel_transport~,
+  ~normal_curvature~) for intrinsic Riemannian local optimization.
+- *~rgsaddle~*: drives descriptor-space NEB, geodesic interpolation, minimum-mode
+  searches, and IRC paths using ~SoapDescriptor~, ~AceDescriptor~,
+  ~MorsePairDescriptor~, OAS ~regularized_pullback~, and ~PullbackMetric~.
+- *~gpridge~*: consumes ~SoapDescriptor::eval_sparse_environments~,
+  ~InverseDistanceDescriptor~ + ~build_pair_scheme~, and ~DescriptorDigest~ keys.
+- *~landfold~*: fingerprints conformational basins with ~DescriptorDigest~ and
+  ~leader_cluster~ and audits chart folding via ~normal_curvature~,
+  ~sectional_curvature~, ~ricci_curvature~, and ~scalar_curvature~.
+- *~amsel~* & *~anneal~*: run scale-invariant auto-\(r_{\mathrm{nn}}\) SOAP active-atom
+  selection (~select_active_atoms~), universal pair-angular-chiral blocks,
+  ~SpeciesLeftover~ residuals, and DECAF leader clustering.
 
 * Documentation map
 
-This documentation follows the [[https://diataxis.fr/][Diátaxis]] framework:
+This documentation follows the [[https://diataxis.fr/][Diataxis]] framework:
 
 - *Tutorials* walk through complete end-to-end workflows in Rust, Python, and C/C++20/Fortran.
 - *How-to guides* solve concrete tasks: periodic slabs and triclinic cells, descriptor-space
-  NEB and Riemannian pullback, loading ~eOn~ / ~amsel~ / ~rgconf~ configs, Strassen-Winograd
-  and Enzyme acceleration, and wrapping custom external providers.
-- *Reference* documents every descriptor family, the C ABI v1.0 wire discipline, and the
+  NEB and exact Riemannian pullback geometry (~PullbackMetric~), loading ~eOn~ / ~amsel~ /
+  ~rgconf~ configs, Strassen-Winograd and Enzyme acceleration, and wrapping custom external providers.
+- *Reference* documents every descriptor family (including second-order support),
+  ~PullbackMetric~ and certified Gram APIs, the C ABI v1.0 wire discipline, and the
   complete configuration key table.
-- *Explanation* covers the mathematical formulations (nonsingular homogeneous solid harmonics,
-  Miller scaled modified Bessel recurrence, analytic Löwdin GTO orthogonalization, homothetic
-  auto-\(r_{\mathrm{nn}}\), dyadic-prescaled Strassen-Winograd stability) and the role of
-  ~rgdesc~ across the OmniPotentRPC and LODE scientific stack.
+- *Explanation* covers the mathematical formulations (nonsingular homogeneous solid harmonics
+  and dual 1-jets, Miller scaled modified Bessel recurrence and ODE, analytic Lowdin GTO
+  orthogonalization, Exact Isometric Graph Immersion Theorem and Gauss sectional curvature,
+  certified ~rgsafemath~ 0.6.0 numerics, homothetic auto-\(r_{\mathrm{nn}}\), and
+  dyadic-prescaled Strassen-Winograd stability) and the role of ~rgdesc~ across
+  [[https://scimap.rgoswami.me][scimap.rgoswami.me]].
 
 #+begin_export rst
 .. toctree::
@@ -126,6 +192,7 @@ This documentation follows the [[https://diataxis.fr/][Diátaxis]] framework:
    :caption: Tutorials
 
    tutorials/getting_started_rust
+   tutorials/riemannian_pullback_geometry
    tutorials/getting_started_python
    tutorials/getting_started_c_cpp_fortran
 

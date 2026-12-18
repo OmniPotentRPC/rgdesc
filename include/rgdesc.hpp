@@ -3,9 +3,9 @@
  * @brief Header-only C++20 RAII wrapper for `rgdesc`.
  *
  * Wraps the stable C ABI (`rgdesc.h`) with move-only RAII handles (`Plan`,
- * `DlpackTensor`), `std::span`-based zero-copy system views (`SystemView`),
- * typed exceptions (`Error`), and optional `Eigen::Map` helpers when
- * `<Eigen/Core>` (`EIGEN_CORE_H`) is included prior to this header.
+ * `PullbackMetric`, `DlpackTensor`), `std::span`-based zero-copy system views
+ * (`SystemView`), typed exceptions (`Error`), and optional `Eigen::Map`
+ * helpers when `<Eigen/Core>` (`EIGEN_CORE_H`) is included prior to this header.
  */
 #ifndef RGDESC_HPP
 #define RGDESC_HPP
@@ -13,9 +13,11 @@
 #include "rgdesc.h"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -61,6 +63,12 @@ inline void check(rgdesc_status_t st, const char *context = nullptr) {
 struct PlanDeleter {
   void operator()(rgdesc_plan_t *p) const noexcept {
     rgdesc_plan_destroy(p);
+  }
+};
+
+struct PullbackMetricDeleter {
+  void operator()(rgdesc_pullback_metric_t *m) const noexcept {
+    rgdesc_pullback_metric_free(m);
   }
 };
 
@@ -280,6 +288,51 @@ struct ActiveAtomsResult {
   std::vector<double> scores;
 };
 
+/** Result of an exact second-order geodesic retraction `R_x^{(2)}(v)`. */
+struct GeodesicRetractResult {
+  std::vector<double> step;
+  double kappa_normal = 0.0;
+  double acceleration_ratio = 0.0;
+};
+
+/** Result of parameter-free directional normal curvature diagnostics along `v`. */
+struct NormalCurvatureResult {
+  double kappa_normal = 0.0;
+  double curvature_radius = 0.0;
+  double acceleration_ratio = 0.0;
+};
+
+/** Result of exact intrinsic Riemannian sectional curvature via the Gauss equation. */
+struct SectionalCurvatureResult {
+  double sectional_curvature = 0.0;
+  double riemann_uvvu = 0.0;
+  double area_sq = 0.0;
+};
+
+/** Result of parameter-free curvature-adaptive second-order geodesic retraction. */
+struct CurvatureAdaptiveRetractionResult {
+  std::vector<double> step;
+  double step_scale = 1.0;
+  bool clipped = false;
+  double kappa_normal = 0.0;
+  double curvature_radius = 0.0;
+};
+
+/** Result of exact intrinsic directional Ricci curvature via the contracted Gauss equation. */
+struct RicciCurvatureResult {
+  double ricci_uu = 0.0;
+  double normalized_ricci = 0.0;
+  double mean_curvature_norm = 0.0;
+};
+
+/** Result of exact intrinsic Riemannian scalar curvature via the Gauss equation. */
+struct ScalarCurvatureResult {
+  double scalar_curvature = 0.0;
+  double mean_curvature_norm = 0.0;
+  double frobenius_ii_sq = 0.0;
+  double mean_sectional_curvature = 0.0;
+};
+
 /** Move-only RAII descriptor evaluation plan. */
 class Plan {
  public:
@@ -449,8 +502,374 @@ class Plan {
     return DlpackTensor(tensor);
   }
 
+  /** Return `true` if this plan supports exact analytic second-order derivatives. */
+  [[nodiscard]] bool supports_second_order() const noexcept {
+    return rgdesc_supports_second_order(handle_.get()) != 0;
+  }
+
+  /** Evaluate the exact analytic second directional derivative `D^2 p(x)[u, v]`. */
+  [[nodiscard]] std::vector<double> directional_second_derivative(
+      const SystemView &sys,
+      std::span<const double> u,
+      std::span<const double> v) const {
+    if (u.size() != v.size()) {
+      throw Error(
+          RGDESC_ERR_DIM_MISMATCH,
+          "directional_second_derivative: u and v lengths differ");
+    }
+    const rgdesc_system_t c_sys = sys.to_c();
+    size_t d = 0;
+    detail::check(rgdesc_plan_dim(handle_.get(), &c_sys, &d), "rgdesc_plan_dim");
+    std::vector<double> out(d, 0.0);
+    detail::check(
+        rgdesc_directional_second_derivative(
+            handle_.get(),
+            &c_sys,
+            u.empty() ? nullptr : u.data(),
+            v.empty() ? nullptr : v.data(),
+            u.size(),
+            out.empty() ? nullptr : out.data(),
+            out.size()),
+        "rgdesc_directional_second_derivative");
+    return out;
+  }
+
+  /** Evaluate the exact analytic weighted Hessian-vector product `(D_v J(x))^T w`. */
+  [[nodiscard]] std::vector<double> weighted_hessian_vec(
+      const SystemView &sys,
+      std::span<const double> w,
+      std::span<const double> v) const {
+    const rgdesc_system_t c_sys = sys.to_c();
+    const size_t n_dof = 3u * sys.n_moving();
+    std::vector<double> out(n_dof, 0.0);
+    detail::check(
+        rgdesc_weighted_hessian_vec(
+            handle_.get(),
+            &c_sys,
+            w.empty() ? nullptr : w.data(),
+            w.size(),
+            v.empty() ? nullptr : v.data(),
+            v.size(),
+            out.empty() ? nullptr : out.data(),
+            out.size()),
+        "rgdesc_weighted_hessian_vec");
+    return out;
+  }
+
  private:
   std::unique_ptr<rgdesc_plan_t, detail::PlanDeleter> handle_;
+};
+
+/** Move-only RAII pre-factored constrained Riemannian pullback metric `G_lambda`. */
+class PullbackMetric {
+ public:
+  PullbackMetric() noexcept = default;
+  explicit PullbackMetric(rgdesc_pullback_metric_t *raw) noexcept : handle_(raw) {}
+
+  /**
+   * Pre-factor `G_lambda = J_Z^T W J_Z + lambda I_k` at configuration `sys`.
+   *
+   * Pass `damping == 0.0` (default) to select parameter-free closed-form OAS.
+   */
+  [[nodiscard]] static PullbackMetric create(
+      const Plan &plan,
+      const SystemView &sys,
+      std::span<const double> weights = {},
+      std::span<const uint8_t> frozen_mask = {},
+      bool remove_translation = false,
+      double damping = 0.0) {
+    const rgdesc_system_t c_sys = sys.to_c();
+    rgdesc_status_t st = RGDESC_OK;
+    rgdesc_pullback_metric_t *raw = rgdesc_pullback_metric_create(
+        plan.raw(),
+        &c_sys,
+        weights.empty() ? nullptr : weights.data(),
+        weights.size(),
+        frozen_mask.empty() ? nullptr : frozen_mask.data(),
+        frozen_mask.size(),
+        static_cast<uint8_t>(remove_translation ? 1u : 0u),
+        damping,
+        &st);
+    detail::check(st, "rgdesc_pullback_metric_create");
+    return PullbackMetric(raw);
+  }
+
+  [[nodiscard]] rgdesc_pullback_metric_t *raw() const noexcept { return handle_.get(); }
+  [[nodiscard]] explicit operator bool() const noexcept { return static_cast<bool>(handle_); }
+
+  [[nodiscard]] double eff_damping() const noexcept {
+    return rgdesc_pullback_metric_eff_damping(handle_.get());
+  }
+
+  [[nodiscard]] std::optional<double> oas_rho() const noexcept {
+    const double rho = rgdesc_pullback_metric_oas_rho(handle_.get());
+    if (std::isnan(rho)) {
+      return std::nullopt;
+    }
+    return rho;
+  }
+
+  [[nodiscard]] double trace_gram() const noexcept {
+    return rgdesc_pullback_metric_trace_gram(handle_.get());
+  }
+
+  [[nodiscard]] size_t free_dim() const noexcept {
+    return rgdesc_pullback_metric_free_dim(handle_.get());
+  }
+
+  [[nodiscard]] size_t n_dof() const noexcept {
+    return rgdesc_pullback_metric_n_dof(handle_.get());
+  }
+
+  [[nodiscard]] double metric_inner(
+      std::span<const double> u,
+      std::span<const double> v) const {
+    if (u.size() != v.size()) {
+      throw Error(RGDESC_ERR_DIM_MISMATCH, "metric_inner: u and v lengths differ");
+    }
+    double out = 0.0;
+    detail::check(
+        rgdesc_pullback_metric_inner(
+            handle_.get(),
+            u.empty() ? nullptr : u.data(),
+            v.empty() ? nullptr : v.data(),
+            u.size(),
+            &out),
+        "rgdesc_pullback_metric_inner");
+    return out;
+  }
+
+  [[nodiscard]] double metric_norm(std::span<const double> v) const {
+    double out = 0.0;
+    detail::check(
+        rgdesc_pullback_metric_norm(
+            handle_.get(),
+            v.empty() ? nullptr : v.data(),
+            v.size(),
+            &out),
+        "rgdesc_pullback_metric_norm");
+    return out;
+  }
+
+  [[nodiscard]] std::vector<double> riemannian_gradient(
+      std::span<const double> euc_grad) const {
+    std::vector<double> out(n_dof(), 0.0);
+    detail::check(
+        rgdesc_pullback_metric_riemannian_gradient(
+            handle_.get(),
+            euc_grad.empty() ? nullptr : euc_grad.data(),
+            euc_grad.size(),
+            out.empty() ? nullptr : out.data()),
+        "rgdesc_pullback_metric_riemannian_gradient");
+    return out;
+  }
+
+  [[nodiscard]] std::vector<double> christoffel(
+      const Plan &plan,
+      const SystemView &sys,
+      std::span<const double> u,
+      std::span<const double> v) const {
+    if (u.size() != v.size()) {
+      throw Error(RGDESC_ERR_DIM_MISMATCH, "christoffel: u and v lengths differ");
+    }
+    const rgdesc_system_t c_sys = sys.to_c();
+    std::vector<double> out(n_dof(), 0.0);
+    detail::check(
+        rgdesc_pullback_metric_christoffel(
+            handle_.get(),
+            plan.raw(),
+            &c_sys,
+            u.empty() ? nullptr : u.data(),
+            v.empty() ? nullptr : v.data(),
+            u.size(),
+            out.empty() ? nullptr : out.data()),
+        "rgdesc_pullback_metric_christoffel");
+    return out;
+  }
+
+  [[nodiscard]] GeodesicRetractResult geodesic_retract(
+      const Plan &plan,
+      const SystemView &sys,
+      std::span<const double> v) const {
+    const rgdesc_system_t c_sys = sys.to_c();
+    GeodesicRetractResult res;
+    res.step.assign(n_dof(), 0.0);
+    detail::check(
+        rgdesc_pullback_metric_geodesic_retract(
+            handle_.get(),
+            plan.raw(),
+            &c_sys,
+            v.empty() ? nullptr : v.data(),
+            v.size(),
+            res.step.empty() ? nullptr : res.step.data(),
+            &res.kappa_normal,
+            &res.acceleration_ratio),
+        "rgdesc_pullback_metric_geodesic_retract");
+    return res;
+  }
+
+  [[nodiscard]] std::vector<double> parallel_transport(
+      const Plan &plan,
+      const SystemView &sys,
+      std::span<const double> v,
+      std::span<const double> w) const {
+    if (v.size() != w.size()) {
+      throw Error(RGDESC_ERR_DIM_MISMATCH, "parallel_transport: v and w lengths differ");
+    }
+    const rgdesc_system_t c_sys = sys.to_c();
+    std::vector<double> out(n_dof(), 0.0);
+    detail::check(
+        rgdesc_pullback_metric_parallel_transport(
+            handle_.get(),
+            plan.raw(),
+            &c_sys,
+            v.empty() ? nullptr : v.data(),
+            w.empty() ? nullptr : w.data(),
+            v.size(),
+            out.empty() ? nullptr : out.data()),
+        "rgdesc_pullback_metric_parallel_transport");
+    return out;
+  }
+
+  [[nodiscard]] std::vector<double> riemannian_hvp(
+      const Plan &plan,
+      const SystemView &sys,
+      std::span<const double> euc_grad,
+      std::span<const double> euc_hvp,
+      std::span<const double> v) const {
+    if (euc_grad.size() != v.size() || euc_hvp.size() != v.size()) {
+      throw Error(
+          RGDESC_ERR_DIM_MISMATCH,
+          "riemannian_hvp: euc_grad, euc_hvp, and v lengths must match");
+    }
+    const rgdesc_system_t c_sys = sys.to_c();
+    std::vector<double> out(n_dof(), 0.0);
+    detail::check(
+        rgdesc_pullback_metric_riemannian_hvp(
+            handle_.get(),
+            plan.raw(),
+            &c_sys,
+            euc_grad.empty() ? nullptr : euc_grad.data(),
+            euc_hvp.empty() ? nullptr : euc_hvp.data(),
+            v.empty() ? nullptr : v.data(),
+            v.size(),
+            out.empty() ? nullptr : out.data()),
+        "rgdesc_pullback_metric_riemannian_hvp");
+    return out;
+  }
+
+  [[nodiscard]] NormalCurvatureResult normal_curvature(
+      const Plan &plan,
+      const SystemView &sys,
+      std::span<const double> v) const {
+    const rgdesc_system_t c_sys = sys.to_c();
+    NormalCurvatureResult res;
+    detail::check(
+        rgdesc_pullback_metric_normal_curvature(
+            handle_.get(),
+            plan.raw(),
+            &c_sys,
+            v.empty() ? nullptr : v.data(),
+            v.size(),
+            &res.kappa_normal,
+            &res.curvature_radius,
+            &res.acceleration_ratio),
+        "rgdesc_pullback_metric_normal_curvature");
+    return res;
+  }
+
+  [[nodiscard]] SectionalCurvatureResult sectional_curvature(
+      const Plan &plan,
+      const SystemView &sys,
+      std::span<const double> u,
+      std::span<const double> v) const {
+    if (u.size() != v.size()) {
+      throw Error(
+          RGDESC_ERR_DIM_MISMATCH,
+          "sectional_curvature: u and v lengths differ");
+    }
+    const rgdesc_system_t c_sys = sys.to_c();
+    SectionalCurvatureResult res;
+    detail::check(
+        rgdesc_pullback_metric_sectional_curvature(
+            handle_.get(),
+            plan.raw(),
+            &c_sys,
+            u.empty() ? nullptr : u.data(),
+            v.empty() ? nullptr : v.data(),
+            u.size(),
+            &res.sectional_curvature,
+            &res.riemann_uvvu,
+            &res.area_sq),
+        "rgdesc_pullback_metric_sectional_curvature");
+    return res;
+  }
+
+  [[nodiscard]] CurvatureAdaptiveRetractionResult curvature_adaptive_retract(
+      const Plan &plan,
+      const SystemView &sys,
+      std::span<const double> v) const {
+    const rgdesc_system_t c_sys = sys.to_c();
+    CurvatureAdaptiveRetractionResult res;
+    res.step.assign(n_dof(), 0.0);
+    uint8_t clipped_u8 = 0u;
+    detail::check(
+        rgdesc_pullback_metric_curvature_adaptive_retract(
+            handle_.get(),
+            plan.raw(),
+            &c_sys,
+            v.empty() ? nullptr : v.data(),
+            v.size(),
+            res.step.empty() ? nullptr : res.step.data(),
+            &res.step_scale,
+            &clipped_u8,
+            &res.kappa_normal,
+            &res.curvature_radius),
+        "rgdesc_pullback_metric_curvature_adaptive_retract");
+    res.clipped = (clipped_u8 != 0u);
+    return res;
+  }
+
+  [[nodiscard]] RicciCurvatureResult ricci_curvature(
+      const Plan &plan,
+      const SystemView &sys,
+      std::span<const double> u) const {
+    const rgdesc_system_t c_sys = sys.to_c();
+    RicciCurvatureResult res;
+    detail::check(
+        rgdesc_pullback_metric_ricci_curvature(
+            handle_.get(),
+            plan.raw(),
+            &c_sys,
+            u.empty() ? nullptr : u.data(),
+            u.size(),
+            &res.ricci_uu,
+            &res.normalized_ricci,
+            &res.mean_curvature_norm),
+        "rgdesc_pullback_metric_ricci_curvature");
+    return res;
+  }
+
+  [[nodiscard]] ScalarCurvatureResult scalar_curvature(
+      const Plan &plan,
+      const SystemView &sys) const {
+    const rgdesc_system_t c_sys = sys.to_c();
+    ScalarCurvatureResult res;
+    detail::check(
+        rgdesc_pullback_metric_scalar_curvature(
+            handle_.get(),
+            plan.raw(),
+            &c_sys,
+            &res.scalar_curvature,
+            &res.mean_curvature_norm,
+            &res.frobenius_ii_sq,
+            &res.mean_sectional_curvature),
+        "rgdesc_pullback_metric_scalar_curvature");
+    return res;
+  }
+
+ private:
+  std::unique_ptr<rgdesc_pullback_metric_t, detail::PullbackMetricDeleter> handle_;
 };
 
 /** Solve constrained weighted Tikhonov Jacobian pullback. */

@@ -6,6 +6,7 @@
 //! polar coordinate singularities at \(x = y = 0, z = \pm r\).
 
 use crate::error::DescError;
+use rgsafemath_core::unit_roundoff;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::{FRAC_1_SQRT_2, PI, SQRT_2};
 
@@ -117,7 +118,7 @@ pub fn real_spherical_harmonics_and_grad(
     }
 
     // 2. Sub-sectoral harmonics (|m| = l - 1):
-    //    S_{l, ±(l-1)} = (2l - 1) * uz * S_{l-1, ±(l-1)}
+    //    S_{l, +/-(l-1)} = (2l - 1) * uz * S_{l-1, +/-(l-1)}
     for l in 1..=l_max {
         let f = (2 * l - 1) as f64;
         let m_abs = (l - 1) as isize;
@@ -194,6 +195,232 @@ pub fn real_spherical_harmonics_and_grad(
     }
 }
 
+/// First-order dual number `(val, dot)` for exact forward-mode 1-jet propagation
+/// through the nonsingular solid-harmonic recurrence.
+#[derive(Debug, Clone, Copy, Default)]
+struct Dual {
+    v: f64,
+    d: f64,
+}
+
+impl Dual {
+    #[inline]
+    const fn new(v: f64, d: f64) -> Self {
+        Self { v, d }
+    }
+    #[inline]
+    const fn constant(v: f64) -> Self {
+        Self { v, d: 0.0 }
+    }
+    #[inline]
+    fn add(self, rhs: Self) -> Self {
+        Self {
+            v: self.v + rhs.v,
+            d: self.d + rhs.d,
+        }
+    }
+    #[inline]
+    fn sub(self, rhs: Self) -> Self {
+        Self {
+            v: self.v - rhs.v,
+            d: self.d - rhs.d,
+        }
+    }
+    #[inline]
+    fn mul(self, rhs: Self) -> Self {
+        Self {
+            v: self.v * rhs.v,
+            d: self.v * rhs.d + self.d * rhs.v,
+        }
+    }
+    #[inline]
+    fn scale(self, s: f64) -> Self {
+        Self {
+            v: self.v * s,
+            d: self.d * s,
+        }
+    }
+}
+
+/// Compute real orthonormal spherical harmonics \(Y_{lm}(\hat{r})\), their exact
+/// Cartesian gradients \(\nabla_{\mathbf{r}} Y_{lm}(\hat{r})\), and their exact
+/// directional derivatives along `dvec` = \(\dot{\mathbf{r}}\):
+/// - `d_ylm_dot[k]` = \(\nabla_{\mathbf{r}} Y_{lm} \cdot \dot{\mathbf{r}}\)
+/// - `d_dylm_dot[k]` = \((\nabla_{\mathbf{r}}^2 Y_{lm}) \dot{\mathbf{r}}\)
+///
+/// Propagates exact dual-number 1-jets through the nonsingular homogeneous solid-harmonic
+/// recurrence, remaining completely free of polar singularities at \(x = y = 0, z = \pm r\)
+/// with machine precision (\(< 10^{-15}\)).
+pub fn real_spherical_harmonics_and_grad_jet(
+    vec: [f64; 3],
+    dvec: [f64; 3],
+    l_max: usize,
+    ylm: &mut [f64],
+    dylm: &mut [[f64; 3]],
+    d_ylm_dot: &mut [f64],
+    d_dylm_dot: &mut [[f64; 3]],
+) {
+    let total = n_lm(l_max);
+    debug_assert_eq!(ylm.len(), total);
+    debug_assert_eq!(dylm.len(), total);
+    debug_assert_eq!(d_ylm_dot.len(), total);
+    debug_assert_eq!(d_dylm_dot.len(), total);
+
+    let x = vec[0];
+    let y = vec[1];
+    let z = vec[2];
+    let r2 = x * x + y * y + z * z;
+    let r = r2.sqrt();
+
+    let inv_sqrt_4pi = 1.0 / (4.0 * PI).sqrt();
+    ylm[0] = inv_sqrt_4pi;
+    dylm[0] = [0.0, 0.0, 0.0];
+    d_ylm_dot[0] = 0.0;
+    d_dylm_dot[0] = [0.0, 0.0, 0.0];
+    if l_max == 0 || r == 0.0 {
+        for k in 1..total {
+            ylm[k] = 0.0;
+            dylm[k] = [0.0, 0.0, 0.0];
+            d_ylm_dot[k] = 0.0;
+            d_dylm_dot[k] = [0.0, 0.0, 0.0];
+        }
+        return;
+    }
+
+    let inv_r_v = 1.0 / r;
+    let ux_v = x * inv_r_v;
+    let uy_v = y * inv_r_v;
+    let uz_v = z * inv_r_v;
+
+    let dr = ux_v * dvec[0] + uy_v * dvec[1] + uz_v * dvec[2];
+    let inv_r = Dual::new(inv_r_v, -dr * inv_r_v * inv_r_v);
+    let ux = Dual::new(ux_v, (dvec[0] - dr * ux_v) * inv_r_v);
+    let uy = Dual::new(uy_v, (dvec[1] - dr * uy_v) * inv_r_v);
+    let uz = Dual::new(uz_v, (dvec[2] - dr * uz_v) * inv_r_v);
+
+    let mut s = vec![Dual::default(); total];
+    let mut ds = vec![[Dual::default(); 3]; total];
+    s[0] = Dual::constant(1.0);
+
+    // 1. Sectoral harmonics (m = +/-l)
+    for l in 1..=l_max {
+        let f = (2 * l - 1) as f64;
+        if l == 1 {
+            s[lm_index(1, 1)] = ux;
+            ds[lm_index(1, 1)] = [Dual::constant(1.0), Dual::default(), Dual::default()];
+            s[lm_index(1, -1)] = uy;
+            ds[lm_index(1, -1)] = [Dual::default(), Dual::constant(1.0), Dual::default()];
+        } else {
+            let sp = s[lm_index(l - 1, (l - 1) as isize)];
+            let sm = s[lm_index(l - 1, -((l - 1) as isize))];
+            let dsp = ds[lm_index(l - 1, (l - 1) as isize)];
+            let dsm = ds[lm_index(l - 1, -((l - 1) as isize))];
+
+            let idx_p = lm_index(l, l as isize);
+            let idx_m = lm_index(l, -(l as isize));
+
+            s[idx_p] = ux.mul(sp).sub(uy.mul(sm)).scale(f);
+            ds[idx_p] = [
+                sp.add(ux.mul(dsp[0])).sub(uy.mul(dsm[0])).scale(f),
+                ux.mul(dsp[1]).sub(sm).sub(uy.mul(dsm[1])).scale(f),
+                ux.mul(dsp[2]).sub(uy.mul(dsm[2])).scale(f),
+            ];
+
+            s[idx_m] = uy.mul(sp).add(ux.mul(sm)).scale(f);
+            ds[idx_m] = [
+                sm.add(uy.mul(dsp[0])).add(ux.mul(dsm[0])).scale(f),
+                sp.add(uy.mul(dsp[1])).add(ux.mul(dsm[1])).scale(f),
+                uy.mul(dsp[2]).add(ux.mul(dsm[2])).scale(f),
+            ];
+        }
+    }
+
+    // 2. Sub-sectoral harmonics (|m| = l - 1)
+    for l in 1..=l_max {
+        let f = (2 * l - 1) as f64;
+        let m_abs = (l - 1) as isize;
+        let signs: &[isize] = if m_abs == 0 { &[0] } else { &[-m_abs, m_abs] };
+        for &m in signs {
+            let prev = lm_index(l - 1, m);
+            let cur = lm_index(l, m);
+            s[cur] = uz.mul(s[prev]).scale(f);
+            ds[cur] = [
+                uz.mul(ds[prev][0]).scale(f),
+                uz.mul(ds[prev][1]).scale(f),
+                s[prev].add(uz.mul(ds[prev][2])).scale(f),
+            ];
+        }
+    }
+
+    // 3. Remaining harmonics (0 <= |m| <= l - 2).
+    // On |u(t)|^2 = 1 identically, d/dt(|u|^2) = 2 u . du = 0, so u^2 = Dual::constant(1.0),
+    // while grad_u(|u|^2) = 2 u has non-zero jet 2 * u(t)!
+    for l in 2..=l_max {
+        let c1 = (2 * l - 1) as f64;
+        for m_abs in 0..=(l - 2) {
+            let inv_denom = 1.0 / (l - m_abs) as f64;
+            let c2 = (l + m_abs - 1) as f64;
+            let m_i = m_abs as isize;
+            let signs: &[isize] = if m_abs == 0 { &[0] } else { &[-m_i, m_i] };
+            for &m in signs {
+                let i1 = lm_index(l - 1, m);
+                let i2 = lm_index(l - 2, m);
+                let cur = lm_index(l, m);
+                let s1 = s[i1];
+                let s2 = s[i2];
+                let ds1 = ds[i1];
+                let ds2 = ds[i2];
+
+                s[cur] = uz.mul(s1).scale(c1).sub(s2.scale(c2)).scale(inv_denom);
+                ds[cur] = [
+                    uz.mul(ds1[0])
+                        .scale(c1)
+                        .sub(ux.mul(s2).scale(2.0).add(ds2[0]).scale(c2))
+                        .scale(inv_denom),
+                    uz.mul(ds1[1])
+                        .scale(c1)
+                        .sub(uy.mul(s2).scale(2.0).add(ds2[1]).scale(c2))
+                        .scale(inv_denom),
+                    s1.add(uz.mul(ds1[2]))
+                        .scale(c1)
+                        .sub(uz.mul(s2).scale(2.0).add(ds2[2]).scale(c2))
+                        .scale(inv_denom),
+                ];
+            }
+        }
+    }
+
+    // 4. Normalize and project homogeneous gradient 1-jet onto the sphere
+    for l in 0..=l_max {
+        let base_norm = ((2 * l + 1) as f64 / (4.0 * PI)).sqrt();
+        let mut ratio = 1.0f64;
+        for m_abs in 0..=l {
+            if m_abs > 0 {
+                ratio /= ((l + m_abs) * (l - m_abs + 1)) as f64;
+            }
+            let norm = if m_abs == 0 {
+                base_norm
+            } else {
+                base_norm * SQRT_2 * ratio.sqrt()
+            };
+            let m_i = m_abs as isize;
+            let signs: &[isize] = if m_abs == 0 { &[0] } else { &[-m_i, m_i] };
+            let lf = l as f64;
+            for &m in signs {
+                let idx = lm_index(l, m);
+                let y_d = s[idx].scale(norm);
+                ylm[idx] = y_d.v;
+                d_ylm_dot[idx] = y_d.d;
+                let gx = ds[idx][0].scale(norm).sub(y_d.mul(ux).scale(lf)).mul(inv_r);
+                let gy = ds[idx][1].scale(norm).sub(y_d.mul(uy).scale(lf)).mul(inv_r);
+                let gz = ds[idx][2].scale(norm).sub(y_d.mul(uz).scale(lf)).mul(inv_r);
+                dylm[idx] = [gx.v, gy.v, gz.v];
+                d_dylm_dot[idx] = [gx.d, gy.d, gz.d];
+            }
+        }
+    }
+}
+
 /// Smooth cutoff envelope options.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum CutoffSmoothing {
@@ -236,6 +463,42 @@ impl CutoffSmoothing {
             }
         }
     }
+
+    /// Evaluate `(f_cut(r), df_cut/dr, d^2 f_cut/dr^2)` for `r >= 0` and cutoff radius `rc`.
+    #[inline]
+    pub fn eval_deriv_and_second(self, r: f64, rc: f64) -> (f64, f64, f64) {
+        if r >= rc {
+            return (0.0, 0.0, 0.0);
+        }
+        match self {
+            CutoffSmoothing::None => (1.0, 0.0, 0.0),
+            CutoffSmoothing::ShiftedCosine { width } => {
+                if width <= 0.0 || r <= rc - width {
+                    return (1.0, 0.0, 0.0);
+                }
+                let u = (r - (rc - width)) / width;
+                let k = PI / width;
+                let (s, c) = (PI * u).sin_cos();
+                let val = 0.5 * (1.0 + c);
+                let deriv = -0.5 * k * s;
+                let second = -0.5 * k * k * c;
+                (val, deriv, second)
+            }
+            CutoffSmoothing::PolynomialC2 { width } => {
+                if width <= 0.0 || r <= rc - width {
+                    return (1.0, 0.0, 0.0);
+                }
+                let u = (r - (rc - width)) / width;
+                let u2 = u * u;
+                let u3 = u2 * u;
+                let om = 1.0 - u;
+                let val = 1.0 - u3 * (10.0 - u * (15.0 - 6.0 * u));
+                let deriv = (-30.0 * u2 * om * om) / width;
+                let second = (-60.0 * u * om * (1.0 - 2.0 * u)) / (width * width);
+                (val, deriv, second)
+            }
+        }
+    }
 }
 
 /// Radial basis choice for spherical expansions.
@@ -257,7 +520,8 @@ pub struct RadialBasis {
     pub max_angular: usize,
     pub cutoff: f64,
     pub gaussian_width: f64,
-    /// Gauss-Legendre quadrature nodes and weights on `[0, cutoff + 6*gaussian_width]` for GTO integral.
+    /// Gauss-Legendre quadrature nodes and weights on
+    /// `[0, cutoff + sqrt(-2 ln u) * gaussian_width]` for the GTO radial integral.
     gl_nodes: Vec<f64>,
     gl_weights: Vec<f64>,
     /// Precomputed orthonormalized GTO basis values `phi_n(r_q)` at quadrature nodes `r_q`,
@@ -300,7 +564,7 @@ impl RadialBasis {
             //   alpha_n = 1 / (2 * sigma_n^2)
             //   R_n(r) = N_n * r^n * exp(-alpha_n * r^2)
             // with N_n = sqrt(2 / Gamma(n + 3/2)) * (2 * alpha_n)^((2n+3)/4)
-            // and symmetric Löwdin orthogonalization S^{-1/2} on [0, infinity).
+            // and symmetric Lowdin orthogonalization S^{-1/2} on [0, infinity).
             let mut gto_alpha = Vec::with_capacity(max_radial);
             let mut gto_norm = Vec::with_capacity(max_radial);
             for n in 0..max_radial {
@@ -327,8 +591,17 @@ impl RadialBasis {
 
             // High-accuracy Gauss-Legendre quadrature on [0, r_max] for the
             // exact radial Gaussian-density integral I_{nl}(r).
-            let r_max = cutoff + 6.0 * gaussian_width;
-            let n_quad = 64usize;
+            // Tail bound: exp(-k^2 / 2) = u => k = sqrt(-2 ln u) ~ 8.57, so the
+            // Gaussian tail beyond r_max is strictly below IEEE-754 unit roundoff u.
+            let tail_sigma = (-2.0 * unit_roundoff().ln()).sqrt();
+            let r_max = cutoff + tail_sigma * gaussian_width;
+            // Poisson-summation aliasing bound on GL midpoint spacing h = pi * r_max / (2 n_q):
+            //   2 exp(-2 pi^2 s_min^2 / h^2) <= u  =>  n_q >= (r_max / s_min) * sqrt(-ln(u) / 8),
+            // floored at 64 nodes (exact through polynomial degree 127) and capped at 512.
+            let min_width = gaussian_width.min(cutoff / (max_radial as f64));
+            let n_quad = ((r_max / min_width) * (-unit_roundoff().ln() / 8.0).sqrt())
+                .ceil()
+                .clamp(64.0, 512.0) as usize;
             let (nodes, weights) = gauss_legendre(n_quad, 0.0, r_max);
             gto_quad_vals = vec![0.0; max_radial * n_quad];
             for q in 0..n_quad {
@@ -391,7 +664,7 @@ impl RadialBasis {
             RadialBasisKind::Chebyshev => {
                 // Smooth delta-like center weight evaluated at r = 0 (u = -1): T_n(-1) = (-1)^n
                 for n in 0..self.max_radial {
-                    out[n] = if n % 2 == 0 { 1.0 } else { -1.0 };
+                    out[n] = if n.is_multiple_of(2) { 1.0 } else { -1.0 };
                 }
             }
             RadialBasisKind::SphericalBessel => {
@@ -429,12 +702,15 @@ impl RadialBasis {
 
                 let mut il_scaled = vec![0.0; nl];
                 let mut dil_scaled = vec![0.0; nl];
+                // Skip quadrature nodes where the Gaussian envelope is below eps_mach^2 (~4.9e-32).
+                let eps = 2.0 * unit_roundoff();
+                let env_cutoff = eps * eps;
 
                 for q in 0..nq {
                     let rq = self.gl_nodes[q];
                     let dr = r - rq;
                     let env = (-inv_2s2 * dr * dr).exp();
-                    if env < 1e-30 {
+                    if env < env_cutoff {
                         continue;
                     }
                     let x = r * rq * inv_s2;
@@ -486,19 +762,21 @@ impl RadialBasis {
             }
             RadialBasisKind::SphericalBessel => {
                 // g_n(r) = sqrt(2 / rc) * sin(k_n r) / r, k_n = (n+1) pi / rc
+                // 6th-order Taylor remainder in dv is |kr|^6 / 15120 relative to leading -1/3;
+                // switching at kr_switch = eps_mach^(1/6) (~2.57e-3) guarantees remainder < eps_mach / 15120 << u.
                 let s = (2.0 / self.cutoff).sqrt();
+                let kr_switch = (2.0 * unit_roundoff()).powf(1.0 / 6.0);
                 for n in 0..self.max_radial {
                     let kn = (n + 1) as f64 * PI / self.cutoff;
                     let kr = kn * r;
-                    let (val, dval) = if kr.abs() < 1e-5 {
-                        // Taylor series: sin(kr)/r = kn * (1 - kr^2/6 + kr^4/120)
+                    let (val, dval) = if kr.abs() < kr_switch {
                         let kr2 = kr * kr;
-                        let v = s * kn * (1.0 - kr2 / 6.0 + kr2 * kr2 / 120.0);
-                        let dv = s * kn * kn * kr * (-1.0 / 3.0 + kr2 / 30.0);
+                        let kr4 = kr2 * kr2;
+                        let v = s * kn * (1.0 - kr2 / 6.0 + kr4 / 120.0 - kr4 * kr2 / 5040.0);
+                        let dv = s * kn * kn * kr * (-1.0 / 3.0 + kr2 / 30.0 - kr4 / 840.0);
                         (v, dv)
                     } else {
-                        let sn = kr.sin();
-                        let cs = kr.cos();
+                        let (sn, cs) = kr.sin_cos();
                         let v = s * sn / r;
                         let dv = s * (kn * r * cs - sn) / (r * r);
                         (v, dv)
@@ -511,6 +789,228 @@ impl RadialBasis {
                 }
             }
         }
+    }
+
+    /// Evaluate radial weights `g`, first radial derivatives `dg`, and exact
+    /// second radial derivatives `d2g` (all indexed `[n * (l_max + 1) + l]`) at `r > 0`.
+    pub fn eval_deriv_and_second(
+        &self,
+        r: f64,
+        g: &mut [f64],
+        dg: &mut [f64],
+        d2g: &mut [f64],
+    ) {
+        let nl = self.max_angular + 1;
+        debug_assert_eq!(g.len(), self.max_radial * nl);
+        debug_assert_eq!(dg.len(), self.max_radial * nl);
+        debug_assert_eq!(d2g.len(), self.max_radial * nl);
+
+        match self.kind {
+            RadialBasisKind::Gto => {
+                let s2 = self.gaussian_width * self.gaussian_width;
+                let inv_2s2 = 0.5 / s2;
+                let inv_s2 = 1.0 / s2;
+                let pref = 4.0 * PI / (2.0 * PI * s2).powf(1.5);
+                let nq = self.gl_nodes.len();
+
+                g.fill(0.0);
+                dg.fill(0.0);
+                d2g.fill(0.0);
+
+                let mut il_scaled = vec![0.0; nl];
+                let mut dil_scaled = vec![0.0; nl];
+                let mut d2il_scaled = vec![0.0; nl];
+                let eps = 2.0 * unit_roundoff();
+                let env_cutoff = eps * eps;
+
+                for q in 0..nq {
+                    let rq = self.gl_nodes[q];
+                    let dr = r - rq;
+                    let env = (-inv_2s2 * dr * dr).exp();
+                    if env < env_cutoff {
+                        continue;
+                    }
+                    let x = r * rq * inv_s2;
+                    scaled_mod_spherical_bessel_deriv_and_second(
+                        x,
+                        self.max_angular,
+                        &mut il_scaled,
+                        &mut dil_scaled,
+                        &mut d2il_scaled,
+                    );
+
+                    // E(r) = exp(-(r - rq)^2 / (2 s^2)), B(r) = f_l(x), x = r rq / s^2:
+                    //   a = E'/E = -dr / s^2, a' = -1 / s^2, c = dx/dr = rq / s^2
+                    //   (E B)'  = E (a B + c B')
+                    //   (E B)'' = E ((a^2 + a') B + 2 a c B' + c^2 B'')
+                    let w_rq2 = self.gl_weights[q] * rq * rq * pref * env;
+                    let a = -dr * inv_s2;
+                    let c = rq * inv_s2;
+                    let c0 = a * a - inv_s2;
+                    let c1 = 2.0 * a * c;
+                    let c2 = c * c;
+
+                    for n in 0..self.max_radial {
+                        let phi_w = w_rq2 * self.gto_quad_vals[n * nq + q];
+                        let base = n * nl;
+                        for l in 0..nl {
+                            let b = il_scaled[l];
+                            let db = dil_scaled[l];
+                            let d2b = d2il_scaled[l];
+                            g[base + l] += phi_w * b;
+                            dg[base + l] += phi_w * (a * b + c * db);
+                            d2g[base + l] += phi_w * (c0 * b + c1 * db + c2 * d2b);
+                        }
+                    }
+                }
+            }
+            RadialBasisKind::Chebyshev => {
+                let inv_rc = 1.0 / self.cutoff;
+                let u = 2.0 * r * inv_rc - 1.0;
+                let du_dr = 2.0 * inv_rc;
+
+                let mut t = vec![0.0; self.max_radial];
+                let mut dt = vec![0.0; self.max_radial];
+                let mut d2t = vec![0.0; self.max_radial];
+                t[0] = 1.0;
+                if self.max_radial > 1 {
+                    t[1] = u;
+                    dt[1] = du_dr;
+                }
+                for n in 2..self.max_radial {
+                    t[n] = 2.0 * u * t[n - 1] - t[n - 2];
+                    dt[n] = 2.0 * du_dr * t[n - 1] + 2.0 * u * dt[n - 1] - dt[n - 2];
+                    d2t[n] = 4.0 * du_dr * dt[n - 1] + 2.0 * u * d2t[n - 1] - d2t[n - 2];
+                }
+                for n in 0..self.max_radial {
+                    let base = n * nl;
+                    for l in 0..nl {
+                        g[base + l] = t[n];
+                        dg[base + l] = dt[n];
+                        d2g[base + l] = d2t[n];
+                    }
+                }
+            }
+            RadialBasisKind::SphericalBessel => {
+                // Relative 6th-order Taylor remainder in d2v is |kr|^6 / 2160;
+                // switching at kr_switch = eps_mach^(1/6) (~2.57e-3) bounds truncation by
+                // eps_mach / 2160 (~1e-19 << u) while avoiding small-r 1/r^3 cancellation.
+                let s = (2.0 / self.cutoff).sqrt();
+                let kr_switch = (2.0 * unit_roundoff()).powf(1.0 / 6.0);
+                for n in 0..self.max_radial {
+                    let kn = (n + 1) as f64 * PI / self.cutoff;
+                    let kr = kn * r;
+                    let (val, dval, d2val) = if kr.abs() < kr_switch {
+                        let kr2 = kr * kr;
+                        let kr4 = kr2 * kr2;
+                        let v = s * kn * (1.0 - kr2 / 6.0 + kr4 / 120.0 - kr4 * kr2 / 5040.0);
+                        let dv = s * kn * kn * kr * (-1.0 / 3.0 + kr2 / 30.0 - kr4 / 840.0);
+                        let d2v = s * kn * kn * kn * (-1.0 / 3.0 + kr2 / 10.0 - kr4 / 168.0);
+                        (v, dv, d2v)
+                    } else {
+                        let (sn, cs) = kr.sin_cos();
+                        let inv_r = 1.0 / r;
+                        let inv_r2 = inv_r * inv_r;
+                        let v = s * sn * inv_r;
+                        let dv = s * (kr * cs - sn) * inv_r2;
+                        let d2v = s * ((2.0 - kr * kr) * sn - 2.0 * kr * cs) * (inv_r2 * inv_r);
+                        (v, dv, d2v)
+                    };
+                    let base = n * nl;
+                    for l in 0..nl {
+                        g[base + l] = val;
+                        dg[base + l] = dval;
+                        d2g[base + l] = d2val;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Compute exponentially scaled modified spherical Bessel functions `f_l(x) = exp(-x) * i_l(x)`
+/// along with their exact first and second derivatives `f'_l(x)` and `f''_l(x)`
+/// for `0 <= l <= l_max` and `x >= 0`.
+///
+/// Uses term-by-term differentiated convergent power series for `x < 0.5` (free of
+/// `1/x^2` cancellation) and the exact modified spherical Bessel ODE
+/// `f_l''(x) = -2(1 + 1/x) f_l'(x) + (l(l+1)/x^2 - 2/x) f_l(x)` for `x >= 0.5`.
+pub fn scaled_mod_spherical_bessel_deriv_and_second(
+    x: f64,
+    l_max: usize,
+    f: &mut [f64],
+    df: &mut [f64],
+    d2f: &mut [f64],
+) {
+    let nl = l_max + 1;
+    debug_assert_eq!(f.len(), nl);
+    debug_assert_eq!(df.len(), nl);
+    debug_assert_eq!(d2f.len(), nl);
+
+    if x < 0.5 {
+        // Exact term-by-term differentiated power series for i_l(x):
+        //   i_l(x) = sum_{k=0}^inf a_{l,k} x^{l + 2k}
+        //   a_{l,0} = 1 / (2l + 1)!!,  a_{l,k} = a_{l,k-1} / (2 k (2l + 2k + 1))
+        // Then f_l = e^{-x} i_l, f_l' = e^{-x} (i_l' - i_l), f_l'' = e^{-x} (i_l'' - 2 i_l' + i_l).
+        let ex = (-x).exp();
+        let x2 = x * x;
+        let mut dbl_fact = 1.0_f64;
+        for l in 0..=l_max {
+            if l > 0 {
+                dbl_fact *= (2 * l + 1) as f64;
+            }
+            let mut coeff = 1.0 / dbl_fact;
+            let mut il_val = 0.0_f64;
+            let mut il_d1 = 0.0_f64;
+            let mut il_d2 = 0.0_f64;
+            let mut xp_base = if l >= 2 { x.powi((l - 2) as i32) } else { 1.0 };
+
+            for k in 0..24 {
+                if k > 0 {
+                    coeff /= (2 * k * (2 * l + 2 * k + 1)) as f64;
+                    if l + 2 * k >= 2 {
+                        if l + 2 * k == 2 {
+                            xp_base = 1.0;
+                        } else if l + 2 * k == 3 {
+                            xp_base = x;
+                        } else {
+                            xp_base *= x2;
+                        }
+                    }
+                }
+                let p = l + 2 * k;
+                let (t0, t1, t2) = match p {
+                    0 => (coeff, 0.0, 0.0),
+                    1 => (coeff * x, coeff, 0.0),
+                    _ => {
+                        let pf = p as f64;
+                        let c_p2 = coeff * xp_base;
+                        (c_p2 * x2, pf * c_p2 * x, pf * (pf - 1.0) * c_p2)
+                    }
+                };
+                il_val += t0;
+                il_d1 += t1;
+                il_d2 += t2;
+                let scale = il_val.abs() + il_d1.abs() + il_d2.abs();
+                if (t0.abs() + t1.abs() + t2.abs()) <= unit_roundoff() * scale + f64::MIN_POSITIVE
+                    && k >= 2
+                {
+                    break;
+                }
+            }
+            f[l] = ex * il_val;
+            df[l] = ex * (il_d1 - il_val);
+            d2f[l] = ex * (il_d2 - 2.0 * il_d1 + il_val);
+        }
+        return;
+    }
+
+    scaled_mod_spherical_bessel_and_deriv(x, l_max, f, df);
+    let inv_x = 1.0 / x;
+    let inv_x2 = inv_x * inv_x;
+    for l in 0..=l_max {
+        let ll1 = (l * (l + 1)) as f64;
+        d2f[l] = -2.0 * (1.0 + inv_x) * df[l] + (ll1 * inv_x2 - 2.0 * inv_x) * f[l];
     }
 }
 
@@ -529,94 +1029,100 @@ pub fn scaled_mod_spherical_bessel_and_deriv(
     debug_assert_eq!(f.len(), nl);
     debug_assert_eq!(df.len(), nl);
 
-    if x <= 1e-12 {
-        f.fill(0.0);
-        df.fill(0.0);
-        f[0] = 1.0;
-        df[0] = -1.0; // d/dx (e^-x * (1 + x^2/6)) at 0 = -1
-        if l_max >= 1 {
-            df[1] = 1.0 / 3.0; // i_1(x) ~ x/3
+    if x < 0.5 {
+        // Exact term-by-term differentiated power series for i_l(x) = sum_{k>=0} a_{l,k} x^{l+2k}:
+        //   a_{l,0} = 1 / (2l + 1)!!,  a_{l,k} = a_{l,k-1} / (2 k (2l + 2k + 1))
+        // Converges geometrically by >= 3 bits/term for x < 0.5 and is completely free of
+        // 1/x cancellation all the way down to x = 0.
+        let ex = (-x).exp();
+        let x2 = x * x;
+        let mut dbl_fact = 1.0_f64;
+        let tol = unit_roundoff();
+        for l in 0..=l_max {
+            if l > 0 {
+                dbl_fact *= (2 * l + 1) as f64;
+            }
+            let mut coeff = 1.0 / dbl_fact;
+            let mut il_val = 0.0_f64;
+            let mut il_d1 = 0.0_f64;
+            let mut xp_m1 = if l >= 1 { x.powi((l - 1) as i32) } else { 1.0 };
+
+            for k in 0..24 {
+                if k > 0 {
+                    coeff /= (2 * k * (2 * l + 2 * k + 1)) as f64;
+                    if l + 2 * k == 2 {
+                        xp_m1 = x;
+                    } else {
+                        xp_m1 *= x2;
+                    }
+                }
+                let p = l + 2 * k;
+                let (t0, t1) = if p == 0 {
+                    (coeff, 0.0)
+                } else {
+                    let c_p1 = coeff * xp_m1;
+                    (c_p1 * x, (p as f64) * c_p1)
+                };
+                il_val += t0;
+                il_d1 += t1;
+                if (t0.abs() + t1.abs()) <= tol * (il_val.abs() + il_d1.abs()) + f64::MIN_POSITIVE
+                    && k >= 2
+                {
+                    break;
+                }
+            }
+            f[l] = ex * il_val;
+            df[l] = ex * (il_d1 - il_val);
         }
         return;
     }
 
-    if x < 0.5 {
-        // Direct power series for i_l(x) = x^l / (2l+1)!! * sum_{k=0}^inf (x^2/2)^k / (k! (2l+3)(2l+5)...(2l+2k+1))
-        let ex = (-x).exp();
-        let half_x2 = 0.5 * x * x;
-        let mut x_pow = 1.0;
-        let mut dbl_fact = 1.0;
-        for l in 0..=l_max {
-            if l > 0 {
-                x_pow *= x;
-                dbl_fact *= (2 * l + 1) as f64;
-            }
-            let mut sum = 1.0;
-            let mut term = 1.0;
-            for k in 1..20 {
-                term *= half_x2 / ((k as f64) * ((2 * l + 2 * k + 1) as f64));
-                sum += term;
-                if term.abs() < 1e-16 * sum.abs() {
-                    break;
-                }
-            }
-            f[l] = ex * (x_pow / dbl_fact) * sum;
+    // Miller downward recurrence for i_l(x):
+    //   i_{l-1}(x) = (2l + 1)/x * i_l(x) + i_{l+1}(x)
+    // Unconditionally stable downwards for all x >= 0.5.
+    // Starting order from asymptotic decay exp(-Delta^2 / (2x)) <= u => Delta >= sqrt(-2 x ln u),
+    // floored at 25 for small x ~ 0.5 where factorial decay dominates.
+    let tail = (-2.0 * unit_roundoff().ln()).sqrt();
+    let m_start = l_max + ((tail * x.sqrt()).ceil() as usize).max(25);
+    let l_eff = l_max.max(1);
+    let rescale_hi = f64::MAX.sqrt();
+    let rescale_inv = 1.0 / rescale_hi;
+    let mut next = 0.0_f64;
+    let mut curr = 1.0_f64;
+    let mut vals = vec![0.0_f64; l_eff + 1];
+    for k in (0..=m_start).rev() {
+        if k <= l_eff {
+            vals[k] = curr;
         }
-    } else {
-        // Miller downward recurrence for i_l(x):
-        //   i_{l-1}(x) = (2l + 1)/x * i_l(x) + i_{l+1}(x)
-        // This is unconditionally stable downwards for all x > 0!
-        let m_start = l_max + 25 + (x as usize).min(40);
-        let mut next = 0.0f64;
-        let mut curr = 1e-300f64;
-        let mut vals = vec![0.0f64; nl];
-        for k in (0..=m_start).rev() {
-            if k <= l_max {
-                vals[k] = curr;
-            }
-            if k == 0 {
-                break;
-            }
-            let prev = ((2 * k + 1) as f64 / x) * curr + next;
-            next = curr;
-            curr = prev;
-            // Rescale periodically to prevent overflow
-            if curr > 1e150 {
-                let scale = 1e-150;
-                curr *= scale;
-                next *= scale;
-                for v in &mut vals {
-                    *v *= scale;
-                }
-            }
+        if k == 0 {
+            break;
         }
-        // Normalize against exact f_0(x) = exp(-x) * sinh(x) / x = (1 - exp(-2x)) / (2x)
-        let f0 = (1.0 - (-2.0 * x).exp()) / (2.0 * x);
-        let ratio = f0 / vals[0];
-        for l in 0..=l_max {
-            f[l] = vals[l] * ratio;
+        let prev = ((2 * k + 1) as f64 / x) * curr + next;
+        next = curr;
+        curr = prev;
+        // Rescale periodically at sqrt(f64::MAX) to prevent overflow with ~150 decades of headroom.
+        if curr > rescale_hi {
+            curr *= rescale_inv;
+            next *= rescale_inv;
+            for v in &mut vals {
+                *v *= rescale_inv;
+            }
         }
     }
+    // Normalize against exact f_0(x) = exp(-x) * sinh(x) / x = (1 - exp(-2x)) / (2x).
+    let f0 = (1.0 - (-2.0 * x).exp()) / (2.0 * x);
+    let ratio = f0 / vals[0];
+    for l in 0..=l_max {
+        f[l] = vals[l] * ratio;
+    }
 
-    // Exact derivatives of f_l(x) = e^{-x} i_l(x):
-    // Since i'_0(x) = i_1(x) and i'_l(x) = i_{l-1}(x) - (l+1)/x * i_l(x):
+    // Exact derivatives of f_l(x) = e^{-x} i_l(x) for x >= 0.5:
     //   f'_0(x) = f_1(x) - f_0(x)
     //   f'_l(x) = f_{l-1}(x) - (1 + (l+1)/x) * f_l(x)   for l >= 1
-    if l_max == 0 {
-        let f1 = if x < 0.5 {
-            // Exact e^{-x} i_1(x)
-            let ex = (-x).exp();
-            ex * ((x.cosh() - x.sinh() / x) / x)
-        } else {
-            let e2 = (-2.0 * x).exp();
-            ((1.0 + e2) * 0.5 - (1.0 - e2) / (2.0 * x)) / x
-        };
-        df[0] = f1 - f[0];
-    } else {
-        df[0] = f[1] - f[0];
-        for l in 1..=l_max {
-            df[l] = f[l - 1] - (1.0 + (l + 1) as f64 / x) * f[l];
-        }
+    let f1 = vals[1] * ratio;
+    df[0] = f1 - f[0];
+    for l in 1..=l_max {
+        df[l] = f[l - 1] - (1.0 + (l + 1) as f64 / x) * f[l];
     }
 }
 
@@ -629,6 +1135,10 @@ fn symmetric_inv_sqrt(a: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, DescError> {
     for i in 0..n {
         v[i][i] = 1.0;
     }
+
+    let diag_scale = (0..n).map(|i| m[i][i].abs()).fold(1.0_f64, f64::max);
+    // Jacobi off-diagonal stopping bound scaled by matrix diagonal norm and unit roundoff.
+    let off_tol = (n as f64) * unit_roundoff() * diag_scale;
 
     for _ in 0..(100 * n * n).max(50) {
         let mut p = 0;
@@ -644,7 +1154,7 @@ fn symmetric_inv_sqrt(a: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, DescError> {
                 }
             }
         }
-        if max_off < 1e-15 {
+        if max_off <= off_tol {
             break;
         }
         let app = m[p][p];
@@ -680,9 +1190,12 @@ fn symmetric_inv_sqrt(a: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, DescError> {
         }
     }
 
+    // Weyl backward eigenvalue perturbation bound O(n * eps_mach * ||S||_2) for SPD check.
+    let max_eig = (0..n).map(|i| m[i][i]).fold(0.0_f64, f64::max);
+    let eig_floor = 8.0 * (n as f64) * (2.0 * unit_roundoff()) * max_eig.max(1.0);
     let mut inv_sqrt_d = vec![0.0; n];
     for i in 0..n {
-        if m[i][i] <= 1e-14 {
+        if m[i][i] <= eig_floor {
             return Err(DescError::LinearAlgebra(format!(
                 "radial basis overlap matrix is not positive definite (eig[{i}] = {})",
                 m[i][i]
@@ -711,11 +1224,13 @@ fn gauss_legendre(n: usize, a: f64, b: f64) -> (Vec<f64>, Vec<f64>) {
     let m = n.div_ceil(2);
     let xm = 0.5 * (b + a);
     let xl = 0.5 * (b - a);
+    // 2 ULPs at |z| = 1 (4 * u = 2 * eps_mach) for quadratic Newton convergence of Legendre roots.
+    let tol = 4.0 * unit_roundoff();
 
     for i in 0..m {
         let mut z = (PI * ((i as f64) + 0.75) / ((n as f64) + 0.5)).cos();
-        let mut pp;
-        loop {
+        let mut pp = 1.0;
+        for _ in 0..64 {
             let mut p1 = 1.0;
             let mut p2 = 0.0;
             for j in 1..=n {
@@ -726,7 +1241,7 @@ fn gauss_legendre(n: usize, a: f64, b: f64) -> (Vec<f64>, Vec<f64>) {
             pp = (n as f64) * (z * p1 - p2) / (z * z - 1.0);
             let z1 = z;
             z = z1 - p1 / pp;
-            if (z - z1).abs() < 1e-15 {
+            if (z - z1).abs() <= tol {
                 break;
             }
         }
@@ -842,6 +1357,137 @@ mod tests {
             let (vm, _) = smooth.eval_and_deriv(r - h, rc);
             let fd = (vp - vm) / (2.0 * h);
             assert!((d - fd).abs() < 1e-8);
+        }
+    }
+
+    #[test]
+    fn ylm_jet_radial_and_cutoff_second_derivatives_match_fd() {
+        let l_max = 5;
+        let total = n_lm(l_max);
+        let dvec = [0.37, -0.81, 0.54];
+        let mut ylm = vec![0.0; total];
+        let mut dylm = vec![[0.0; 3]; total];
+        let mut dy_dot = vec![0.0; total];
+        let mut ddylm_dot = vec![[0.0; 3]; total];
+
+        // Include exact polar axis vectors to verify zero coordinate singularity!
+        for test_vec in [[0.73, -1.19, 0.42], [0.0, 0.0, 1.5], [0.0, 0.0, -2.3]] {
+            real_spherical_harmonics_and_grad_jet(
+                test_vec,
+                dvec,
+                l_max,
+                &mut ylm,
+                &mut dylm,
+                &mut dy_dot,
+                &mut ddylm_dot,
+            );
+            let h = 1e-6;
+            let vp = [
+                test_vec[0] + h * dvec[0],
+                test_vec[1] + h * dvec[1],
+                test_vec[2] + h * dvec[2],
+            ];
+            let vm = [
+                test_vec[0] - h * dvec[0],
+                test_vec[1] - h * dvec[1],
+                test_vec[2] - h * dvec[2],
+            ];
+            let mut yp = vec![0.0; total];
+            let mut ym = vec![0.0; total];
+            let mut gp = vec![[0.0; 3]; total];
+            let mut gm = vec![[0.0; 3]; total];
+            real_spherical_harmonics_and_grad(vp, l_max, &mut yp, &mut gp);
+            real_spherical_harmonics_and_grad(vm, l_max, &mut ym, &mut gm);
+            for k in 0..total {
+                let fd_y = (yp[k] - ym[k]) / (2.0 * h);
+                assert!(
+                    (dy_dot[k] - fd_y).abs() < 1e-7 * (1.0 + fd_y.abs()),
+                    "Y_lm dot mismatch at k={k}"
+                );
+                for ax in 0..3 {
+                    let fd_g = (gp[k][ax] - gm[k][ax]) / (2.0 * h);
+                    assert!(
+                        (ddylm_dot[k][ax] - fd_g).abs() < 1e-6 * (1.0 + fd_g.abs()),
+                        "dY_lm dot mismatch at vec={test_vec:?}, k={k}, ax={ax}: analytic={}, fd={fd_g}",
+                        ddylm_dot[k][ax]
+                    );
+                }
+            }
+        }
+
+        // Scaled modified spherical Bessel 2nd derivatives across small-x & ODE regimes
+        let mut f = vec![0.0; l_max + 1];
+        let mut df = vec![0.0; l_max + 1];
+        let mut d2f = vec![0.0; l_max + 1];
+        for x in [0.0, 1e-7, 0.05, 0.49, 0.51, 2.7, 14.0] {
+            scaled_mod_spherical_bessel_deriv_and_second(x, l_max, &mut f, &mut df, &mut d2f);
+            if x == 0.0 {
+                assert!((d2f[0] - 4.0 / 3.0).abs() < 1e-14);
+                assert!((d2f[1] + 2.0 / 3.0).abs() < 1e-14);
+                assert!((d2f[2] - 2.0 / 15.0).abs() < 1e-14);
+                continue;
+            }
+            let h = (1e-6 * x).max(1e-7).min(0.5 * x);
+            let mut fp = vec![0.0; l_max + 1];
+            let mut dfp = vec![0.0; l_max + 1];
+            let mut fm = vec![0.0; l_max + 1];
+            let mut dfm = vec![0.0; l_max + 1];
+            scaled_mod_spherical_bessel_and_deriv(x + h, l_max, &mut fp, &mut dfp);
+            scaled_mod_spherical_bessel_and_deriv(x - h, l_max, &mut fm, &mut dfm);
+            for l in 0..=l_max {
+                let fd = (dfp[l] - dfm[l]) / (2.0 * h);
+                assert!(
+                    (d2f[l] - fd).abs() < 1e-6 * (1.0 + fd.abs()),
+                    "bessel d2f mismatch at x={x}, l={l}: analytic={}, fd={fd}",
+                    d2f[l]
+                );
+            }
+        }
+
+        // All 3 radial basis families 2nd derivatives
+        for kind in [
+            RadialBasisKind::Gto,
+            RadialBasisKind::Chebyshev,
+            RadialBasisKind::SphericalBessel,
+        ] {
+            let rb = RadialBasis::new(kind, 5, 4, 4.0, 0.35).unwrap();
+            let nl = rb.max_angular + 1;
+            let mut g = vec![0.0; rb.max_radial * nl];
+            let mut dg = vec![0.0; rb.max_radial * nl];
+            let mut d2g = vec![0.0; rb.max_radial * nl];
+            for r in [0.02, 1.73, 3.65] {
+                rb.eval_deriv_and_second(r, &mut g, &mut dg, &mut d2g);
+                let h = 1e-6;
+                let mut gp = vec![0.0; g.len()];
+                let mut dgp = vec![0.0; g.len()];
+                let mut gm = vec![0.0; g.len()];
+                let mut dgm = vec![0.0; g.len()];
+                rb.eval_and_deriv(r + h, &mut gp, &mut dgp);
+                rb.eval_and_deriv(r - h, &mut gm, &mut dgm);
+                for idx in 0..g.len() {
+                    let fd = (dgp[idx] - dgm[idx]) / (2.0 * h);
+                    assert!(
+                        (d2g[idx] - fd).abs() < 1e-5 * (1.0 + fd.abs()),
+                        "radial d2g mismatch for {kind:?} at r={r}, idx={idx}: analytic={}, fd={fd}",
+                        d2g[idx]
+                    );
+                }
+            }
+        }
+
+        // Cutoff 2nd derivatives
+        for smooth in [
+            CutoffSmoothing::ShiftedCosine { width: 0.5 },
+            CutoffSmoothing::PolynomialC2 { width: 0.5 },
+        ] {
+            let r = 3.72;
+            let rc = 4.0;
+            let (_, _, d2) = smooth.eval_deriv_and_second(r, rc);
+            let h = 1e-6;
+            let (_, dp) = smooth.eval_and_deriv(r + h, rc);
+            let (_, dm) = smooth.eval_and_deriv(r - h, rc);
+            let fd = (dp - dm) / (2.0 * h);
+            assert!((d2 - fd).abs() < 1e-7 * (1.0 + fd.abs()));
         }
     }
 }

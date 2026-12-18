@@ -33,7 +33,7 @@ jobs:
           (cd docs && ford ford.md)
           cargo doc --workspace --no-deps
           emacs --batch -l docs/export.el
-          sphinx-build -b html -c docs docs/source docs/_build/html
+          sphinx-build -W --keep-going -b html -c docs docs/source docs/_build/html
           mkdir -p docs/_build/html/rustdoc docs/_build/html/c-api docs/_build/html/fortran
           cp -r target/doc/* docs/_build/html/rustdoc/
           cp -r docs/_build/doxygen/html/* docs/_build/html/c-api/
