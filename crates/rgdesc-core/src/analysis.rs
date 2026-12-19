@@ -250,8 +250,7 @@ pub(crate) struct AssembledPullbackGram {
     pub gram_lambda: Vec<f64>,
     /// Optional normal-equations RHS \(J_Z^T W \Delta p\) (length `k`).
     pub rhs: Option<Vec<f64>>,
-    /// Effective Gram trace: \(\operatorname{tr}(J_Z^T W J_Z)\) for fixed damping, or
-    /// \((1 - \rho)\operatorname{tr}(J_Z^T W J_Z)\) under OAS zero-damping.
+    /// Unregularized Gram trace \(\operatorname{tr}(J_Z^T W J_Z)\).
     pub trace_gram: f64,
     /// Mean diagonal \(\operatorname{tr}(J_Z^T W J_Z) / k\) (`0.0` when `k == 0`).
     pub mean_diag: f64,
@@ -705,7 +704,7 @@ pub(crate) fn assemble_weighted_gram_and_oas(
         });
     }
 
-    let (eff_damping, oas_rho, trace_gram) = if damping == 0.0 {
+    let (eff_damping, oas_rho) = if damping == 0.0 {
         let active_rows = count_active_weighted_rows(raw.jz.view(), weights, raw.mean_diag);
         let rho = oas_shrinkage(raw.trace_gram, raw.trace_gram_sq, k, active_rows);
         // Smooth convex OAS estimator: Sigma = (1 - rho) * A + rho * mu * I.
@@ -724,19 +723,19 @@ pub(crate) fn assemble_weighted_gram_and_oas(
         for i in 0..k {
             raw.gram_raw[i * k + i] += diag_floor;
         }
-        (diag_floor, Some(rho), one_m * raw.trace_gram)
+        (diag_floor, Some(rho))
     } else {
         for i in 0..k {
             raw.gram_raw[i * k + i] += damping;
         }
-        (damping, None, raw.trace_gram)
+        (damping, None)
     };
 
     Ok(AssembledPullbackGram {
         jz: raw.jz,
         gram_lambda: raw.gram_raw,
         rhs: raw.rhs,
-        trace_gram,
+        trace_gram: raw.trace_gram,
         mean_diag: raw.mean_diag,
         eff_damping,
         oas_rho,
@@ -1705,6 +1704,23 @@ mod tests {
                 res_iso.step[i]
             );
         }
+
+        // Unregularized Gram trace must stay positive even when OAS hits rho = 1.0.
+        let m_iso = crate::geometry::PullbackMetric::from_jacobian(
+            j_iso.view(),
+            w.view(),
+            None,
+            &uncon,
+            0.0,
+        )
+        .expect("isotropic OAS PullbackMetric");
+        assert_eq!(m_iso.oas_rho(), Some(1.0));
+        assert!(
+            (m_iso.trace_gram() - 3.0 * alpha * alpha).abs() < 1e-12,
+            "isotropic OAS trace_gram mismatch: got {}, expected {}",
+            m_iso.trace_gram(),
+            3.0 * alpha * alpha
+        );
 
         // Near-isotropic perturbation (rho strictly < 1, approaching 1^-) must converge smoothly
         // to the rho = 1 step rather than exhibiting a 2x discontinuity cliff.
