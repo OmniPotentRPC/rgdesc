@@ -244,15 +244,19 @@ pub struct PullbackResult {
 pub(crate) struct AssembledPullbackGram {
     /// Reduced horizontal Jacobian \(J_Z = J Z\) of shape `[d, k]`.
     pub jz: Array2<f64>,
-    /// Regularized symmetric row-major `k x k` metric \(G_\lambda = J_Z^T W J_Z + \lambda I_k\).
+    /// Regularized symmetric row-major `k x k` metric \(G_\lambda\): either
+    /// \(J_Z^T W J_Z + \lambda I_k\) for \(\lambda > 0\) or the smooth convex OAS
+    /// estimator \((1 - \rho) J_Z^T W J_Z + \rho \bar{\mu} I_k\) for \(\lambda = 0\).
     pub gram_lambda: Vec<f64>,
     /// Optional normal-equations RHS \(J_Z^T W \Delta p\) (length `k`).
     pub rhs: Option<Vec<f64>>,
-    /// Unregularized Gram trace \(\operatorname{tr}(J_Z^T W J_Z)\).
+    /// Effective Gram trace: \(\operatorname{tr}(J_Z^T W J_Z)\) for fixed damping, or
+    /// \((1 - \rho)\operatorname{tr}(J_Z^T W J_Z)\) under OAS zero-damping.
     pub trace_gram: f64,
     /// Mean diagonal \(\operatorname{tr}(J_Z^T W J_Z) / k\) (`0.0` when `k == 0`).
     pub mean_diag: f64,
-    /// Effective damping \(\lambda > 0\) added to the diagonal of `gram_lambda`.
+    /// Effective diagonal regularization (\(\lambda\) for fixed damping, or
+    /// \(\max(\rho \bar{\mu}, \varepsilon)\) under OAS zero-damping).
     pub eff_damping: f64,
     /// Closed-form OAS shrinkage coefficient when `damping == 0.0`, or `None` for fixed damping.
     pub oas_rho: Option<f64>,
@@ -672,8 +676,10 @@ pub(crate) fn assemble_raw_weighted_gram(
 }
 
 /// Assemble reduced horizontal Jacobian \(J_Z = J Z\), weighted Gram matrix
-/// \(G_\lambda = J_Z^T W J_Z + \lambda_{\mathrm{eff}} I_k\), optional RHS \(J_Z^T W \Delta p\),
-/// and parameter-free closed-form OAS damping when `damping == 0.0`.
+/// \(G_\lambda\) (either Tikhonov \(J_Z^T W J_Z + \lambda I_k\) for \(\lambda > 0\)
+/// or the smooth convex OAS estimator \((1 - \rho) J_Z^T W J_Z + \rho \bar{\mu} I_k\)
+/// for \(\lambda = 0\)), optional RHS \(J_Z^T W \Delta p\), and closed-form OAS
+/// shrinkage intensity when `damping == 0.0`.
 pub(crate) fn assemble_weighted_gram_and_oas(
     jacobian: ArrayView2<'_, f64>,
     weights: ArrayView1<'_, f64>,
@@ -684,7 +690,7 @@ pub(crate) fn assemble_weighted_gram_and_oas(
 ) -> Result<AssembledPullbackGram, DescError> {
     let k = z_basis.len();
     let eps = mach_eps();
-    let raw = assemble_raw_weighted_gram(jacobian, weights, z_basis, desired, precision)?;
+    let mut raw = assemble_raw_weighted_gram(jacobian, weights, z_basis, desired, precision)?;
 
     if k == 0 {
         return Ok(AssembledPullbackGram {
@@ -699,28 +705,38 @@ pub(crate) fn assemble_weighted_gram_and_oas(
         });
     }
 
-    let (eff_damping, oas_rho) = if damping == 0.0 {
+    let (eff_damping, oas_rho, trace_gram) = if damping == 0.0 {
         let active_rows = count_active_weighted_rows(raw.jz.view(), weights, raw.mean_diag);
         let rho = oas_shrinkage(raw.trace_gram, raw.trace_gram_sq, k, active_rows);
-        let ratio = if rho >= 1.0 - eps {
-            1.0
-        } else {
-            rho / (1.0 - rho)
-        };
-        ((ratio * raw.mean_diag).max(eps), Some(rho))
+        // Smooth convex OAS estimator: Sigma = (1 - rho) * A + rho * mu * I.
+        // Continuous through rho -> 1- where Sigma -> mu * I with zero cliff.
+        let mu = raw.mean_diag.max(eps);
+        let one_m = (1.0 - rho).max(0.0);
+        for g in &mut raw.gram_raw {
+            *g *= one_m;
+        }
+        if let Some(bounds) = raw.gram_abs_bound.as_mut() {
+            for b in bounds {
+                *b *= one_m;
+            }
+        }
+        let diag_floor = (rho * mu).max(eps);
+        for i in 0..k {
+            raw.gram_raw[i * k + i] += diag_floor;
+        }
+        (diag_floor, Some(rho), one_m * raw.trace_gram)
     } else {
-        (damping, None)
+        for i in 0..k {
+            raw.gram_raw[i * k + i] += damping;
+        }
+        (damping, None, raw.trace_gram)
     };
-    let mut gram_lambda = raw.gram_raw;
-    for i in 0..k {
-        gram_lambda[i * k + i] += eff_damping;
-    }
 
     Ok(AssembledPullbackGram {
         jz: raw.jz,
-        gram_lambda,
+        gram_lambda: raw.gram_raw,
         rhs: raw.rhs,
-        trace_gram: raw.trace_gram,
+        trace_gram,
         mean_diag: raw.mean_diag,
         eff_damping,
         oas_rho,
@@ -745,10 +761,15 @@ fn ruiz_equilibrate_symmetric(
     }
     let max_iters = f64::MANTISSA_DIGITS as usize;
     let tol = constraint_eps();
-    let (dr, _dc) = ruiz_equilibrate(&mut a_eq, n, n, max_iters, tol);
-    if dr.iter().any(|&d| !(d.is_finite() && d > 0.0)) {
+    let (dr, dc) = ruiz_equilibrate(&mut a_eq, n, n, max_iters, tol);
+    if dr.len() != dc.len()
+        || dr
+            .iter()
+            .zip(dc.iter())
+            .any(|(r, c)| r != c || !(r.is_finite() && *r > 0.0))
+    {
         return Err(DescError::LinearAlgebra(
-            "Ruiz equilibration produced non-positive or non-finite scaling".into(),
+            "Ruiz equilibration produced non-symmetric, non-positive, or non-finite scaling".into(),
         ));
     }
     // Enforce exact bit-level symmetry after scaling.
@@ -998,11 +1019,11 @@ pub(crate) fn solve_spd_with_equilibration(
     ))
 }
 
-/// Solve the constrained weighted Tikhonov pullback:
-/// \[
-///   \Delta x = \arg\min_{C \Delta x = 0} \left( \|W^{1/2}(J \Delta x - \Delta p)\|_2^2 + \lambda \|\Delta x\|_2^2 \right)
-/// \]
-/// followed by trust-radius clipping at `trust_radius * length_scale`.
+/// Solve the constrained weighted pullback linear system \(G_\lambda y = J_Z^T W \Delta p\)
+/// on the horizontal subspace \(Z\) (`C dx = 0`), with \(G_\lambda = J_Z^T W J_Z + \lambda I_k\)
+/// for fixed damping \(\lambda > 0\) or the smooth convex OAS metric
+/// \(G_{\mathrm{OAS}} = (1 - \rho) J_Z^T W J_Z + \rho \bar{\mu} I_k\) when `config.damping == 0.0`,
+/// followed by lifting \(\Delta x = Z y\) and trust-radius clipping at `trust_radius * length_scale`.
 pub fn regularized_pullback(
     jacobian: ArrayView2<'_, f64>,
     desired: ArrayView1<'_, f64>,
@@ -1013,10 +1034,16 @@ pub fn regularized_pullback(
 ) -> Result<PullbackResult, DescError> {
     let d = jacobian.nrows();
     let n_dof = jacobian.ncols();
-    if desired.len() != d || weights.len() != d {
+    if desired.len() != d {
         return Err(DescError::DimensionMismatch {
             expected: d,
             got: desired.len(),
+        });
+    }
+    if weights.len() != d {
+        return Err(DescError::DimensionMismatch {
+            expected: d,
+            got: weights.len(),
         });
     }
     if constraints.frozen_coordinates.len() != n_dof {
@@ -1083,6 +1110,11 @@ pub fn regularized_pullback(
         assembled.mean_diag,
         assembled.eff_damping,
     )?;
+    if y.iter().any(|v| !v.is_finite()) {
+        return Err(DescError::LinearAlgebra(
+            "non-finite pullback solution".into(),
+        ));
+    }
 
     // Lift back to Cartesian coordinates: dx = Z * y via compensated Sum2.
     let mut step = Array1::<f64>::zeros(n_dof);
@@ -1650,5 +1682,71 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn oas_smooth_convex_estimator_is_continuous_at_rho_one_and_exact_on_isotropic_jacobian() {
+        // Isotropic Jacobian J = alpha * I_3 => A = alpha^2 * I_3 => rho_OAS = 1.0.
+        // Smooth convex OAS Sigma = (1 - rho) A + rho * mu * I = alpha^2 * I gives the exact
+        // minimum-norm pullback step dx = (1 / alpha) * dp with zero discontinuity as rho -> 1^-.
+        let alpha = 3.5_f64;
+        let j_iso = Array2::from_diag(&Array1::from_vec(vec![alpha, alpha, alpha]));
+        let dp = Array1::from_vec(vec![0.7, -0.35, 1.05]);
+        let w = Array1::ones(3);
+        let uncon = PullbackConstraints::unconstrained(3);
+        let cfg = PullbackConfig::oas(10.0, 1.0);
+        let res_iso = regularized_pullback(j_iso.view(), dp.view(), w.view(), None, &uncon, cfg)
+            .expect("isotropic OAS pullback");
+        for i in 0..3 {
+            let expected = dp[i] / alpha;
+            assert!(
+                (res_iso.step[i] - expected).abs() < 1e-14,
+                "isotropic OAS step mismatch at {i}: got {}, expected {expected}",
+                res_iso.step[i]
+            );
+        }
+
+        // Near-isotropic perturbation (rho strictly < 1, approaching 1^-) must converge smoothly
+        // to the rho = 1 step rather than exhibiting a 2x discontinuity cliff.
+        let eps_p = 1e-7_f64;
+        let j_near =
+            Array2::from_diag(&Array1::from_vec(vec![alpha + eps_p, alpha, alpha - eps_p]));
+        let res_near = regularized_pullback(j_near.view(), dp.view(), w.view(), None, &uncon, cfg)
+            .expect("near-isotropic OAS pullback");
+        for i in 0..3 {
+            assert!(
+                (res_near.step[i] - res_iso.step[i]).abs() < 1e-6,
+                "OAS discontinuity near rho=1 at {i}: near={} vs iso={}",
+                res_near.step[i],
+                res_iso.step[i]
+            );
+        }
+    }
+
+    #[test]
+    fn regularized_pullback_reports_weights_dimension_mismatch() {
+        let j = Array2::eye(3);
+        let dp = Array1::ones(3);
+        let bad_w = Array1::ones(2);
+        let uncon = PullbackConstraints::unconstrained(3);
+        let err = regularized_pullback(
+            j.view(),
+            dp.view(),
+            bad_w.view(),
+            None,
+            &uncon,
+            PullbackConfig::oas(1.0, 1.0),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                DescError::DimensionMismatch {
+                    expected: 3,
+                    got: 2
+                }
+            ),
+            "unexpected error: {err:?}"
+        );
     }
 }

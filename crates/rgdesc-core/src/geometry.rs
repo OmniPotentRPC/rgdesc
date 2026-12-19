@@ -517,7 +517,8 @@ impl PullbackMetric {
                 }
             }
 
-            let weights_vec: Vec<f64> = weights.iter().copied().collect();
+            let one_m = assembled.oas_rho.map_or(1.0, |r| (1.0 - r).max(0.0));
+            let weights_vec: Vec<f64> = weights.iter().map(|&w| one_m * w).collect();
             let sqrt_weights: Vec<f64> = weights_vec.iter().map(|&w| w.sqrt()).collect();
 
             return Ok(Self {
@@ -710,8 +711,8 @@ impl PullbackMetric {
         self.values.as_deref()
     }
 
-    /// Effective descriptor weights \(w_1, \dots, w_D\) (scaled by
-    /// \((1 - \rho) / \bar{\mu}\) when constructed with `unit_trace == true`).
+    /// Effective descriptor weights \(w_1, \dots, w_D\) (scaled by \((1 - \rho)\) under
+    /// OAS zero-damping, and additionally by \(1 / \bar{\mu}\) when `unit_trace == true`).
     #[inline]
     pub fn weights(&self) -> &[f64] {
         &self.weights

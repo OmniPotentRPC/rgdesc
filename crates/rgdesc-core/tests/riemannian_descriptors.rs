@@ -429,7 +429,12 @@ fn geodesic_retraction_is_third_order_accurate_on_soap_chart() {
         let dp: Array1<f64> = Array1::from_vec(p_new) - &p0 - &(&jv * t);
         let dx: Array1<f64> = Array1::from_vec(step.to_vec()) - &(&v_h_arr * t);
         // Tangential residual J_tilde^T (Phi_tilde(x+step) - Phi_tilde(x) - t J_tilde v).
-        let proj = j0.t().dot(&dp) + &dx * lam;
+        let dp_w: Array1<f64> = dp
+            .iter()
+            .zip(metric.weights().iter())
+            .map(|(&d_val, &w_val)| d_val * w_val)
+            .collect();
+        let proj = j0.t().dot(&dp_w) + &dx * lam;
         let proj_h = metric.project_horizontal(proj.as_slice().unwrap()).unwrap();
         proj_h.iter().map(|x| x * x).sum::<f64>().sqrt()
     };
