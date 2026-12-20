@@ -727,6 +727,7 @@ pub(crate) fn assemble_raw_weighted_gram(
 /// or the smooth convex OAS estimator \((1 - \rho) J_Z^T W J_Z + \rho \bar{\mu} I_k\)
 /// for \(\lambda = 0\)), optional RHS \(J_Z^T W \Delta p\), and closed-form OAS
 /// shrinkage intensity when `damping == 0.0`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_weighted_gram_and_oas(
     jacobian: ArrayView2<'_, f64>,
     weights: ArrayView1<'_, f64>,

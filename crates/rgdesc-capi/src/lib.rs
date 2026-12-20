@@ -1300,8 +1300,8 @@ pub extern "C" fn rgdesc_pullback(
         let res = regularized_pullback(jac_view, des_view, w_view, None, &constraints, pb_cfg)
             .map_err(map_core_error)?;
 
-        for i in 0..n_dof {
-            step_slice[i] = res.step[i];
+        for (slot, value) in step_slice.iter_mut().zip(res.step.iter()) {
+            *slot = *value;
         }
         if !out_residual.is_null() {
             unsafe {
