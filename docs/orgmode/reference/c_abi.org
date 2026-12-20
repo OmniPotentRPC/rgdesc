@@ -2,7 +2,7 @@
 #+OPTIONS: toc:nil num:nil
 
 ~include/rgdesc.h~ defines the stable C99/C11 Application Binary Interface
-(major ~1~, minor ~0~) exported by ~crates/rgdesc-capi~ (~librgdesc~).
+(major ~1~, minor ~1~) exported by ~crates/rgdesc-capi~ (~librgdesc~).
 ~include/rgdesc.hpp~ layers a header-only C++20 RAII wrapper over it.
 
 * Wire discipline and ABI versioning
@@ -146,6 +146,11 @@ shrinkage when ~damping == 0.0~):
   - ~rgdesc_pullback_metric_oas_rho(metric)~: closed-form OAS shrinkage
     coefficient \(\rho_{\mathrm{OAS}}\) (~NaN~ when explicit damping was
     supplied or ~metric == NULL~).
+  - ~rgdesc_oas_sample_count(active_rows, n_atoms, n_frozen, periodic)~:
+    sample count used by that coefficient. A free cell returns
+    \(\min(n_{\mathrm{active}}, N(N-1)/2 - F(F-1)/2)\), a free cell with
+    fewer than two atoms returns \(\max(n_{\mathrm{active}}, 1)\), and a
+    periodic cell returns \(n_{\mathrm{active}}\).
   - ~rgdesc_pullback_metric_trace_gram(metric)~: unregularized weighted Gram
     trace \(\operatorname{tr}(J_Z^T W J_Z)\).
   - ~rgdesc_pullback_metric_free_dim(metric)~: horizontal subspace dimension

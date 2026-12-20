@@ -17,7 +17,7 @@ use rgdesc_core::{
     Descriptor, InverseDistanceConfig, InverseDistanceDescriptor, MorsePairConfig,
     MorsePairDescriptor, Normalization, PullbackConfig, PullbackConstraints, PullbackMetric,
     RadialBasisKind, SoapConfig, SoapDescriptor, SteinhardtConfig, SteinhardtDescriptor,
-    SystemView, regularized_pullback, select_active_atoms,
+    SystemView, oas_sample_count, regularized_pullback, select_active_atoms,
 };
 use std::any::Any;
 use std::cell::RefCell;
@@ -27,7 +27,7 @@ use std::panic::AssertUnwindSafe;
 /// Major ABI version matching `RGDESC_ABI_MAJOR` in `include/rgdesc_version.h`.
 pub const RGDESC_ABI_MAJOR: u32 = 1;
 /// Minor ABI version matching `RGDESC_ABI_MINOR` in `include/rgdesc_version.h`.
-pub const RGDESC_ABI_MINOR: u32 = 0;
+pub const RGDESC_ABI_MINOR: u32 = 1;
 
 pub const RGDESC_CELL_FREE: u32 = 0;
 pub const RGDESC_CELL_ORTHO: u32 = 1;
@@ -1729,6 +1729,20 @@ pub extern "C" fn rgdesc_pullback_metric_oas_rho(
     .unwrap_or(f64::NAN)
 }
 
+/// Sample count for OAS shrinkage. `periodic != 0` keeps the active-row count.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_oas_sample_count(
+    active_rows: usize,
+    n_atoms: usize,
+    n_frozen: usize,
+    periodic: u8,
+) -> usize {
+    std::panic::catch_unwind(AssertUnwindSafe(|| {
+        oas_sample_count(active_rows, n_atoms, n_frozen, periodic != 0)
+    }))
+    .unwrap_or(0)
+}
+
 /// Return unregularized weighted Gram trace `tr(J_Z^T W J_Z)` (`0.0` if `metric == NULL`).
 #[unsafe(no_mangle)]
 pub extern "C" fn rgdesc_pullback_metric_trace_gram(
@@ -2330,6 +2344,34 @@ mod tests {
             cell_kind: RGDESC_CELL_FREE,
             cell: [0.0; 9],
             periodic: [0; 3],
+        }
+    }
+
+    #[test]
+    fn oas_sample_count_c_api_matches_core() {
+        let cases = [
+            (4_000usize, 6usize, 0usize, 0u8, 15usize),
+            (15, 6, 0, 0, 15),
+            (7, 6, 0, 0, 7),
+            (4_000, 6, 2, 0, 14),
+            (14, 6, 2, 0, 14),
+            (7, 6, 2, 0, 7),
+            (4_000, 6, 3, 0, 12),
+            (4_000, 6, 1, 0, 15),
+            (4_000, 6, 6, 0, 0),
+            (4_000, 6, 100, 0, 0),
+            (4_000, 6, 0, 1, 4_000),
+            (4_000, 6, 2, 1, 4_000),
+            (0, 6, 0, 0, 0),
+            (9, 1, 0, 0, 9),
+            (0, 1, 0, 0, 1),
+            (0, 0, 0, 0, 1),
+            (0, 1, 0, 1, 0),
+        ];
+        for (active, atoms, frozen, periodic, expect) in cases {
+            let got = rgdesc_oas_sample_count(active, atoms, frozen, periodic);
+            assert_eq!(got, expect, "active={active} atoms={atoms} frozen={frozen}");
+            assert_eq!(got, oas_sample_count(active, atoms, frozen, periodic != 0));
         }
     }
 

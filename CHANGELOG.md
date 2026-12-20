@@ -4,6 +4,10 @@ All notable changes to `rgdesc` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- The C ABI exports `rgdesc_oas_sample_count(active_rows, n_atoms, n_frozen, periodic)`, the OAS sample count used by `PullbackMetric`. ABI minor is 1.
+
 ### Fixed
 
 - OAS shrinkage of a descriptor pullback takes its sample count from `oas_sample_count`: `min(active rows, N(N-1)/2 - F(F-1)/2)` in a free cell, where `F` is the number of frozen atoms, and the active-row count in a periodic cell. A free cell with fewer than two atoms uses `max(active rows, 1)`. A pair descriptor is unchanged. `PullbackMetric::from_descriptor` and `from_descriptor_with_basis` take `F` from the system; `from_jacobian_with_basis` takes it as an argument. `from_jacobian` and `regularized_pullback` have no cell and keep the row count.

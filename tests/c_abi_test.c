@@ -153,6 +153,21 @@ static void check_fd_jacobian_and_adjoint(
   free(desc);
 }
 
+static void test_oas_sample_count(void) {
+  require_cond(rgdesc_oas_sample_count(4000, 6, 0, 0) == 15, "free pairs", "oas");
+  require_cond(rgdesc_oas_sample_count(15, 6, 0, 0) == 15, "free exact", "oas");
+  require_cond(rgdesc_oas_sample_count(7, 6, 0, 0) == 7, "free below cap", "oas");
+  require_cond(rgdesc_oas_sample_count(4000, 6, 2, 0) == 14, "two frozen", "oas");
+  require_cond(rgdesc_oas_sample_count(4000, 6, 3, 0) == 12, "three frozen", "oas");
+  require_cond(rgdesc_oas_sample_count(4000, 6, 1, 0) == 15, "one frozen", "oas");
+  require_cond(rgdesc_oas_sample_count(4000, 6, 6, 0) == 0, "all frozen", "oas");
+  require_cond(rgdesc_oas_sample_count(4000, 6, 0, 1) == 4000, "periodic", "oas");
+  require_cond(rgdesc_oas_sample_count(4000, 6, 2, 1) == 4000, "periodic frozen", "oas");
+  require_cond(rgdesc_oas_sample_count(0, 1, 0, 0) == 1, "one atom", "oas");
+  require_cond(rgdesc_oas_sample_count(9, 1, 0, 0) == 9, "one atom rows", "oas");
+  require_cond(rgdesc_oas_sample_count(0, 1, 0, 1) == 0, "periodic one atom", "oas");
+}
+
 static void test_abi_and_errors(void) {
   rgdesc_version_t ver = rgdesc_abi_version();
   assert(ver.major == RGDESC_ABI_MAJOR);
@@ -1119,6 +1134,7 @@ static void test_second_order_and_pullback_metric(void) {
 }
 
 int main(void) {
+  test_oas_sample_count();
   test_abi_and_errors();
   test_soap_and_dlpack();
   test_ace_pair_steinhardt();
