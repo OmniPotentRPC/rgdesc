@@ -4,6 +4,11 @@
 //! - Active-atom SOAP deviation detector (median spectrum + Wilson-Hilferty split-MAD outlier test
 //!   + Parseval norm channel, lifting `amsel/src/soap_deviation.rs`)
 //! - Pooled DECAF leader clustering in descriptor space (lifting `anneal/src/decaf.rs`).
+//!
+//! The OAS sample count is [`oas_sample_count`]: in a free cell,
+//! \(\min(n_{\mathrm{active}}, N(N-1)/2)\), because a rotation- and
+//! translation-invariant descriptor of \(N\) atoms is a function of the
+//! interatomic distances. A periodic cell keeps the active-row count.
 
 use crate::error::DescError;
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
@@ -58,6 +63,25 @@ pub fn oas_shrinkage(tr_a: f64, tr_a2: f64, k: usize, n_samples: usize) -> f64 {
         return 1.0;
     }
     (num / den).clamp(eps, 1.0)
+}
+
+/// Sample count for [`oas_shrinkage`] on a descriptor Jacobian.
+///
+/// The rows of \(J = \partial\Phi/\partial x\) are not independent samples. In a
+/// free cell (`periodic == false`) every rotation- and translation-invariant
+/// descriptor of `n_atoms` atoms is a function of the
+/// \(P = N(N-1)/2\) interatomic distances: \(J = (\partial\Phi/\partial d)\,(\partial d/\partial x)\),
+/// so every row is a combination of those \(P\) distance gradients. The count
+/// is \(\min(\texttt{active\_rows}, P)\). A periodic cell has no finite
+/// distance list, and the count stays `active_rows`. There is no tunable
+/// constant. A pair descriptor has at most \(P\) rows, so the cap leaves it
+/// unchanged.
+pub fn oas_sample_count(active_rows: usize, n_atoms: usize, periodic: bool) -> usize {
+    if periodic {
+        return active_rows;
+    }
+    let pairs = n_atoms.saturating_mul(n_atoms.saturating_sub(1)) / 2;
+    active_rows.min(pairs)
 }
 
 /// Accumulation precision mode for weighted Gram matrices \(G = J^T W J\).
@@ -686,6 +710,8 @@ pub(crate) fn assemble_weighted_gram_and_oas(
     desired: Option<ArrayView1<'_, f64>>,
     damping: f64,
     precision: GramPrecision,
+    n_atoms: usize,
+    periodic: bool,
 ) -> Result<AssembledPullbackGram, DescError> {
     let k = z_basis.len();
     let eps = mach_eps();
@@ -706,7 +732,8 @@ pub(crate) fn assemble_weighted_gram_and_oas(
 
     let (eff_damping, oas_rho) = if damping == 0.0 {
         let active_rows = count_active_weighted_rows(raw.jz.view(), weights, raw.mean_diag);
-        let rho = oas_shrinkage(raw.trace_gram, raw.trace_gram_sq, k, active_rows);
+        let n_samples = oas_sample_count(active_rows, n_atoms, periodic);
+        let rho = oas_shrinkage(raw.trace_gram, raw.trace_gram_sq, k, n_samples);
         // Smooth convex OAS estimator: Sigma = (1 - rho) * A + rho * mu * I.
         // Continuous through rho -> 1- where Sigma -> mu * I with zero cliff.
         let mu = raw.mean_diag.max(eps);
@@ -1023,6 +1050,11 @@ pub(crate) fn solve_spd_with_equilibration(
 /// for fixed damping \(\lambda > 0\) or the smooth convex OAS metric
 /// \(G_{\mathrm{OAS}} = (1 - \rho) J_Z^T W J_Z + \rho \bar{\mu} I_k\) when `config.damping == 0.0`,
 /// followed by lifting \(\Delta x = Z y\) and trust-radius clipping at `trust_radius * length_scale`.
+///
+/// The Jacobian does not say which cell it came from, so the OAS sample count
+/// stays the active-row count. [`crate::geometry::PullbackMetric::from_descriptor`]
+/// and [`crate::geometry::PullbackMetric::from_descriptor_with_basis`] apply
+/// [`oas_sample_count`] from the system.
 pub fn regularized_pullback(
     jacobian: ArrayView2<'_, f64>,
     desired: ArrayView1<'_, f64>,
@@ -1093,6 +1125,8 @@ pub fn regularized_pullback(
         });
     }
 
+    // No atomic system is in scope: keep the active-row count. Callers that
+    // know the cell pass it through `PullbackMetric`.
     let assembled = assemble_weighted_gram_and_oas(
         jacobian,
         weights,
@@ -1100,6 +1134,8 @@ pub fn regularized_pullback(
         Some(desired),
         config.damping,
         GramPrecision::AdaptiveCompensated,
+        0,
+        true,
     )?;
     let rhs = assembled.rhs.as_deref().unwrap_or(&[]);
     let (y, _bump) = solve_spd_with_equilibration(
@@ -1764,5 +1800,19 @@ mod tests {
             ),
             "unexpected error: {err:?}"
         );
+    }
+
+    #[test]
+    fn oas_sample_count_caps_a_free_cell_at_the_pair_list() {
+        // P = N(N-1)/2. Six atoms have 15 distances; a periodic cell does not.
+        assert_eq!(oas_sample_count(4_000, 6, false), 15);
+        assert_eq!(oas_sample_count(15, 6, false), 15);
+        assert_eq!(oas_sample_count(7, 6, false), 7);
+        assert_eq!(oas_sample_count(4_000, 6, true), 4_000);
+        assert_eq!(oas_sample_count(0, 6, false), 0);
+        assert_eq!(oas_sample_count(9, 1, false), 0);
+        assert_eq!(oas_sample_count(9, 0, false), 0);
+        // saturating_mul keeps N(N-1)/2 inside usize.
+        assert_eq!(oas_sample_count(usize::MAX, usize::MAX, false), usize::MAX / 2);
     }
 }

@@ -1,0 +1,1 @@
+OAS shrinkage of a descriptor pullback takes its sample count from `oas_sample_count`: `min(active rows, N(N-1)/2)` in a free cell, and the active-row count in a periodic cell. A pair descriptor is unchanged.

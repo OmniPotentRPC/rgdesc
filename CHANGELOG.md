@@ -2,6 +2,12 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- OAS shrinkage of a descriptor pullback takes its sample count from `oas_sample_count`: `min(active rows, N(N-1)/2)` in a free cell, and the active-row count in a periodic cell. A pair descriptor is unchanged. `PullbackMetric::from_descriptor` and `from_descriptor_with_basis` pass the system; `from_jacobian` and `regularized_pullback` have no cell and keep the row count.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added

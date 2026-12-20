@@ -388,6 +388,12 @@ All analysis routines in ~rgdesc_core::analysis~ are backed by
 - *~oas_shrinkage(tr_a, tr_a2, k, n_samples) -> f64~*: closed-form Oracle
   Approximating Shrinkage coefficient \(\rho_{\mathrm{OAS}} \in [\varepsilon_{\mathrm{mach}}, 1]\)
   (Chen, Wiesel, Eldar, and Hero, 2010, Eq. 23).
+- *~oas_sample_count(active_rows, n_atoms, periodic) -> usize~*: the sample
+  count passed to ~oas_shrinkage~. In a free cell it is
+  \(\min(n_{\mathrm{active}}, N(N-1)/2)\), because an invariant descriptor is
+  a function of the interatomic distances. A periodic cell keeps
+  ~active_rows~. No tunable constant. A pair descriptor has at most \(P\)
+  rows, so it is unchanged.
 - *~GramPrecision~*:
   - ~AdaptiveCompensated~ (default): 106-bit SIMD compensated ~dot2~ for
     \(k \le 128\), and dyadic-prescaled Strassen-Winograd / ~faer~ GEMM above.

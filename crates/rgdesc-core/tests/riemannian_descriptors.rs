@@ -387,8 +387,17 @@ fn geodesic_retraction_is_third_order_accurate_on_soap_chart() {
     // O(t^2) tangential chart-acceleration error along the isometric graph immersion:
     //   J_tilde^T (Phi_tilde(x + dx(t)) - Phi_tilde(x) - t J_tilde v) = O(t^3)
     // whereas first-order Euler (x + t v) has O(t^2) tangential error.
-    let pos = [[0.0, 0.0, 0.0], [1.22, 0.15, -0.08], [-0.38, 1.09, 0.24]];
-    let sp = [6u32, 7, 1];
+    // Six atoms: on three atoms the free-cell distance cap is P=3 and OAS
+    // returns rho = 1, so the chart is flat and both errors vanish.
+    let pos = [
+        [0.0, 0.0, 0.0],
+        [1.22, 0.15, -0.08],
+        [-0.38, 1.09, 0.24],
+        [0.42, -0.71, 1.18],
+        [1.55, 1.02, 0.66],
+        [-0.92, -0.48, 0.77],
+    ];
+    let sp = [6u32, 7, 1, 6, 7, 1];
     let sys = SystemView::new(&pos, Some(&sp), CellSpec::Free, None).unwrap();
     let desc = SoapDescriptor::new(SoapConfig {
         cutoff: 4.0,
@@ -406,8 +415,9 @@ fn geodesic_retraction_is_third_order_accurate_on_soap_chart() {
 
     let d = desc.dim_for_system(&sys).unwrap();
     let weights = Array1::ones(d);
+    let n_dof = 3 * pos.len();
     let constraints = PullbackConstraints {
-        frozen_coordinates: vec![false; 9],
+        frozen_coordinates: vec![false; n_dof],
         rigid_group_labels: Vec::new(),
         remove_translation: true,
     };
@@ -417,7 +427,9 @@ fn geodesic_retraction_is_third_order_accurate_on_soap_chart() {
     let j0 = metric.jacobian();
     let lam = metric.eff_damping();
 
-    let v_raw = [0.2, -0.15, 0.3, -0.1, 0.25, -0.05, -0.1, -0.1, -0.25];
+    let v_raw: Vec<f64> = (0..n_dof)
+        .map(|k| ((k as f64) * 0.71 + 0.15).sin() * 0.2)
+        .collect();
     let v_h = metric.project_horizontal(&v_raw).unwrap();
     let v_h_arr = Array1::from_vec(v_h.clone());
     let jv = j0.dot(&v_h_arr);
@@ -1604,6 +1616,8 @@ fn pullback_metric_with_basis_unit_trace_scale_invariance_and_se3_orthogonality(
         0.0,
         true,
         GramPrecision::OzakiCertified,
+        pos.len(),
+        false,
     )
     .unwrap();
     assert_eq!(m_deg.eff_damping(), 1.0);
