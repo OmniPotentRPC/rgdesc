@@ -293,7 +293,9 @@ fn oas_population(sys: &SystemView<'_>, frozen_coordinates: &[bool]) -> (usize, 
     let mut n_frozen = n_atoms.saturating_sub(n_moving);
     if frozen_coordinates.len() == n_moving.saturating_mul(3) {
         n_frozen += frozen_coordinates
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .filter(|chunk| chunk.iter().all(|&frozen| frozen))
             .count();
     }
