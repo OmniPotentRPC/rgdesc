@@ -1617,6 +1617,7 @@ fn pullback_metric_with_basis_unit_trace_scale_invariance_and_se3_orthogonality(
         true,
         GramPrecision::OzakiCertified,
         pos.len(),
+        0,
         false,
     )
     .unwrap();

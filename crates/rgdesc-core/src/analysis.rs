@@ -6,9 +6,11 @@
 //! - Pooled DECAF leader clustering in descriptor space (lifting `anneal/src/decaf.rs`).
 //!
 //! The OAS sample count is [`oas_sample_count`]: in a free cell,
-//! \(\min(n_{\mathrm{active}}, N(N-1)/2)\), because a rotation- and
+//! \(\min(n_{\mathrm{active}}, N(N-1)/2 - F(F-1)/2)\), because a rotation- and
 //! translation-invariant descriptor of \(N\) atoms is a function of the
-//! interatomic distances. A periodic cell keeps the active-row count.
+//! interatomic distances, and distances between \(F\) frozen atoms do not vary.
+//! A free cell with fewer than two atoms has no distance list. A periodic cell
+//! keeps the active-row count.
 
 use crate::error::DescError;
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
@@ -69,19 +71,41 @@ pub fn oas_shrinkage(tr_a: f64, tr_a2: f64, k: usize, n_samples: usize) -> f64 {
 ///
 /// The rows of \(J = \partial\Phi/\partial x\) are not independent samples. In a
 /// free cell (`periodic == false`) every rotation- and translation-invariant
-/// descriptor of `n_atoms` atoms is a function of the
-/// \(P = N(N-1)/2\) interatomic distances: \(J = (\partial\Phi/\partial d)\,(\partial d/\partial x)\),
-/// so every row is a combination of those \(P\) distance gradients. The count
-/// is \(\min(\texttt{active\_rows}, P)\). A periodic cell has no finite
-/// distance list, and the count stays `active_rows`. There is no tunable
-/// constant. A pair descriptor has at most \(P\) rows, so the cap leaves it
+/// descriptor of `n_atoms` atoms is a function of the interatomic distances.
+/// Distances between `n_frozen` frozen atoms do not vary, so the moving
+/// coordinates can change
+/// \(P_F = N(N-1)/2 - F(F-1)/2\)
+/// distances: \(J = (\partial\Phi/\partial d)\,(\partial d/\partial x)\) on that
+/// list. The count is \(\min(\texttt{active\_rows}, P_F)\). `n_frozen` is
+/// clamped to `n_atoms`. A periodic cell has no finite distance list, and the
+/// count stays `active_rows`. There is no tunable constant.
+///
+/// A free cell with fewer than two atoms has no interatomic distance, so
+/// \(P_F = 0\). Returning that zero makes the OAS denominator
+/// \(n + 1 - 2/k\) vanish at \(k = 2\). The count is then
+/// \(\max(\texttt{active\_rows}, 1)\): there is no pair list to cap, and the
+/// denominator stays positive for every \(k \ge 2\).
+///
+/// A pair descriptor has one row per varying distance, so the cap leaves it
 /// unchanged.
-pub fn oas_sample_count(active_rows: usize, n_atoms: usize, periodic: bool) -> usize {
+pub fn oas_sample_count(
+    active_rows: usize,
+    n_atoms: usize,
+    n_frozen: usize,
+    periodic: bool,
+) -> usize {
     if periodic {
         return active_rows;
     }
-    let pairs = n_atoms.saturating_mul(n_atoms.saturating_sub(1)) / 2;
-    active_rows.min(pairs)
+    // No pair list. A zero sample count is the OAS denominator's root at k = 2.
+    if n_atoms < 2 {
+        return active_rows.max(1);
+    }
+    let frozen = n_frozen.min(n_atoms);
+    let pairs = n_atoms.saturating_mul(n_atoms - 1) / 2;
+    let frozen_pairs = frozen.saturating_mul(frozen.saturating_sub(1)) / 2;
+    let variable = pairs.saturating_sub(frozen_pairs);
+    active_rows.min(variable)
 }
 
 /// Accumulation precision mode for weighted Gram matrices \(G = J^T W J\).
@@ -711,6 +735,7 @@ pub(crate) fn assemble_weighted_gram_and_oas(
     damping: f64,
     precision: GramPrecision,
     n_atoms: usize,
+    n_frozen: usize,
     periodic: bool,
 ) -> Result<AssembledPullbackGram, DescError> {
     let k = z_basis.len();
@@ -732,7 +757,7 @@ pub(crate) fn assemble_weighted_gram_and_oas(
 
     let (eff_damping, oas_rho) = if damping == 0.0 {
         let active_rows = count_active_weighted_rows(raw.jz.view(), weights, raw.mean_diag);
-        let n_samples = oas_sample_count(active_rows, n_atoms, periodic);
+        let n_samples = oas_sample_count(active_rows, n_atoms, n_frozen, periodic);
         let rho = oas_shrinkage(raw.trace_gram, raw.trace_gram_sq, k, n_samples);
         // Smooth convex OAS estimator: Sigma = (1 - rho) * A + rho * mu * I.
         // Continuous through rho -> 1- where Sigma -> mu * I with zero cliff.
@@ -1134,6 +1159,7 @@ pub fn regularized_pullback(
         Some(desired),
         config.damping,
         GramPrecision::AdaptiveCompensated,
+        0,
         0,
         true,
     )?;
@@ -1804,15 +1830,36 @@ mod tests {
 
     #[test]
     fn oas_sample_count_caps_a_free_cell_at_the_pair_list() {
-        // P = N(N-1)/2. Six atoms have 15 distances; a periodic cell does not.
-        assert_eq!(oas_sample_count(4_000, 6, false), 15);
-        assert_eq!(oas_sample_count(15, 6, false), 15);
-        assert_eq!(oas_sample_count(7, 6, false), 7);
-        assert_eq!(oas_sample_count(4_000, 6, true), 4_000);
-        assert_eq!(oas_sample_count(0, 6, false), 0);
-        assert_eq!(oas_sample_count(9, 1, false), 0);
-        assert_eq!(oas_sample_count(9, 0, false), 0);
+        // P = N(N-1)/2 - F(F-1)/2. Six atoms have 15 distances; two frozen
+        // atoms remove their one pair. A periodic cell does not cap.
+        assert_eq!(oas_sample_count(4_000, 6, 0, false), 15);
+        assert_eq!(oas_sample_count(15, 6, 0, false), 15);
+        assert_eq!(oas_sample_count(7, 6, 0, false), 7);
+        assert_eq!(oas_sample_count(4_000, 6, 2, false), 14);
+        assert_eq!(oas_sample_count(14, 6, 2, false), 14);
+        assert_eq!(oas_sample_count(7, 6, 2, false), 7);
+        assert_eq!(oas_sample_count(4_000, 6, 3, false), 12);
+        assert_eq!(oas_sample_count(4_000, 6, 1, false), 15);
+        assert_eq!(oas_sample_count(4_000, 6, 6, false), 0);
+        assert_eq!(oas_sample_count(4_000, 6, 100, false), 0);
+        assert_eq!(oas_sample_count(4_000, 6, 0, true), 4_000);
+        assert_eq!(oas_sample_count(4_000, 6, 2, true), 4_000);
+        assert_eq!(oas_sample_count(0, 6, 0, false), 0);
+        // Fewer than two atoms: the pair list is empty. n = 0 makes
+        // n + 1 - 2/k = 0 at k = 2.
+        assert_eq!(oas_sample_count(9, 1, 0, false), 9);
+        assert_eq!(oas_sample_count(0, 1, 0, false), 1);
+        assert_eq!(oas_sample_count(0, 0, 0, false), 1);
+        assert_eq!(oas_sample_count(0, 1, 0, true), 0);
+        let n_edge = oas_sample_count(0, 1, 0, false);
+        let den = n_edge as f64 + 1.0 - 2.0 / 2.0;
+        assert!(den > 0.0, "k = 2 denominator vanished at n = {n_edge}");
+        let rho = oas_shrinkage(3.0, 5.0, 2, n_edge);
+        assert!(rho.is_finite() && (mach_eps()..=1.0).contains(&rho));
         // saturating_mul keeps N(N-1)/2 inside usize.
-        assert_eq!(oas_sample_count(usize::MAX, usize::MAX, false), usize::MAX / 2);
+        assert_eq!(
+            oas_sample_count(usize::MAX, usize::MAX, 0, false),
+            usize::MAX / 2
+        );
     }
 }
