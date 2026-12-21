@@ -1,6 +1,6 @@
 [workspace]
 name = "rgdesc"
-version = "0.3.0"
+version = "0.3.1"
 description = "Differentiable atomistic structural descriptors, exact 1st/2nd-order derivatives, Riemannian pullback geometry, and multi-language bindings."
 channels = ["conda-forge"]
 platforms = ["linux-64", "osx-arm64"]
