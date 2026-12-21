@@ -1441,8 +1441,10 @@ impl PullbackMetric {
         let nv = blue_norm2(&aug_v);
         let theta = angle_rad(&aug_u, &aug_v);
         let sin_theta = theta.sin();
-        let eps = 2.0 * unit_roundoff();
-        if !(nu > 0.0 && nv > 0.0 && theta.is_finite() && sin_theta.abs() > eps) {
+        // Account for O(free_dim * u) matvec rounding in J * (c * u) vs c * (J * u)
+        // when Kahan angle_rad resolves sub-1e-15 collinearity dust.
+        let tol = 64.0 * (self.free_dim().max(1) as f64) * unit_roundoff();
+        if !(nu > 0.0 && nv > 0.0 && theta.is_finite() && sin_theta.abs() > tol) {
             return Err(DescError::InvalidGeometry(
                 "tangent vectors span a degenerate 2-plane (zero or collinear in G_lambda)".into(),
             ));
@@ -2706,8 +2708,14 @@ mod tests {
             rep2.sectional_curvature
         );
 
-        // Degenerate collinear vectors must fail cleanly.
+        // Degenerate collinear vectors (including non-power-of-two multiples) must fail cleanly.
         assert!(metric.sectional_curvature(&desc, &sys, &u, &u).is_err());
+        let u_scaled: Vec<f64> = u.iter().map(|&x| 2.5 * x).collect();
+        assert!(
+            metric
+                .sectional_curvature(&desc, &sys, &u, &u_scaled)
+                .is_err()
+        );
     }
 
     /// Test 5: Exact Riemannian Hessian Symmetry & Covariant Derivative Verification.

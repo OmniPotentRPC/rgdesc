@@ -261,8 +261,9 @@ contains
     d_len = size(d2_uv)
     if (d_len <= 0 .or. size(d2_vu) /= d_len) error stop "unexpected d2 length"
     if (.not. all(ieee_is_finite(d2_uv))) error stop "non-finite d2_uv"
+    if (.not. all(ieee_is_finite(d2_vu))) error stop "non-finite d2_vu"
     do idx = 1, d_len
-      if (abs(d2_uv(idx) - d2_vu(idx)) > tol_dual * (1.0_c_double + abs(d2_uv(idx)))) then
+      if (.not. (abs(d2_uv(idx) - d2_vu(idx)) <= tol_dual * (1.0_c_double + abs(d2_uv(idx))))) then
         print *, "FAIL [", label, "]: D2 symmetry mismatch at", idx, d2_uv(idx), d2_vu(idx)
         error stop "D2 bilinear symmetry failed"
       end if
@@ -275,9 +276,13 @@ contains
     if (st /= RGDESC_OK) error stop "jvp(+h) failed"
     call tplan%jvp(pos_m, v, jvp_m, st, tz)
     if (st /= RGDESC_OK) error stop "jvp(-h) failed"
+    if (size(jvp_p) /= d_len .or. size(jvp_m) /= d_len) error stop "unexpected jvp length"
+    if (.not. all(ieee_is_finite(jvp_p)) .or. .not. all(ieee_is_finite(jvp_m))) then
+      error stop "non-finite jvp"
+    end if
     do idx = 1, d_len
       fd_val = (jvp_p(idx) - jvp_m(idx)) / (2.0_c_double * fd_step)
-      if (abs(d2_uv(idx) - fd_val) > tol_fd * (1.0_c_double + abs(fd_val))) then
+      if (.not. (abs(d2_uv(idx) - fd_val) <= tol_fd * (1.0_c_double + abs(fd_val)))) then
         print *, "FAIL [", label, "]: D2 FD mismatch at", idx, d2_uv(idx), fd_val
         error stop "D2 central FD check failed"
       end if
@@ -325,7 +330,10 @@ contains
     if (st /= RGDESC_OK) error stop "metric%inner failed"
     call metric%norm(v, norm_v, st)
     if (st /= RGDESC_OK) error stop "metric%norm failed"
-    if (abs(norm_v * norm_v - ip_vv) > tol_dual * (1.0_c_double + ip_vv)) then
+    if (.not. (ieee_is_finite(norm_v) .and. ieee_is_finite(ip_vv))) then
+      error stop "non-finite metric norm/inner"
+    end if
+    if (.not. (abs(norm_v * norm_v - ip_vv) <= tol_dual * (1.0_c_double + ip_vv))) then
       error stop "metric norm/inner mismatch"
     end if
 
@@ -448,10 +456,10 @@ contains
     v2 = -0.4_c_double * u + 1.3_c_double * v
     call metric%sectional_curvature(tplan, tpos, u2, v2, k2, r2, a2, st, tz)
     if (st /= RGDESC_OK) error stop "metric%sectional_curvature(u2, v2) failed"
-    if (.not. (ieee_is_finite(r2) .and. a2 > 0.0_c_double)) then
+    if (.not. (ieee_is_finite(k2) .and. ieee_is_finite(r2) .and. a2 > 0.0_c_double)) then
       error stop "invalid transformed sectional_curvature"
     end if
-    if (abs(k1 - k2) > tol_solve * (1.0_c_double + abs(k1))) then
+    if (.not. (abs(k1 - k2) <= tol_solve * (1.0_c_double + abs(k1)))) then
       error stop "sectional curvature not 2-plane basis invariant"
     end if
 
@@ -467,20 +475,23 @@ contains
     oas_flat = (rho >= 1.0_c_double - tol_dual)
     rate = max(kappa_nc * norm_v, 0.5_c_double * accel_nc)
     if (oas_flat) then
-      if (rate > tol_solve) error stop "flat OAS curvature rate not zero"
+      if (.not. (rate <= tol_solve)) error stop "flat OAS curvature rate not zero"
       call metric%curvature_adaptive_retract(tplan, tpos, v, step_adap, &
           step_scale, adap_clipped, kappa_adap, radius_adap, st, tz)
       if (st /= RGDESC_OK) error stop "curvature_adaptive_retract (flat OAS) failed"
-      if (abs(step_scale - 1.0_c_double) > tol_dual .or. adap_clipped) then
+      if (.not. (abs(step_scale - 1.0_c_double) <= tol_dual) .or. adap_clipped) then
         error stop "flat OAS adaptive step should be unclipped"
       end if
-      if (abs(kappa_adap) > tol_solve) error stop "flat OAS kappa_normal must be 0"
+      if (.not. (abs(kappa_adap) <= tol_solve)) error stop "flat OAS kappa_normal must be 0"
       if (ieee_is_finite(radius_adap) .or. ieee_is_nan(radius_adap) .or. &
           radius_adap <= 0.0_c_double) then
         error stop "flat OAS curvature_radius must be +Inf"
       end if
+      if (size(step_adap) /= nd .or. .not. all(ieee_is_finite(step_adap))) then
+        error stop "invalid flat OAS adaptive step"
+      end if
       do idx = 1, nd
-        if (abs(step_adap(idx) - v(idx)) > tol_solve * (1.0_c_double + abs(v(idx)))) then
+        if (.not. (abs(step_adap(idx) - v(idx)) <= tol_solve * (1.0_c_double + abs(v(idx))))) then
           error stop "flat OAS adaptive step != v"
         end if
       end do
@@ -505,7 +516,7 @@ contains
       adap_gamma_vv = gamma_vv
     end if
 
-    if (rate <= meps) error stop "curvature rate not positive"
+    if (.not. (ieee_is_finite(rate) .and. rate > meps)) error stop "curvature rate not positive"
     s_small = 0.25_c_double / (1.0_c_double + rate)
     s_large = 4.0_c_double / rate
     v_small = s_small * v
@@ -514,18 +525,21 @@ contains
     call adap_metric%curvature_adaptive_retract(tplan, tpos, v_small, step_adap, &
         step_scale, adap_clipped, kappa_adap, radius_adap, st, tz)
     if (st /= RGDESC_OK) error stop "curvature_adaptive_retract (small) failed"
-    if (abs(step_scale - 1.0_c_double) > tol_dual .or. adap_clipped) then
+    if (.not. (abs(step_scale - 1.0_c_double) <= tol_dual) .or. adap_clipped) then
       error stop "small adaptive step should be unclipped"
     end if
-    if (abs(kappa_adap - adap_kappa_nc) > tol_dual * (1.0_c_double + adap_kappa_nc)) then
+    if (.not. (abs(kappa_adap - adap_kappa_nc) <= tol_dual * (1.0_c_double + adap_kappa_nc))) then
       error stop "small adaptive kappa_normal mismatch"
+    end if
+    if (size(step_adap) /= nd .or. .not. all(ieee_is_finite(step_adap))) then
+      error stop "invalid small adaptive step"
     end if
     do idx = 1, nd
       lin_term = s_small * v(idx)
       quad_term = 0.5_c_double * s_small * s_small * adap_gamma_vv(idx)
       expected_step = lin_term - quad_term
-      if (abs(step_adap(idx) - expected_step) > &
-          tol_solve * (1.0_c_double + abs(lin_term) + abs(quad_term))) then
+      if (.not. (abs(step_adap(idx) - expected_step) <= &
+          tol_solve * (1.0_c_double + abs(lin_term) + abs(quad_term)))) then
         error stop "small adaptive step formula mismatch"
       end if
     end do
@@ -534,28 +548,31 @@ contains
         step_scale, adap_clipped, kappa_adap, radius_adap, st, tz)
     if (st /= RGDESC_OK) error stop "curvature_adaptive_retract (large) failed"
     if (.not. adap_clipped) error stop "large adaptive step must be clipped"
-    if (step_scale <= 0.0_c_double .or. step_scale >= 1.0_c_double) then
+    if (.not. (step_scale > 0.0_c_double .and. step_scale < 1.0_c_double)) then
       error stop "large adaptive step_scale out of (0, 1)"
     end if
-    if (abs(step_scale - 0.25_c_double) > tol_solve) then
+    if (.not. (abs(step_scale - 0.25_c_double) <= tol_solve)) then
       error stop "large adaptive step_scale mismatch"
     end if
     eff_scale = step_scale * s_large
-    if (kappa_adap * eff_scale * adap_norm_v > 1.0_c_double + tol_solve) then
+    if (.not. (kappa_adap * eff_scale * adap_norm_v <= 1.0_c_double + tol_solve)) then
       error stop "large adaptive normal deflection exceeded 1"
     end if
     if (kappa_adap > meps) then
-      if (abs(radius_adap - 1.0_c_double / kappa_adap) > &
-          tol_dual * (1.0_c_double + abs(radius_adap))) then
+      if (.not. (abs(radius_adap - 1.0_c_double / kappa_adap) <= &
+          tol_dual * (1.0_c_double + abs(radius_adap)))) then
         error stop "large adaptive curvature_radius mismatch"
       end if
+    end if
+    if (size(step_adap) /= nd .or. .not. all(ieee_is_finite(step_adap))) then
+      error stop "invalid large adaptive step"
     end if
     do idx = 1, nd
       lin_term = eff_scale * v(idx)
       quad_term = 0.5_c_double * eff_scale * eff_scale * adap_gamma_vv(idx)
       expected_step = lin_term - quad_term
-      if (abs(step_adap(idx) - expected_step) > &
-          tol_solve * (1.0_c_double + abs(lin_term) + abs(quad_term))) then
+      if (.not. (abs(step_adap(idx) - expected_step) <= &
+          tol_solve * (1.0_c_double + abs(lin_term) + abs(quad_term)))) then
         error stop "large adaptive step formula mismatch"
       end if
     end do

@@ -907,7 +907,7 @@ static void verify_second_order_and_metric(
     require_cond(fabs(step_adap[i]) <= tol_dual, "zero adaptive step == 0", label);
   }
   free(gamma_vv_curv);
-  rgdesc_pullback_metric_destroy(metric_curv);
+  rgdesc_pullback_metric_free(metric_curv);
 
   /* Intrinsic Ricci curvature: ratio, quadratic scaling, zero tangent, NULL opts */
   double ip_uu = 0.0;

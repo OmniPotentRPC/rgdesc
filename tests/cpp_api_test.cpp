@@ -1,5 +1,6 @@
 #include "rgdesc.hpp"
 
+#undef NDEBUG
 #include <array>
 #include <cassert>
 #include <cmath>
