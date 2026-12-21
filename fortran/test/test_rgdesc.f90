@@ -459,14 +459,17 @@ contains
     end if
 
     ! Curvature-adaptive geodesic retraction: unclipped, clipped, zero velocity
+    ! A system whose shrinkage weight reaches one carries the Euclidean metric:
+    ! its curvature rate vanishes and no step length clips the retraction.
     rate = max(kappa_nc * norm_v, 0.5_c_double * accel_nc)
-    if (rate <= meps) error stop "curvature rate not positive"
+    if (rate < 0.0_c_double) error stop "curvature rate negative"
+    v_zero = 0.0_c_double
+    u_twice = 2.0_c_double * u
+    if (rate > meps) then
     s_small = 0.25_c_double / (1.0_c_double + rate)
     s_large = 4.0_c_double / rate
     v_small = s_small * v
     v_large = s_large * v
-    v_zero = 0.0_c_double
-    u_twice = 2.0_c_double * u
 
     call metric%curvature_adaptive_retract(tplan, tpos, v_small, step_adap, &
         step_scale, adap_clipped, kappa_adap, radius_adap, st, tz)
@@ -516,6 +519,7 @@ contains
         error stop "large adaptive step formula mismatch"
       end if
     end do
+    end if
 
     call metric%curvature_adaptive_retract(tplan, tpos, v_zero, step_adap, &
         step_scale, adap_clipped, kappa_adap, radius_adap, st, tz)
