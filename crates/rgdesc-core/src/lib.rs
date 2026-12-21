@@ -26,7 +26,7 @@ pub mod traits;
 
 pub use ace::{ace_triples, AceConfig, AceDescriptor};
 pub use analysis::{
-    certified_weighted_gram, leader_cluster, oas_shrinkage, regularized_pullback,
+    certified_weighted_gram, leader_cluster, oas_sample_count, oas_shrinkage, regularized_pullback,
     select_active_atoms, solve_spd, ActiveAtomReport, CertifiedWeightedGram, GramPrecision,
     LeaderClustering, PullbackConfig, PullbackConstraints, PullbackResult,
 };

@@ -9,6 +9,13 @@
 //! \(W = \operatorname{diag}(w_1, \dots, w_D) \succ 0\) positive weights, and
 //! \(\lambda > 0\) a Tikhonov regularization parameter (selected parameter-free via
 //! closed-form Oracle Approximating Shrinkage when `damping == 0.0`).
+//! In a free cell the OAS sample count is
+//! \(\min(n_{\mathrm{active}}, N(N-1)/2 - F(F-1)/2)\)
+//! ([`crate::analysis::oas_sample_count`]): the rows of an invariant descriptor
+//! are combinations of the interatomic distance gradients the moving
+//! coordinates can change. Distances between \(F\) frozen atoms do not vary.
+//! A free cell with fewer than two atoms has no distance list. A periodic
+//! cell keeps the active-row count.
 //!
 //! Define the augmented isometric graph immersion
 //! \[
@@ -58,7 +65,7 @@
 use crate::analysis::{
     GramPrecision, PullbackConstraints, SpdFactor, assemble_raw_weighted_gram,
     assemble_weighted_gram_and_oas, build_nullspace_basis, count_active_weighted_rows,
-    oas_shrinkage,
+    oas_sample_count, oas_shrinkage,
 };
 use crate::error::DescError;
 use crate::system::SystemView;
@@ -275,6 +282,24 @@ pub struct RiemannianNewtonCgResult {
     pub model_reduction: f64,
 }
 
+/// Frozen-atom count for [`crate::analysis::oas_sample_count`].
+///
+/// [`SystemView`] knows which atoms are moving. An atom omitted from the
+/// Jacobian is frozen. A moving atom whose three coordinates are frozen is
+/// frozen too: distances among those atoms do not vary.
+fn oas_population(sys: &SystemView<'_>, frozen_coordinates: &[bool]) -> (usize, usize, bool) {
+    let n_atoms = sys.n_atoms();
+    let n_moving = sys.n_moving();
+    let mut n_frozen = n_atoms.saturating_sub(n_moving);
+    if frozen_coordinates.len() == n_moving.saturating_mul(3) {
+        n_frozen += frozen_coordinates
+            .chunks_exact(3)
+            .filter(|chunk| chunk.iter().all(|&frozen| frozen))
+            .count();
+    }
+    (n_atoms, n_frozen.min(n_atoms), sys.cell.is_periodic())
+}
+
 /// Pre-factored constrained Riemannian pullback metric
 /// \(G_\lambda = J_Z^T W J_Z + \lambda I_k\) at a single atomic configuration \(x\).
 ///
@@ -339,13 +364,17 @@ impl PullbackMetric {
         for &idx in &moving_indices {
             ref_coords.extend_from_slice(&sys.positions[idx]);
         }
-        let mut metric = Self::from_jacobian_with_precision(
+        let (n_atoms, n_frozen, periodic) = oas_population(sys, &constraints.frozen_coordinates);
+        let mut metric = Self::from_jacobian_with_precision_for(
             jacobian.view(),
             weights,
             Some(ArrayView1::from(&ref_coords[..])),
             constraints,
             damping,
             precision,
+            n_atoms,
+            n_frozen,
+            periodic,
         )?;
         metric.values = Some(values);
         Ok(metric)
@@ -355,6 +384,9 @@ impl PullbackMetric {
     /// directly from a precomputed Jacobian `J` of shape `[D, n_dof]`.
     ///
     /// Setting `damping == 0.0` triggers parameter-free closed-form OAS regularization.
+    /// This constructor has no atomic system, so the sample count stays the
+    /// active-row count. [`PullbackMetric::from_descriptor`] applies
+    /// [`crate::analysis::oas_sample_count`].
     pub fn from_jacobian(
         jacobian: ArrayView2<'_, f64>,
         weights: ArrayView1<'_, f64>,
@@ -373,6 +405,8 @@ impl PullbackMetric {
     }
 
     /// Like [`PullbackMetric::from_jacobian`], with selectable [`GramPrecision`].
+    ///
+    /// No atomic system is available, so OAS keeps the active-row count.
     pub fn from_jacobian_with_precision(
         jacobian: ArrayView2<'_, f64>,
         weights: ArrayView1<'_, f64>,
@@ -380,6 +414,32 @@ impl PullbackMetric {
         constraints: &PullbackConstraints,
         damping: f64,
         precision: GramPrecision,
+    ) -> Result<Self, DescError> {
+        Self::from_jacobian_with_precision_for(
+            jacobian,
+            weights,
+            reference_coordinates,
+            constraints,
+            damping,
+            precision,
+            0,
+            0,
+            true,
+        )
+    }
+
+    /// [`PullbackMetric::from_jacobian_with_precision`] with an explicit OAS population.
+    #[allow(clippy::too_many_arguments)]
+    fn from_jacobian_with_precision_for(
+        jacobian: ArrayView2<'_, f64>,
+        weights: ArrayView1<'_, f64>,
+        reference_coordinates: Option<ArrayView1<'_, f64>>,
+        constraints: &PullbackConstraints,
+        damping: f64,
+        precision: GramPrecision,
+        n_atoms: usize,
+        n_frozen: usize,
+        periodic: bool,
     ) -> Result<Self, DescError> {
         let (d, n_dof) = jacobian.dim();
         if weights.len() != d {
@@ -416,6 +476,9 @@ impl PullbackMetric {
             damping,
             false,
             precision,
+            n_atoms,
+            n_frozen,
+            periodic,
         )
     }
 
@@ -443,6 +506,13 @@ impl PullbackMetric {
     ///   the exact isometric graph immersion
     ///   \(\tilde{\Phi}(x) = (W_{\mathrm{eff}}^{1/2}\Phi(x), \sqrt{\lambda_{\mathrm{eff}}}\, x)\)
     ///   across all Levi-Civita, curvature, and Riemannian Newton-CG queries.
+    ///
+    /// `n_atoms`, `n_frozen`, and `periodic` select the OAS sample count via
+    /// [`crate::analysis::oas_sample_count`]. A free cell caps the count at
+    /// \(N(N-1)/2 - F(F-1)/2\). This constructor has no [`SystemView`], so the
+    /// frozen-atom count is an argument. Pass `periodic = true` to keep the
+    /// active-row count when the cell is unknown.
+    #[allow(clippy::too_many_arguments)]
     pub fn from_jacobian_with_basis(
         jacobian: ArrayView2<'_, f64>,
         weights: ArrayView1<'_, f64>,
@@ -451,6 +521,9 @@ impl PullbackMetric {
         damping: f64,
         unit_trace: bool,
         precision: GramPrecision,
+        n_atoms: usize,
+        n_frozen: usize,
+        periodic: bool,
     ) -> Result<Self, DescError> {
         let (d, n_dof) = jacobian.dim();
         if weights.len() != d {
@@ -500,6 +573,9 @@ impl PullbackMetric {
                 None,
                 damping,
                 precision,
+                n_atoms,
+                n_frozen,
+                periodic,
             )?;
 
             let mut gram_lambda = assembled.gram_lambda;
@@ -517,7 +593,8 @@ impl PullbackMetric {
                 }
             }
 
-            let weights_vec: Vec<f64> = weights.iter().copied().collect();
+            let one_m = assembled.oas_rho.map_or(1.0, |r| (1.0 - r).max(0.0));
+            let weights_vec: Vec<f64> = weights.iter().map(|&w| one_m * w).collect();
             let sqrt_weights: Vec<f64> = weights_vec.iter().map(|&w| w.sqrt()).collect();
 
             return Ok(Self {
@@ -560,7 +637,8 @@ impl PullbackMetric {
                 let (rho, oas_rho) = if damping == 0.0 {
                     let active_rows =
                         count_active_weighted_rows(raw.jz.view(), weights, raw.mean_diag);
-                    let r = oas_shrinkage(raw.trace_gram, raw.trace_gram_sq, k, active_rows)
+                    let n_samples = oas_sample_count(active_rows, n_atoms, n_frozen, periodic);
+                    let r = oas_shrinkage(raw.trace_gram, raw.trace_gram_sq, k, n_samples)
                         .clamp(u, 1.0);
                     (r, Some(r))
                 } else {
@@ -631,6 +709,7 @@ impl PullbackMetric {
         precision: GramPrecision,
     ) -> Result<Self, DescError> {
         let (values, jacobian) = desc.compute_with_jacobian(sys)?;
+        let (n_atoms, n_frozen, periodic) = oas_population(sys, &frozen_coordinates);
         let mut metric = Self::from_jacobian_with_basis(
             jacobian.view(),
             weights,
@@ -639,6 +718,9 @@ impl PullbackMetric {
             damping,
             unit_trace,
             precision,
+            n_atoms,
+            n_frozen,
+            periodic,
         )?;
         metric.values = Some(values);
         Ok(metric)
@@ -710,8 +792,8 @@ impl PullbackMetric {
         self.values.as_deref()
     }
 
-    /// Effective descriptor weights \(w_1, \dots, w_D\) (scaled by
-    /// \((1 - \rho) / \bar{\mu}\) when constructed with `unit_trace == true`).
+    /// Effective descriptor weights \(w_1, \dots, w_D\) (scaled by \((1 - \rho)\) under
+    /// OAS zero-damping, and additionally by \(1 / \bar{\mu}\) when `unit_trace == true`).
     #[inline]
     pub fn weights(&self) -> &[f64] {
         &self.weights
@@ -3174,5 +3256,437 @@ mod tests {
                 .unwrap()
                 < 0.0
         );
+    }
+
+    /// Free-cell OAS uses `min(active rows, N(N-1)/2)` when no atom is frozen.
+    /// A pair descriptor is unchanged, a periodic cell keeps the row count, and
+    /// the stored metric is the unit-trace convex combination at the new rho.
+    #[test]
+    fn free_cell_oas_sample_count_matches_the_pair_list() {
+        use crate::analysis::assemble_raw_weighted_gram;
+        use crate::pair::{InverseDistanceConfig, InverseDistanceDescriptor};
+        use crate::soap::{SoapConfig, SoapDescriptor};
+
+        let pos = [
+            [0.00, 0.00, 0.00],
+            [1.10, 0.15, -0.05],
+            [-0.40, 1.25, 0.20],
+            [0.30, -0.55, 1.40],
+            [1.70, 0.90, 0.80],
+            [-0.80, -0.70, 0.95],
+        ];
+        let species = [1u32; 6];
+        let pairs = 6 * 5 / 2;
+        assert!(!CellSpec::Free.is_periodic());
+        assert!(!CellSpec::Orthorhombic {
+            lengths: [30.0, 30.0, 30.0],
+            periodic: [false, false, false],
+        }
+        .is_periodic());
+        assert!(CellSpec::Orthorhombic {
+            lengths: [30.0, 30.0, 30.0],
+            periodic: [true, false, false],
+        }
+        .is_periodic());
+
+        let soap = SoapDescriptor::new(SoapConfig {
+            cutoff: 5.0,
+            max_radial: 3,
+            max_angular: 2,
+            gaussian_width: 0.4,
+            species_vocab: vec![1],
+            aggregation: Aggregation::PerAtom,
+            ..Default::default()
+        })
+        .unwrap();
+        let pairs_desc = InverseDistanceDescriptor::new(InverseDistanceConfig::default());
+
+        let free = SystemView::new(&pos, Some(&species), CellSpec::Free, None).unwrap();
+        let open_box = SystemView::new(
+            &pos,
+            Some(&species),
+            CellSpec::Orthorhombic {
+                lengths: [30.0, 30.0, 30.0],
+                periodic: [false, false, false],
+            },
+            None,
+        )
+        .unwrap();
+        let periodic = SystemView::new(
+            &pos,
+            Some(&species),
+            CellSpec::Orthorhombic {
+                lengths: [30.0, 30.0, 30.0],
+                periodic: [true, true, true],
+            },
+            None,
+        )
+        .unwrap();
+
+        // Returns (active rows, sample count, rho).
+        let check = |desc: &dyn Descriptor, sys: &SystemView<'_>, label: &str| -> (usize, usize, f64) {
+            let d = desc.dim_for_system(sys).unwrap();
+            let weights = Array1::ones(d);
+            let n_dof = 3 * sys.n_moving();
+            let z_basis: Vec<Vec<f64>> = (0..n_dof)
+                .map(|c| {
+                    let mut column = vec![0.0; n_dof];
+                    column[c] = 1.0;
+                    column
+                })
+                .collect();
+            let metric = PullbackMetric::from_descriptor_with_basis(
+                desc,
+                sys,
+                weights.view(),
+                z_basis.clone(),
+                vec![false; n_dof],
+                0.0,
+                true,
+                GramPrecision::AdaptiveCompensated,
+            )
+            .unwrap_or_else(|err| panic!("{label}: {err}"));
+            let (_, jacobian) = desc.compute_with_jacobian(sys).unwrap();
+            let raw = assemble_raw_weighted_gram(
+                jacobian.view(),
+                weights.view(),
+                &z_basis,
+                None,
+                GramPrecision::AdaptiveCompensated,
+            )
+            .unwrap();
+            let active = count_active_weighted_rows(raw.jz.view(), weights.view(), raw.mean_diag);
+            let n_frozen = sys.n_atoms() - sys.n_moving();
+            let n_samples =
+                oas_sample_count(active, sys.n_atoms(), n_frozen, sys.cell.is_periodic());
+            let k = metric.free_dim();
+            assert_eq!(k, n_dof, "{label}");
+            let rho = oas_shrinkage(raw.trace_gram, raw.trace_gram_sq, k, n_samples)
+                .clamp(unit_roundoff(), 1.0);
+            let got = metric.oas_rho().unwrap();
+            assert!(
+                (got - rho).abs() <= 1e-12,
+                "{label}: rho {got} vs formula {rho} (active={active}, n_samples={n_samples})"
+            );
+            let scale = (1.0 - rho) / raw.mean_diag;
+            let g = metric.gram_lambda();
+            for i in 0..k {
+                for j in 0..k {
+                    let mut expected = scale * raw.gram_raw[i * k + j];
+                    if i == j {
+                        expected += rho;
+                    }
+                    let err = (g[i * k + j] - expected).abs();
+                    assert!(
+                        err <= 1e-8 * (1.0 + expected.abs()),
+                        "{label}: G[{i},{j}] {got} vs {expected}",
+                        got = g[i * k + j]
+                    );
+                }
+            }
+            let trace: f64 = (0..k).map(|i| g[i * k + i]).sum();
+            assert!(
+                (trace / (k as f64) - 1.0).abs() < 1e-12,
+                "{label}: tr(G)/k = {}",
+                trace / (k as f64)
+            );
+            (active, n_samples, rho)
+        };
+
+        let (active_pair, n_pair, _) = check(&pairs_desc, &free, "inverse distance, free");
+        assert_eq!(pairs_desc.dim_for_system(&free).unwrap(), pairs);
+        assert!(active_pair <= pairs, "pair rows {active_pair} exceed P={pairs}");
+        assert_eq!(n_pair, active_pair, "pair descriptor sample count changed");
+
+        let (active_soap, n_soap, rho_soap) = check(&soap, &free, "soap, free");
+        assert!(
+            active_soap > pairs,
+            "soap active rows {active_soap} should exceed P={pairs}"
+        );
+        assert_eq!(n_soap, pairs, "soap on six atoms should shrink with P samples");
+        let (_, jacobian) = soap.compute_with_jacobian(&free).unwrap();
+        let d = soap.dim_for_system(&free).unwrap();
+        let weights = Array1::ones(d);
+        let n_dof = 3 * free.n_moving();
+        let z_basis: Vec<Vec<f64>> = (0..n_dof)
+            .map(|c| {
+                let mut column = vec![0.0; n_dof];
+                column[c] = 1.0;
+                column
+            })
+            .collect();
+        let raw = assemble_raw_weighted_gram(
+            jacobian.view(),
+            weights.view(),
+            &z_basis,
+            None,
+            GramPrecision::AdaptiveCompensated,
+        )
+        .unwrap();
+        let rho_rows = oas_shrinkage(raw.trace_gram, raw.trace_gram_sq, n_dof, active_soap)
+            .clamp(unit_roundoff(), 1.0);
+        assert!(
+            rho_soap > rho_rows,
+            "distance cap should shrink more than the row count: {rho_soap} vs {rho_rows}"
+        );
+
+        let (active_open, n_open, _) = check(&soap, &open_box, "soap, open box");
+        assert_eq!(n_open, active_open.min(pairs));
+
+        let (active_pbc, n_pbc, rho_pbc) = check(&soap, &periodic, "soap, periodic");
+        assert!(active_pbc > pairs);
+        assert_eq!(n_pbc, active_pbc, "periodic cell must keep the row count");
+        assert!(
+            (rho_soap - rho_pbc).abs() > 1e-3,
+            "free rho {rho_soap} and periodic rho {rho_pbc} should differ"
+        );
+    }
+
+    /// Frozen atoms drop `F(F-1)/2` from the free-cell cap. A pair descriptor
+    /// stays on its active rows. A periodic cell ignores `F`. Fewer than two
+    /// atoms do not produce a zero sample count.
+    #[test]
+    fn frozen_atoms_remove_frozen_pairs_and_leave_pair_descriptors() {
+        use crate::pair::{
+            InverseDistanceConfig, InverseDistanceDescriptor, MorsePairConfig, MorsePairDescriptor,
+        };
+        use crate::soap::{SoapConfig, SoapDescriptor};
+
+        let pos = [
+            [0.00, 0.00, 0.00],
+            [1.10, 0.15, -0.05],
+            [-0.40, 1.25, 0.20],
+            [0.30, -0.55, 1.40],
+            [1.70, 0.90, 0.80],
+            [-0.80, -0.70, 0.95],
+        ];
+        let species = [1u32; 6];
+        let pairs = 15usize;
+        let frozen_pairs = 1usize;
+        let variable = pairs - frozen_pairs;
+        // Atoms 0 and 1 are frozen. The moving mask is the SystemView record.
+        let moving = [false, false, true, true, true, true];
+        let free = SystemView::new(&pos, Some(&species), CellSpec::Free, Some(&moving)).unwrap();
+        assert_eq!(free.n_atoms() - free.n_moving(), 2);
+        let periodic = SystemView::new(
+            &pos,
+            Some(&species),
+            CellSpec::Orthorhombic {
+                lengths: [30.0, 30.0, 30.0],
+                periodic: [true, true, true],
+            },
+            Some(&moving),
+        )
+        .unwrap();
+
+        let soap = SoapDescriptor::new(SoapConfig {
+            cutoff: 5.0,
+            max_radial: 3,
+            max_angular: 2,
+            gaussian_width: 0.4,
+            species_vocab: vec![1],
+            aggregation: Aggregation::PerAtom,
+            ..Default::default()
+        })
+        .unwrap();
+        let morse = MorsePairDescriptor::new(MorsePairConfig::default()).unwrap();
+        let inv = InverseDistanceDescriptor::new(InverseDistanceConfig::default());
+
+        let check =
+            |desc: &dyn Descriptor, sys: &SystemView<'_>, label: &str| -> (usize, usize, f64) {
+                let d = desc.dim_for_system(sys).unwrap();
+                let weights = Array1::ones(d);
+                let n_dof = 3 * sys.n_moving();
+                let z_basis: Vec<Vec<f64>> = (0..n_dof)
+                    .map(|c| {
+                        let mut column = vec![0.0; n_dof];
+                        column[c] = 1.0;
+                        column
+                    })
+                    .collect();
+                let metric = PullbackMetric::from_descriptor_with_basis(
+                    desc,
+                    sys,
+                    weights.view(),
+                    z_basis.clone(),
+                    vec![false; n_dof],
+                    0.0,
+                    true,
+                    GramPrecision::AdaptiveCompensated,
+                )
+                .unwrap_or_else(|err| panic!("{label}: {err}"));
+                let (_, jacobian) = desc.compute_with_jacobian(sys).unwrap();
+                let raw = assemble_raw_weighted_gram(
+                    jacobian.view(),
+                    weights.view(),
+                    &z_basis,
+                    None,
+                    GramPrecision::AdaptiveCompensated,
+                )
+                .unwrap();
+                let active =
+                    count_active_weighted_rows(raw.jz.view(), weights.view(), raw.mean_diag);
+                let n_frozen = sys.n_atoms() - sys.n_moving();
+                let n_samples =
+                    oas_sample_count(active, sys.n_atoms(), n_frozen, sys.cell.is_periodic());
+                let rho = oas_shrinkage(
+                    raw.trace_gram,
+                    raw.trace_gram_sq,
+                    metric.free_dim(),
+                    n_samples,
+                )
+                .clamp(unit_roundoff(), 1.0);
+                let got = metric.oas_rho().unwrap();
+                assert!(
+                    (got - rho).abs() <= 1e-12,
+                    "{label}: rho {got} vs {rho} (active={active}, n_samples={n_samples})"
+                );
+                (active, n_samples, got)
+            };
+
+        let (active_soap, n_soap, rho_soap) = check(&soap, &free, "soap, two frozen");
+        assert_eq!(n_soap, active_soap.min(variable));
+        assert!(
+            active_soap > variable,
+            "soap active rows {active_soap} should exceed the varying-distance count {variable}"
+        );
+        assert_eq!(n_soap, variable);
+        let rho_uncapped = {
+            let d = soap.dim_for_system(&free).unwrap();
+            let weights = Array1::ones(d);
+            let n_dof = 3 * free.n_moving();
+            let z_basis: Vec<Vec<f64>> = (0..n_dof)
+                .map(|c| {
+                    let mut column = vec![0.0; n_dof];
+                    column[c] = 1.0;
+                    column
+                })
+                .collect();
+            let (_, jacobian) = soap.compute_with_jacobian(&free).unwrap();
+            let raw = assemble_raw_weighted_gram(
+                jacobian.view(),
+                weights.view(),
+                &z_basis,
+                None,
+                GramPrecision::AdaptiveCompensated,
+            )
+            .unwrap();
+            oas_shrinkage(raw.trace_gram, raw.trace_gram_sq, n_dof, active_soap)
+                .clamp(unit_roundoff(), 1.0)
+        };
+        assert!(
+            rho_soap > rho_uncapped,
+            "dropping frozen pairs should shrink more: {rho_soap} vs {rho_uncapped}"
+        );
+
+        let (active_morse, n_morse, rho_morse) = check(&morse, &free, "morse, two frozen");
+        assert_eq!(morse.dim_for_system(&free).unwrap(), pairs);
+        assert!(
+            active_morse <= variable,
+            "frozen-frozen Morse rows must be inactive: active={active_morse}, P_F={variable}"
+        );
+        assert_eq!(
+            n_morse, active_morse,
+            "Morse sample count changed under the cap"
+        );
+        let (active_inv, n_inv, _) = check(&inv, &free, "inverse distance, two frozen");
+        assert_eq!(inv.dim_for_system(&free).unwrap(), variable);
+        assert_eq!(n_inv, active_inv, "inverse-distance sample count changed");
+
+        // Same geometry, frozen atoms recorded only on the coordinate mask.
+        let full = SystemView::new(&pos, Some(&species), CellSpec::Free, None).unwrap();
+        let mut frozen_coordinates = vec![false; 18];
+        for c in 0..6 {
+            frozen_coordinates[c] = true;
+        }
+        let z_basis: Vec<Vec<f64>> = (0..18)
+            .filter(|&c| !frozen_coordinates[c])
+            .map(|c| {
+                let mut column = vec![0.0; 18];
+                column[c] = 1.0;
+                column
+            })
+            .collect();
+        let d = morse.dim_for_system(&full).unwrap();
+        let weights = Array1::ones(d);
+        let metric = PullbackMetric::from_descriptor_with_basis(
+            &morse,
+            &full,
+            weights.view(),
+            z_basis.clone(),
+            frozen_coordinates,
+            0.0,
+            true,
+            GramPrecision::AdaptiveCompensated,
+        )
+        .unwrap();
+        let (_, jacobian) = morse.compute_with_jacobian(&full).unwrap();
+        let raw = assemble_raw_weighted_gram(
+            jacobian.view(),
+            weights.view(),
+            &z_basis,
+            None,
+            GramPrecision::AdaptiveCompensated,
+        )
+        .unwrap();
+        let active = count_active_weighted_rows(raw.jz.view(), weights.view(), raw.mean_diag);
+        assert!(
+            active <= variable,
+            "coordinate-frozen Morse active={active}"
+        );
+        let n_samples = oas_sample_count(active, 6, 2, false);
+        assert_eq!(n_samples, active);
+        let rho = oas_shrinkage(
+            raw.trace_gram,
+            raw.trace_gram_sq,
+            metric.free_dim(),
+            n_samples,
+        )
+        .clamp(unit_roundoff(), 1.0);
+        let rho_rows = oas_shrinkage(raw.trace_gram, raw.trace_gram_sq, metric.free_dim(), active)
+            .clamp(unit_roundoff(), 1.0);
+        assert!((metric.oas_rho().unwrap() - rho).abs() <= 1e-12);
+        assert!((rho - rho_rows).abs() <= 1e-12);
+        assert!(rho_morse.is_finite());
+
+        let (active_pbc, n_pbc, _) = check(&soap, &periodic, "soap, periodic, two frozen");
+        assert_eq!(n_pbc, active_pbc, "periodic cell must keep the row count");
+
+        let one = [[0.2_f64, -0.4, 0.1]];
+        let sys_one = SystemView::new(&one, None, CellSpec::Free, None).unwrap();
+        let paraboloid = ParaboloidDescriptor::new(0.85, 1.0);
+        let w = Array1::ones(3);
+        let metric_one = PullbackMetric::from_descriptor(
+            &paraboloid,
+            &sys_one,
+            w.view(),
+            &PullbackConstraints::unconstrained(3),
+            0.0,
+        )
+        .unwrap();
+        let rho_one = metric_one.oas_rho().unwrap();
+        assert!(rho_one.is_finite());
+        let (_, jac_one) = paraboloid.compute_with_jacobian(&sys_one).unwrap();
+        let z_one = metric_one.z_basis().to_vec();
+        let raw_one = assemble_raw_weighted_gram(
+            jac_one.view(),
+            w.view(),
+            &z_one,
+            None,
+            GramPrecision::AdaptiveCompensated,
+        )
+        .unwrap();
+        let active_one = count_active_weighted_rows(raw_one.jz.view(), w.view(), raw_one.mean_diag);
+        let n_one = oas_sample_count(active_one, 1, 0, false);
+        assert!(n_one >= 1);
+        assert_ne!(n_one, 0);
+        let rho_formula = oas_shrinkage(
+            raw_one.trace_gram,
+            raw_one.trace_gram_sq,
+            metric_one.free_dim(),
+            n_one,
+        )
+        .clamp(unit_roundoff(), 1.0);
+        assert!((rho_one - rho_formula).abs() <= 1e-12);
     }
 }

@@ -2,7 +2,7 @@ project(
     'rgdesc',
     'c',
     'cpp',
-    version: '0.2.0',
+    version: '0.3.0',
     license: 'MIT',
     meson_version: '>=1.1.0',
     default_options: [

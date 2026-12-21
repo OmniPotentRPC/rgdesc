@@ -4,6 +4,13 @@
 //! - Active-atom SOAP deviation detector (median spectrum + Wilson-Hilferty split-MAD outlier test
 //!   + Parseval norm channel, lifting `amsel/src/soap_deviation.rs`)
 //! - Pooled DECAF leader clustering in descriptor space (lifting `anneal/src/decaf.rs`).
+//!
+//! The OAS sample count is [`oas_sample_count`]: in a free cell,
+//! \(\min(n_{\mathrm{active}}, N(N-1)/2 - F(F-1)/2)\), because a rotation- and
+//! translation-invariant descriptor of \(N\) atoms is a function of the
+//! interatomic distances, and distances between \(F\) frozen atoms do not vary.
+//! A free cell with fewer than two atoms has no distance list. A periodic cell
+//! keeps the active-row count.
 
 use crate::error::DescError;
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
@@ -58,6 +65,47 @@ pub fn oas_shrinkage(tr_a: f64, tr_a2: f64, k: usize, n_samples: usize) -> f64 {
         return 1.0;
     }
     (num / den).clamp(eps, 1.0)
+}
+
+/// Sample count for [`oas_shrinkage`] on a descriptor Jacobian.
+///
+/// The rows of \(J = \partial\Phi/\partial x\) are not independent samples. In a
+/// free cell (`periodic == false`) every rotation- and translation-invariant
+/// descriptor of `n_atoms` atoms is a function of the interatomic distances.
+/// Distances between `n_frozen` frozen atoms do not vary, so the moving
+/// coordinates can change
+/// \(P_F = N(N-1)/2 - F(F-1)/2\)
+/// distances: \(J = (\partial\Phi/\partial d)\,(\partial d/\partial x)\) on that
+/// list. The count is \(\min(\texttt{active\_rows}, P_F)\). `n_frozen` is
+/// clamped to `n_atoms`. A periodic cell has no finite distance list, and the
+/// count stays `active_rows`. There is no tunable constant.
+///
+/// A free cell with fewer than two atoms has no interatomic distance, so
+/// \(P_F = 0\). Returning that zero makes the OAS denominator
+/// \(n + 1 - 2/k\) vanish at \(k = 2\). The count is then
+/// \(\max(\texttt{active\_rows}, 1)\): there is no pair list to cap, and the
+/// denominator stays positive for every \(k \ge 2\).
+///
+/// A pair descriptor has one row per varying distance, so the cap leaves it
+/// unchanged.
+pub fn oas_sample_count(
+    active_rows: usize,
+    n_atoms: usize,
+    n_frozen: usize,
+    periodic: bool,
+) -> usize {
+    if periodic {
+        return active_rows;
+    }
+    // No pair list. A zero sample count is the OAS denominator's root at k = 2.
+    if n_atoms < 2 {
+        return active_rows.max(1);
+    }
+    let frozen = n_frozen.min(n_atoms);
+    let pairs = n_atoms.saturating_mul(n_atoms - 1) / 2;
+    let frozen_pairs = frozen.saturating_mul(frozen.saturating_sub(1)) / 2;
+    let variable = pairs.saturating_sub(frozen_pairs);
+    active_rows.min(variable)
 }
 
 /// Accumulation precision mode for weighted Gram matrices \(G = J^T W J\).
@@ -244,7 +292,9 @@ pub struct PullbackResult {
 pub(crate) struct AssembledPullbackGram {
     /// Reduced horizontal Jacobian \(J_Z = J Z\) of shape `[d, k]`.
     pub jz: Array2<f64>,
-    /// Regularized symmetric row-major `k x k` metric \(G_\lambda = J_Z^T W J_Z + \lambda I_k\).
+    /// Regularized symmetric row-major `k x k` metric \(G_\lambda\): either
+    /// \(J_Z^T W J_Z + \lambda I_k\) for \(\lambda > 0\) or the smooth convex OAS
+    /// estimator \((1 - \rho) J_Z^T W J_Z + \rho \bar{\mu} I_k\) for \(\lambda = 0\).
     pub gram_lambda: Vec<f64>,
     /// Optional normal-equations RHS \(J_Z^T W \Delta p\) (length `k`).
     pub rhs: Option<Vec<f64>>,
@@ -252,7 +302,8 @@ pub(crate) struct AssembledPullbackGram {
     pub trace_gram: f64,
     /// Mean diagonal \(\operatorname{tr}(J_Z^T W J_Z) / k\) (`0.0` when `k == 0`).
     pub mean_diag: f64,
-    /// Effective damping \(\lambda > 0\) added to the diagonal of `gram_lambda`.
+    /// Effective diagonal regularization (\(\lambda\) for fixed damping, or
+    /// \(\max(\rho \bar{\mu}, \varepsilon)\) under OAS zero-damping).
     pub eff_damping: f64,
     /// Closed-form OAS shrinkage coefficient when `damping == 0.0`, or `None` for fixed damping.
     pub oas_rho: Option<f64>,
@@ -672,8 +723,11 @@ pub(crate) fn assemble_raw_weighted_gram(
 }
 
 /// Assemble reduced horizontal Jacobian \(J_Z = J Z\), weighted Gram matrix
-/// \(G_\lambda = J_Z^T W J_Z + \lambda_{\mathrm{eff}} I_k\), optional RHS \(J_Z^T W \Delta p\),
-/// and parameter-free closed-form OAS damping when `damping == 0.0`.
+/// \(G_\lambda\) (either Tikhonov \(J_Z^T W J_Z + \lambda I_k\) for \(\lambda > 0\)
+/// or the smooth convex OAS estimator \((1 - \rho) J_Z^T W J_Z + \rho \bar{\mu} I_k\)
+/// for \(\lambda = 0\)), optional RHS \(J_Z^T W \Delta p\), and closed-form OAS
+/// shrinkage intensity when `damping == 0.0`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_weighted_gram_and_oas(
     jacobian: ArrayView2<'_, f64>,
     weights: ArrayView1<'_, f64>,
@@ -681,10 +735,13 @@ pub(crate) fn assemble_weighted_gram_and_oas(
     desired: Option<ArrayView1<'_, f64>>,
     damping: f64,
     precision: GramPrecision,
+    n_atoms: usize,
+    n_frozen: usize,
+    periodic: bool,
 ) -> Result<AssembledPullbackGram, DescError> {
     let k = z_basis.len();
     let eps = mach_eps();
-    let raw = assemble_raw_weighted_gram(jacobian, weights, z_basis, desired, precision)?;
+    let mut raw = assemble_raw_weighted_gram(jacobian, weights, z_basis, desired, precision)?;
 
     if k == 0 {
         return Ok(AssembledPullbackGram {
@@ -701,24 +758,35 @@ pub(crate) fn assemble_weighted_gram_and_oas(
 
     let (eff_damping, oas_rho) = if damping == 0.0 {
         let active_rows = count_active_weighted_rows(raw.jz.view(), weights, raw.mean_diag);
-        let rho = oas_shrinkage(raw.trace_gram, raw.trace_gram_sq, k, active_rows);
-        let ratio = if rho >= 1.0 - eps {
-            1.0
-        } else {
-            rho / (1.0 - rho)
-        };
-        ((ratio * raw.mean_diag).max(eps), Some(rho))
+        let n_samples = oas_sample_count(active_rows, n_atoms, n_frozen, periodic);
+        let rho = oas_shrinkage(raw.trace_gram, raw.trace_gram_sq, k, n_samples);
+        // Smooth convex OAS estimator: Sigma = (1 - rho) * A + rho * mu * I.
+        // Continuous through rho -> 1- where Sigma -> mu * I with zero cliff.
+        let mu = raw.mean_diag.max(eps);
+        let one_m = (1.0 - rho).max(0.0);
+        for g in &mut raw.gram_raw {
+            *g *= one_m;
+        }
+        if let Some(bounds) = raw.gram_abs_bound.as_mut() {
+            for b in bounds {
+                *b *= one_m;
+            }
+        }
+        let diag_floor = (rho * mu).max(eps);
+        for i in 0..k {
+            raw.gram_raw[i * k + i] += diag_floor;
+        }
+        (diag_floor, Some(rho))
     } else {
+        for i in 0..k {
+            raw.gram_raw[i * k + i] += damping;
+        }
         (damping, None)
     };
-    let mut gram_lambda = raw.gram_raw;
-    for i in 0..k {
-        gram_lambda[i * k + i] += eff_damping;
-    }
 
     Ok(AssembledPullbackGram {
         jz: raw.jz,
-        gram_lambda,
+        gram_lambda: raw.gram_raw,
         rhs: raw.rhs,
         trace_gram: raw.trace_gram,
         mean_diag: raw.mean_diag,
@@ -745,10 +813,15 @@ fn ruiz_equilibrate_symmetric(
     }
     let max_iters = f64::MANTISSA_DIGITS as usize;
     let tol = constraint_eps();
-    let (dr, _dc) = ruiz_equilibrate(&mut a_eq, n, n, max_iters, tol);
-    if dr.iter().any(|&d| !(d.is_finite() && d > 0.0)) {
+    let (dr, dc) = ruiz_equilibrate(&mut a_eq, n, n, max_iters, tol);
+    if dr.len() != dc.len()
+        || dr
+            .iter()
+            .zip(dc.iter())
+            .any(|(r, c)| r != c || !(r.is_finite() && *r > 0.0))
+    {
         return Err(DescError::LinearAlgebra(
-            "Ruiz equilibration produced non-positive or non-finite scaling".into(),
+            "Ruiz equilibration produced non-symmetric, non-positive, or non-finite scaling".into(),
         ));
     }
     // Enforce exact bit-level symmetry after scaling.
@@ -998,11 +1071,16 @@ pub(crate) fn solve_spd_with_equilibration(
     ))
 }
 
-/// Solve the constrained weighted Tikhonov pullback:
-/// \[
-///   \Delta x = \arg\min_{C \Delta x = 0} \left( \|W^{1/2}(J \Delta x - \Delta p)\|_2^2 + \lambda \|\Delta x\|_2^2 \right)
-/// \]
-/// followed by trust-radius clipping at `trust_radius * length_scale`.
+/// Solve the constrained weighted pullback linear system \(G_\lambda y = J_Z^T W \Delta p\)
+/// on the horizontal subspace \(Z\) (`C dx = 0`), with \(G_\lambda = J_Z^T W J_Z + \lambda I_k\)
+/// for fixed damping \(\lambda > 0\) or the smooth convex OAS metric
+/// \(G_{\mathrm{OAS}} = (1 - \rho) J_Z^T W J_Z + \rho \bar{\mu} I_k\) when `config.damping == 0.0`,
+/// followed by lifting \(\Delta x = Z y\) and trust-radius clipping at `trust_radius * length_scale`.
+///
+/// The Jacobian does not say which cell it came from, so the OAS sample count
+/// stays the active-row count. [`crate::geometry::PullbackMetric::from_descriptor`]
+/// and [`crate::geometry::PullbackMetric::from_descriptor_with_basis`] apply
+/// [`oas_sample_count`] from the system.
 pub fn regularized_pullback(
     jacobian: ArrayView2<'_, f64>,
     desired: ArrayView1<'_, f64>,
@@ -1013,10 +1091,16 @@ pub fn regularized_pullback(
 ) -> Result<PullbackResult, DescError> {
     let d = jacobian.nrows();
     let n_dof = jacobian.ncols();
-    if desired.len() != d || weights.len() != d {
+    if desired.len() != d {
         return Err(DescError::DimensionMismatch {
             expected: d,
             got: desired.len(),
+        });
+    }
+    if weights.len() != d {
+        return Err(DescError::DimensionMismatch {
+            expected: d,
+            got: weights.len(),
         });
     }
     if constraints.frozen_coordinates.len() != n_dof {
@@ -1067,6 +1151,8 @@ pub fn regularized_pullback(
         });
     }
 
+    // No atomic system is in scope: keep the active-row count. Callers that
+    // know the cell pass it through `PullbackMetric`.
     let assembled = assemble_weighted_gram_and_oas(
         jacobian,
         weights,
@@ -1074,6 +1160,9 @@ pub fn regularized_pullback(
         Some(desired),
         config.damping,
         GramPrecision::AdaptiveCompensated,
+        0,
+        0,
+        true,
     )?;
     let rhs = assembled.rhs.as_deref().unwrap_or(&[]);
     let (y, _bump) = solve_spd_with_equilibration(
@@ -1083,6 +1172,11 @@ pub fn regularized_pullback(
         assembled.mean_diag,
         assembled.eff_damping,
     )?;
+    if y.iter().any(|v| !v.is_finite()) {
+        return Err(DescError::LinearAlgebra(
+            "non-finite pullback solution".into(),
+        ));
+    }
 
     // Lift back to Cartesian coordinates: dx = Z * y via compensated Sum2.
     let mut step = Array1::<f64>::zeros(n_dof);
@@ -1650,5 +1744,123 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn oas_smooth_convex_estimator_is_continuous_at_rho_one_and_exact_on_isotropic_jacobian() {
+        // Isotropic Jacobian J = alpha * I_3 => A = alpha^2 * I_3 => rho_OAS = 1.0.
+        // Smooth convex OAS Sigma = (1 - rho) A + rho * mu * I = alpha^2 * I gives the exact
+        // minimum-norm pullback step dx = (1 / alpha) * dp with zero discontinuity as rho -> 1^-.
+        let alpha = 3.5_f64;
+        let j_iso = Array2::from_diag(&Array1::from_vec(vec![alpha, alpha, alpha]));
+        let dp = Array1::from_vec(vec![0.7, -0.35, 1.05]);
+        let w = Array1::ones(3);
+        let uncon = PullbackConstraints::unconstrained(3);
+        let cfg = PullbackConfig::oas(10.0, 1.0);
+        let res_iso = regularized_pullback(j_iso.view(), dp.view(), w.view(), None, &uncon, cfg)
+            .expect("isotropic OAS pullback");
+        for i in 0..3 {
+            let expected = dp[i] / alpha;
+            assert!(
+                (res_iso.step[i] - expected).abs() < 1e-14,
+                "isotropic OAS step mismatch at {i}: got {}, expected {expected}",
+                res_iso.step[i]
+            );
+        }
+
+        // Unregularized Gram trace must stay positive even when OAS hits rho = 1.0.
+        let m_iso = crate::geometry::PullbackMetric::from_jacobian(
+            j_iso.view(),
+            w.view(),
+            None,
+            &uncon,
+            0.0,
+        )
+        .expect("isotropic OAS PullbackMetric");
+        assert_eq!(m_iso.oas_rho(), Some(1.0));
+        assert!(
+            (m_iso.trace_gram() - 3.0 * alpha * alpha).abs() < 1e-12,
+            "isotropic OAS trace_gram mismatch: got {}, expected {}",
+            m_iso.trace_gram(),
+            3.0 * alpha * alpha
+        );
+
+        // Near-isotropic perturbation (rho strictly < 1, approaching 1^-) must converge smoothly
+        // to the rho = 1 step rather than exhibiting a 2x discontinuity cliff.
+        let eps_p = 1e-7_f64;
+        let j_near =
+            Array2::from_diag(&Array1::from_vec(vec![alpha + eps_p, alpha, alpha - eps_p]));
+        let res_near = regularized_pullback(j_near.view(), dp.view(), w.view(), None, &uncon, cfg)
+            .expect("near-isotropic OAS pullback");
+        for i in 0..3 {
+            assert!(
+                (res_near.step[i] - res_iso.step[i]).abs() < 1e-6,
+                "OAS discontinuity near rho=1 at {i}: near={} vs iso={}",
+                res_near.step[i],
+                res_iso.step[i]
+            );
+        }
+    }
+
+    #[test]
+    fn regularized_pullback_reports_weights_dimension_mismatch() {
+        let j = Array2::eye(3);
+        let dp = Array1::ones(3);
+        let bad_w = Array1::ones(2);
+        let uncon = PullbackConstraints::unconstrained(3);
+        let err = regularized_pullback(
+            j.view(),
+            dp.view(),
+            bad_w.view(),
+            None,
+            &uncon,
+            PullbackConfig::oas(1.0, 1.0),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                DescError::DimensionMismatch {
+                    expected: 3,
+                    got: 2
+                }
+            ),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    #[test]
+    fn oas_sample_count_caps_a_free_cell_at_the_pair_list() {
+        // P = N(N-1)/2 - F(F-1)/2. Six atoms have 15 distances; two frozen
+        // atoms remove their one pair. A periodic cell does not cap.
+        assert_eq!(oas_sample_count(4_000, 6, 0, false), 15);
+        assert_eq!(oas_sample_count(15, 6, 0, false), 15);
+        assert_eq!(oas_sample_count(7, 6, 0, false), 7);
+        assert_eq!(oas_sample_count(4_000, 6, 2, false), 14);
+        assert_eq!(oas_sample_count(14, 6, 2, false), 14);
+        assert_eq!(oas_sample_count(7, 6, 2, false), 7);
+        assert_eq!(oas_sample_count(4_000, 6, 3, false), 12);
+        assert_eq!(oas_sample_count(4_000, 6, 1, false), 15);
+        assert_eq!(oas_sample_count(4_000, 6, 6, false), 0);
+        assert_eq!(oas_sample_count(4_000, 6, 100, false), 0);
+        assert_eq!(oas_sample_count(4_000, 6, 0, true), 4_000);
+        assert_eq!(oas_sample_count(4_000, 6, 2, true), 4_000);
+        assert_eq!(oas_sample_count(0, 6, 0, false), 0);
+        // Fewer than two atoms: the pair list is empty. n = 0 makes
+        // n + 1 - 2/k = 0 at k = 2.
+        assert_eq!(oas_sample_count(9, 1, 0, false), 9);
+        assert_eq!(oas_sample_count(0, 1, 0, false), 1);
+        assert_eq!(oas_sample_count(0, 0, 0, false), 1);
+        assert_eq!(oas_sample_count(0, 1, 0, true), 0);
+        let n_edge = oas_sample_count(0, 1, 0, false);
+        let den = n_edge as f64 + 1.0 - 2.0 / 2.0;
+        assert!(den > 0.0, "k = 2 denominator vanished at n = {n_edge}");
+        let rho = oas_shrinkage(3.0, 5.0, 2, n_edge);
+        assert!(rho.is_finite() && (mach_eps()..=1.0).contains(&rho));
+        // saturating_mul keeps N(N-1)/2 inside usize.
+        assert_eq!(
+            oas_sample_count(usize::MAX, usize::MAX, 0, false),
+            usize::MAX / 2
+        );
     }
 }

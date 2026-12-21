@@ -19,6 +19,22 @@ pub enum CellSpec {
     },
 }
 
+impl CellSpec {
+    /// `true` when any cell axis is periodic.
+    ///
+    /// A free cell has a finite list of interatomic distances. An orthorhombic
+    /// or triclinic cell whose axes are all open does too. One periodic axis
+    /// is enough to make the image list infinite.
+    pub fn is_periodic(self) -> bool {
+        match self {
+            Self::Free => false,
+            Self::Orthorhombic { periodic, .. } | Self::Triclinic { periodic, .. } => {
+                periodic.iter().any(|&axis| axis)
+            }
+        }
+    }
+}
+
 /// Borrowed view of an atomistic configuration.
 #[derive(Debug, Clone)]
 pub struct SystemView<'a> {

@@ -9,6 +9,7 @@ citations_file = "citations.toml"
 
 [registries]
 crates = ["rgdesc-core", "rgdesc-conf", "rgdesc-capi", "rgdesc-metatensor"]
+pypi = ["rgdesc"]
 
 [antics]
 mode = "share"
@@ -26,6 +27,6 @@ svg_doc_path = "/_static/adoption_summary.svg"
 page = "docs/orgmode/stats.org"
 title = "Usage & Adoption Statistics"
 author = "Rohit Goswami"
-privacy_note = "``rgdesc``, ``rgdesc-core``, ``rgdesc-conf``, ``rgdesc-capi``, and ``rgdesc-metatensor`` contain **zero** runtime telemetry and never phone home. All figures below come exclusively from public package registries (crates.io), GitHub, and cookieless Antics documentation aggregates."
+privacy_note = "``rgdesc``, ``rgdesc-core``, ``rgdesc-conf``, ``rgdesc-capi``, and ``rgdesc-metatensor`` contain **zero** runtime telemetry and never phone home. All figures below come exclusively from public package registries (crates.io, PyPI), GitHub, and cookieless Antics documentation aggregates."
 workflow_path = ".github/workflows/update_stats.yml"
 stats_json_url = "https://rgdesc.rgoswami.me/_static/stats.json"

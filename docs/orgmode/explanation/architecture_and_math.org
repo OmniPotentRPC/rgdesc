@@ -320,7 +320,13 @@ When ~damping == 0.0~, ~oas_shrinkage~ computes the closed-form Oracle
 Approximating Shrinkage coefficient \(\rho_{\mathrm{OAS}} \in [\varepsilon_{\mathrm{mach}}, 1]\)
 (Chen, Wiesel, Eldar, and Hero, /IEEE Trans. Signal Process./ 58(10), 5016--5029,
 2010, Eq. 23) from \(\operatorname{tr}(A)\) and \(\operatorname{tr}(A^2)\) of
-\(A = J_Z^T W J_Z\), setting
+\(A = J_Z^T W J_Z\). The sample count is ~oas_sample_count~:
+\(\min(n_{\mathrm{active}}, N(N-1)/2 - F(F-1)/2)\) in a free cell, where \(F\)
+is the number of frozen atoms, and the active-row count when any axis is
+periodic. A free cell with fewer than two atoms uses
+\(\max(n_{\mathrm{active}}, 1)\). ~PullbackMetric::from_descriptor~ and
+~from_descriptor_with_basis~ take that count from the system.
+~from_jacobian_with_basis~ takes \(F\) as an argument. It then sets
 \(\lambda_{\mathrm{eff}} = \max\!\big(\frac{\rho_{\mathrm{OAS}}}{1 - \rho_{\mathrm{OAS}}} \frac{\operatorname{tr}(A)}{k},\ \varepsilon_{\mathrm{mach}}\big)\)
 (clamping the shrinkage ratio to \(1\) when \(\rho_{\mathrm{OAS}} \ge 1 - \varepsilon_{\mathrm{mach}}\)).
 

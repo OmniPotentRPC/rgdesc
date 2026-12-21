@@ -619,6 +619,22 @@ double rgdesc_pullback_metric_eff_damping(const rgdesc_pullback_metric_t *metric
 /** Return the closed-form OAS shrinkage coefficient (`NaN` if explicit damping was used or `metric == NULL`). */
 double rgdesc_pullback_metric_oas_rho(const rgdesc_pullback_metric_t *metric);
 
+/**
+ * Sample count for OAS shrinkage of a descriptor Jacobian.
+ *
+ * Owned by `rgdesc-core`: a free cell uses
+ * `min(active_rows, N(N-1)/2 - F(F-1)/2)`, and a free cell with fewer than
+ * two atoms uses `max(active_rows, 1)`. A periodic cell returns
+ * `active_rows`. `n_frozen` is clamped to `n_atoms`.
+ *
+ * @param active_rows Active Jacobian rows.
+ * @param n_atoms     Atom count, including frozen atoms.
+ * @param n_frozen    Frozen-atom count.
+ * @param periodic    Non-zero when the cell is periodic.
+ */
+size_t rgdesc_oas_sample_count(size_t active_rows, size_t n_atoms,
+                               size_t n_frozen, uint8_t periodic);
+
 /** Return the unregularized weighted Gram trace `tr(J_Z^T W J_Z)` (`0.0` if `metric == NULL`). */
 double rgdesc_pullback_metric_trace_gram(const rgdesc_pullback_metric_t *metric);
 
