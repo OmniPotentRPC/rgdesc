@@ -383,7 +383,7 @@ using the pre-computed compensated / Ruiz-equilibrated Cholesky factor.
 * Analysis, certified Gram, OAS pullback, and DECAF clustering
 
 All analysis routines in ~rgdesc_core::analysis~ are backed by
-~rgsafemath-core = "=0.6.0"~ with zero hardcoded magic tolerances:
+~rgsafemath-core = "0.10.1"~ with zero hardcoded magic tolerances:
 
 - *~oas_shrinkage(tr_a, tr_a2, k, n_samples) -> f64~*: closed-form Oracle
   Approximating Shrinkage coefficient \(\rho_{\mathrm{OAS}} \in [\varepsilon_{\mathrm{mach}}, 1]\)

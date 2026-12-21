@@ -298,9 +298,9 @@ so \(\tilde{J}_Z^T \widetilde{\mathrm{II}} \equiv 0\) and both Christoffel
 contractions and Riemannian HVPs are strictly invariant under global positive
 weight rescaling \(W \mapsto \alpha W\).
 
-* Certified Numerics via ~rgsafemath~ 0.6.0 and OAS Shrinkage
+* Certified Numerics via ~rgsafemath~ 0.10.1 and OAS Shrinkage
 
-~rgdesc-core~ depends directly on ~rgsafemath-core = "=0.6.0"~
+~rgdesc-core~ depends directly on ~rgsafemath-core = "0.10.1"~
 ([[https://rgsafemath.rgoswami.me][rgsafemath]]) across constraint construction,
 Gram assembly, linear solves, and curvature evaluation:
 
@@ -362,7 +362,7 @@ kernel across the [[https://scimap.rgoswami.me][scimap.rgoswami.me]] stack:
 
 | Package | How it consumes ~rgdesc~ |
 |---------+--------------------------|
-| [[https://rgsafemath.rgoswami.me][rgsafemath]] | Supplies the 0.6.0 certified numeric primitives (~dot2~, ~Sum2~, ~blue_norm2~, ~mgs2_reorthogonalize~, ~ruiz_equilibrate~, ~ozaki2_gemm~, ~angle_rad~, ~unit_roundoff~) underlying ~rgdesc-core~. |
+| [[https://rgsafemath.rgoswami.me][rgsafemath]] | Supplies the 0.10.1 certified numeric primitives (~dot2~, ~Sum2~, ~blue_norm2~, ~mgs2_reorthogonalize~, ~ruiz_equilibrate~, ~ozaki2_gemm~, ~angle_rad~, ~unit_roundoff~) underlying ~rgdesc-core~. |
 | [[https://rgmin.rgoswami.me][rgmin]] | Consumes ~PullbackMetric~ (~riemannian_gradient~, ~riemannian_hvp~, ~riemannian_newton_cg~, ~geodesic_retraction~, ~curvature_adaptive_geodesic_retraction~, ~parallel_transport~, ~normal_curvature~) for intrinsic Riemannian trust-region, Newton-CG, and L-BFGS optimization. |
 | [[https://rgsaddle.rgoswami.me][rgsaddle]] | Runs descriptor-space NEB, Morse geodesic interpolation, minimum-mode following, and IRC using ~SoapDescriptor~, ~AceDescriptor~, ~MorsePairDescriptor~, OAS ~regularized_pullback~, and ~PullbackMetric~. |
 | [[https://gpridge.rgoswami.me][gpridge]] | Consumes ~SoapDescriptor::eval_sparse_environments~ (~SparseAtomEnvironments~), ~InverseDistanceDescriptor~ + ~build_pair_scheme~, and ~DescriptorDigest~ provenance keys for GP surrogate PES training. |
