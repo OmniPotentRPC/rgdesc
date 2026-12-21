@@ -764,9 +764,10 @@ static void verify_second_order_and_metric(
 
   /* Curvature-adaptive geodesic retraction: unclipped, clipped, zero, and NULL opts */
   const double rate = fmax(kappa_nc * norm_v, 0.5 * accel_nc);
-  require_cond(rate > eps, "curvature rate > eps", label);
+  /* A shrinkage weight of one gives the Euclidean metric: the curvature rate vanishes and no step clips. */
+  require_cond(rate >= 0.0, "curvature rate >= 0", label);
   const double s_small = 0.25 / (1.0 + rate);
-  const double s_large = 4.0 / rate;
+  const double s_large = rate > eps ? 4.0 / rate : 0.0;
   for (size_t i = 0u; i < n_dof; ++i) {
     v_small[i] = s_small * v[i];
     v_large[i] = s_large * v[i];
@@ -778,6 +779,7 @@ static void verify_second_order_and_metric(
   uint8_t clipped_u8 = 1u;
   double kappa_adap = -1.0;
   double radius_adap = -1.0;
+  if (rate > eps) {
   check_ok(
       rgdesc_pullback_metric_curvature_adaptive_retract(
           metric, plan, &sys, v_small, n_dof, step_adap, &step_scale, &clipped_u8,
@@ -837,6 +839,7 @@ static void verify_second_order_and_metric(
         fabs(step_adap[i] - step_adap_null[i]) <= tol_dual * (1.0 + fabs(step_adap[i])),
         "adaptive NULL opts parity",
         label);
+  }
   }
 
   check_ok(
