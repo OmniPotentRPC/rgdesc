@@ -5,7 +5,7 @@
 - Exact analytic first-order derivatives: dense `[D, 3 * n_moving]` Jacobians (`eval_with_jacobian`), sparse per-atom moving-atom support blocks (`SoapDescriptor::eval_sparse_environments`), and matrix-free `jvp` (`J v`) and `vjp` (`J^T u`).
 - Exact matrix-free analytic second-order derivatives (`directional_second_derivative` for `D^2 Phi(x)[u, v]` and `weighted_hessian_vec` for `(D_v J(x))^T w`) in `O(single eval)` time via nonsingular solid-harmonic dual 1-jets (`real_spherical_harmonics_and_grad_jet`) across SOAP, ACE `nu=3`, Morse-pair, inverse-distance, pair-angular-chiral, and smooth Steinhardt (`q_l`, `qbar_l`) descriptors.
 - Exact isometric-graph Levi-Civita Riemannian pullback geometry (`PullbackMetric`): Christoffel contraction `Gamma(x)[u, v]`, second-order geodesic retraction `R_x^{(2)}(v)`, parameter-free curvature-adaptive geodesic retraction (`curvature_adaptive_geodesic_retraction`), first-order Levi-Civita parallel transport, matrix-free Riemannian gradient & Hessian-vector product `Hess_{G_lambda} E[v]`, Steihaug-Toint truncated-Newton `riemannian_newton_cg` with negative-curvature detection, exact Gauss second fundamental form `II_tilde(u, v)` + parameter-free normal/chart-fold curvature `kappa_normal`, and exact Gauss-equation intrinsic sectional (`K(u, v)`), Ricci (`Ric(v, v)`), and scalar (`S`) curvatures.
-- Deep `rgsafemath-core 0.6.0` certified numerics (`dot2`, `Sum2`, `blue_norm2`, `mgs2_reorthogonalize`, `ruiz_equilibrate`, `ozaki2_gemm` / `certified_weighted_gram`, `ldexp_f64`, `angle_rad`, `unit_roundoff`) with zero hardcoded magic tolerances.
+- Deep `rgsafemath-core 0.10.1` certified numerics (`dot2`, `Sum2`, `blue_norm2`, `mgs2_reorthogonalize`, `ruiz_equilibrate`, `ozaki2_gemm` / `certified_weighted_gram`, `ldexp_f64`, `angle_rad`, `unit_roundoff`) with zero hardcoded magic tolerances.
 - Constrained OAS/Tikhonov Jacobian pullback (`regularized_pullback`, `PullbackConfig::oas`, `oas_shrinkage`), Wilson-Hilferty active-atom selection (`select_active_atoms`), pooled DECAF leader clustering (`leader_cluster`), dyadic-prescaled Strassen-Winograd fast GEMM over `faer`, and optional LLVM Enzyme `std::autodiff`.
 
 ## Core `Descriptor` Trait (`rgdesc_core::traits::Descriptor`)
@@ -64,7 +64,7 @@ Pre-factored operator `PullbackMetric`:
      Fields on `RicciCurvatureReport`: `ricci_uu`, `tangent_metric_norm`, `normalized_ricci`, `mean_curvature_norm`, `ii_uu`.
      Fields on `ScalarCurvatureReport`: `scalar_curvature`, `mean_curvature_norm`, `mean_curvature_desc`, `mean_curvature_reg`, `frobenius_ii_sq`, `mean_sectional_curvature`, `free_dim`.
 
-## Certified Numerics (`rgsafemath-core 0.6.0`, Zero Magic Numbers)
+## Certified Numerics (`rgsafemath-core 0.10.1`, Zero Magic Numbers)
 - `dot2`: 106-bit SIMD compensated inner products for `J_Z = J Z`, `J_Z^T W J_Z` (`k <= 128`), MGS2 projections, metric inner products, and pullback residuals.
 - `Sum2`: 106-bit running accumulator for compensated Cholesky factorization/solves, `tr(G)` / `tr(G^2)` in OAS, Gauss-equation `R(u, v, v, u)`, `SecondFundamentalForm::{inner, norm_sq}`, horizontal lifts, Steinhardt norms, active-atom deviations, and DECAF cluster distances.
 - `blue_norm2`: overflow/underflow-free 2-norms across metric norms, second fundamental form norms, `L2Unit` / `ContractiveL2`, MGS2 columns, Morse/bond distances, and trust-radius clipping.

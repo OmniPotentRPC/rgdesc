@@ -1,5 +1,6 @@
 #include "rgdesc.hpp"
 
+#undef NDEBUG
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -7,6 +8,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -498,32 +500,73 @@ void verify_second_order_and_metric(
   require_cond(collinear_threw, "collinear sectional throws RGDESC_ERR_INVALID_GEOMETRY", label);
 
   // Curvature-adaptive geodesic retraction: unclipped, clipped, zero velocity, dim mismatch
-  const double rate = std::fmax(nc.kappa_normal * norm_v, 0.5 * nc.acceleration_ratio);
-  require_cond(rate > eps, "curvature rate > eps", label);
-  const double s_small = 0.25 / (1.0 + rate);
-  const double s_large = 4.0 / rate;
-  std::vector<double> v_small(n_dof, 0.0);
-  std::vector<double> v_large(n_dof, 0.0);
   const std::vector<double> v_zero(n_dof, 0.0);
   std::vector<double> u_twice(n_dof, 0.0);
   for (size_t i = 0u; i < n_dof; ++i) {
-    v_small[i] = s_small * v[i];
-    v_large[i] = s_large * v[i];
     u_twice[i] = 2.0 * u[i];
   }
 
-  const auto adap_small = metric.curvature_adaptive_retract(plan, sys, v_small);
+  const rgdesc::PullbackMetric *adap_metric = &metric;
+  std::optional<rgdesc::PullbackMetric> metric_curv;
+  double adap_norm_v = norm_v;
+  auto adap_nc = nc;
+  const std::vector<double> *adap_gamma_vv = &gamma_vv;
+  std::vector<double> gamma_vv_curv;
+  double rate = std::fmax(nc.kappa_normal * norm_v, 0.5 * nc.acceleration_ratio);
+
+  // When OAS saturates at rho == 1 (n_samples < k_free on small free clusters),
+  // G_OAS = mean_diag * I_k is flat Euclidean space: verify flat invariants on
+  // the OAS metric, then verify curvature clipping on fixed damping = 0.25.
+  if (*oas_rho >= 1.0 - tol_dual) {
+    require_cond(rate <= tol_solve, "flat OAS curvature rate == 0", label);
+    const auto adap_flat = metric.curvature_adaptive_retract(plan, sys, v);
+    require_cond(
+        std::abs(adap_flat.step_scale - 1.0) <= tol_dual && !adap_flat.clipped,
+        "flat OAS unclipped",
+        label);
+    require_cond(
+        std::abs(adap_flat.kappa_normal) <= tol_solve &&
+            std::isinf(adap_flat.curvature_radius) && adap_flat.curvature_radius > 0.0,
+        "flat OAS zero curvature and +Inf radius",
+        label);
+    for (size_t i = 0u; i < n_dof; ++i) {
+      require_cond(
+          std::abs(adap_flat.step[i] - v[i]) <= tol_solve * (1.0 + std::abs(v[i])),
+          "flat OAS step == v",
+          label);
+    }
+
+    metric_curv.emplace(rgdesc::PullbackMetric::create(plan, sys, {}, {}, true, 0.25));
+    adap_metric = &(*metric_curv);
+    adap_norm_v = adap_metric->metric_norm(v);
+    adap_nc = adap_metric->normal_curvature(plan, sys, v);
+    gamma_vv_curv = adap_metric->christoffel(plan, sys, v, v);
+    adap_gamma_vv = &gamma_vv_curv;
+    rate = std::fmax(adap_nc.kappa_normal * adap_norm_v, 0.5 * adap_nc.acceleration_ratio);
+  }
+
+  require_cond(rate > eps, "curvature rate > eps", label);
+  const double s_small = 0.25 / (1.0 + rate);
+  const double s_large = rate > eps ? 4.0 / rate : 0.0;
+  std::vector<double> v_small(n_dof, 0.0);
+  std::vector<double> v_large(n_dof, 0.0);
+  for (size_t i = 0u; i < n_dof; ++i) {
+    v_small[i] = s_small * v[i];
+    v_large[i] = s_large * v[i];
+  }
+
+  const auto adap_small = adap_metric->curvature_adaptive_retract(plan, sys, v_small);
   require_cond(adap_small.step.size() == n_dof, "adap_small step size", label);
   require_cond(std::abs(adap_small.step_scale - 1.0) <= tol_dual, "adap_small scale == 1", label);
   require_cond(!adap_small.clipped, "adap_small unclipped", label);
   require_cond(
-      std::abs(adap_small.kappa_normal - nc.kappa_normal) <=
-          tol_dual * (1.0 + nc.kappa_normal),
+      std::abs(adap_small.kappa_normal - adap_nc.kappa_normal) <=
+          tol_dual * (1.0 + adap_nc.kappa_normal),
       "adap_small kappa parity",
       label);
   for (size_t i = 0u; i < n_dof; ++i) {
     const double lin = s_small * v[i];
-    const double quad = 0.5 * s_small * s_small * gamma_vv[i];
+    const double quad = 0.5 * s_small * s_small * (*adap_gamma_vv)[i];
     const double expected = lin - quad;
     require_cond(
         std::abs(adap_small.step[i] - expected) <=
@@ -532,7 +575,7 @@ void verify_second_order_and_metric(
         label);
   }
 
-  const auto adap_large = metric.curvature_adaptive_retract(plan, sys, v_large);
+  const auto adap_large = adap_metric->curvature_adaptive_retract(plan, sys, v_large);
   require_cond(adap_large.clipped, "adap_large clipped", label);
   require_cond(
       adap_large.step_scale > 0.0 && adap_large.step_scale < 1.0,
@@ -541,7 +584,7 @@ void verify_second_order_and_metric(
   require_cond(std::abs(adap_large.step_scale - 0.25) <= tol_solve, "adap_large scale == 0.25", label);
   const double eff_scale = adap_large.step_scale * s_large;
   require_cond(
-      adap_large.kappa_normal * eff_scale * norm_v <= 1.0 + tol_solve,
+      adap_large.kappa_normal * eff_scale * adap_norm_v <= 1.0 + tol_solve,
       "adap_large normal deflection <= 1",
       label);
   if (adap_large.kappa_normal > eps) {
@@ -553,7 +596,7 @@ void verify_second_order_and_metric(
   }
   for (size_t i = 0u; i < n_dof; ++i) {
     const double lin = eff_scale * v[i];
-    const double quad = 0.5 * eff_scale * eff_scale * gamma_vv[i];
+    const double quad = 0.5 * eff_scale * eff_scale * (*adap_gamma_vv)[i];
     const double expected = lin - quad;
     require_cond(
         std::abs(adap_large.step[i] - expected) <=
@@ -561,8 +604,9 @@ void verify_second_order_and_metric(
         "adap_large step formula",
         label);
   }
+  }
 
-  const auto adap_zero = metric.curvature_adaptive_retract(plan, sys, v_zero);
+  const auto adap_zero = adap_metric->curvature_adaptive_retract(plan, sys, v_zero);
   require_cond(
       std::abs(adap_zero.step_scale - 1.0) <= tol_dual && !adap_zero.clipped,
       "adap_zero unclipped",

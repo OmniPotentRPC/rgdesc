@@ -2,6 +2,17 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
+## [0.3.1] - 2026-12-20
+
+### Changed
+
+- Upgrade `rgsafemath-core` to `0.10.1`, inheriting cross-architecture 0-bit exact AVX2/AVX-512/NEON SIMD compensated reductions (`Sum2`, `dot2`, `blue_norm2`), Kahan Sec. 12 subnormal-safe `angle_rad` / `acute_angle_rad`, faster DGKS `mgs2_reorthogonalize` / `subspace_angles`, and aarch64 NEON fixes.
+- Use `slice::as_chunks::<3>()` in `oas_population` to satisfy strict Rust Clippy linting (`-D warnings`).
+
+### Fixed
+
+- Handle exact flat-metric OAS saturation ($\rho_{\mathrm{OAS}} = 1$, where $G_{\mathrm{OAS}} = \bar{\mu} I_k$) in C, C++, Fortran, and Python second-order curvature-adaptive retraction parity tests while verifying curvature clipping on fixed-damping metrics across all descriptor families.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added
