@@ -766,11 +766,35 @@ def test_pullback_metric_adaptive_retract_basis_ricci_and_scalar_curvature(famil
     nc_v = metric.normal_curvature(v)
     norm_v = metric.metric_norm(v)
     rate = max(nc_v["kappa_normal"] * norm_v, 0.5 * nc_v["geodesic_acceleration_ratio"])
+    oas_flat = metric.oas_rho is not None and metric.oas_rho >= 1.0 - tol_dual
+    if oas_flat:
+        assert rate <= tol_solve
+        adap_flat = metric.curvature_adaptive_retract(v)
+        assert abs(adap_flat["step_scale"] - 1.0) <= tol_dual
+        assert adap_flat["clipped_by_curvature"] is False
+        assert abs(adap_flat["kappa_normal"]) <= tol_solve
+        assert math.isinf(adap_flat["curvature_radius"]) and adap_flat["curvature_radius"] > 0.0
+        np.testing.assert_allclose(adap_flat["step"], v, rtol=tol_solve, atol=tol_solve)
+
+        adap_damping = 0.25
+        adap_metric = plan.pullback_metric(
+            pos,
+            atomic_numbers=sp,
+            remove_translation=True,
+            damping=adap_damping,
+        )
+        nc_v = adap_metric.normal_curvature(v)
+        norm_v = adap_metric.metric_norm(v)
+        rate = max(nc_v["kappa_normal"] * norm_v, 0.5 * nc_v["geodesic_acceleration_ratio"])
+    else:
+        adap_damping = 0.0
+        adap_metric = metric
+
     assert rate > eps
 
     v_small = (0.25 / (1.0 + rate)) * v
-    adap_small = metric.curvature_adaptive_retract(v_small)
-    plain_small = metric.geodesic_retraction(v_small)
+    adap_small = adap_metric.curvature_adaptive_retract(v_small)
+    plain_small = adap_metric.geodesic_retraction(v_small)
     assert set(adap_small.keys()) >= {
         "displacement",
         "step",
@@ -789,7 +813,7 @@ def test_pullback_metric_adaptive_retract_basis_ricci_and_scalar_curvature(famil
     np.testing.assert_allclose(adap_small["step"], plain_small["step"], rtol=tol_solve, atol=tol_solve)
 
     v_large = (4.0 / rate) * v
-    adap_large = metric.curvature_adaptive_retract(v_large)
+    adap_large = adap_metric.curvature_adaptive_retract(v_large)
     assert adap_large["clipped_by_curvature"] is True
     assert 0.0 < adap_large["step_scale"] < 1.0
     assert abs(adap_large["step_scale"] - 0.25) <= tol_solve
@@ -802,7 +826,7 @@ def test_pullback_metric_adaptive_retract_basis_ricci_and_scalar_curvature(famil
         rtol=tol_dual,
         atol=tol_dual,
     )
-    plain_scaled = metric.geodesic_retraction(adap_large["step_scale"] * v_large)
+    plain_scaled = adap_metric.geodesic_retraction(adap_large["step_scale"] * v_large)
     step_ref_scale = 1.0 + float(np.linalg.norm(adap_large["horizontal_velocity"]))
     np.testing.assert_allclose(
         adap_large["step"],
@@ -811,7 +835,7 @@ def test_pullback_metric_adaptive_retract_basis_ricci_and_scalar_curvature(famil
         atol=tol_solve * step_ref_scale,
     )
 
-    adap_zero = metric.curvature_adaptive_retract(np.zeros(n_dof, dtype=np.float64))
+    adap_zero = adap_metric.curvature_adaptive_retract(np.zeros(n_dof, dtype=np.float64))
     assert abs(adap_zero["step_scale"] - 1.0) <= tol_dual
     assert adap_zero["clipped_by_curvature"] is False
     assert math.isinf(adap_zero["curvature_radius"]) and adap_zero["curvature_radius"] > 0.0
@@ -834,9 +858,20 @@ def test_pullback_metric_adaptive_retract_basis_ricci_and_scalar_curvature(famil
             remove_translation=True,
             damping=0.0,
         )
+        adap_metric_e3 = (
+            PullbackMetric(
+                plan,
+                pos_e3,
+                atomic_numbers=sp,
+                remove_translation=True,
+                damping=adap_damping,
+            )
+            if oas_flat
+            else metric_e3
+        )
         ric_e3 = metric_e3.ricci_curvature(u_e3)
         scal_e3 = metric_e3.scalar_curvature()
-        adap_e3 = metric_e3.curvature_adaptive_retract(v_large_e3)
+        adap_e3 = adap_metric_e3.curvature_adaptive_retract(v_large_e3)
 
         assert abs(ric_e3["ricci_uu"] - ric_u["ricci_uu"]) <= tol_e3 * (
             1.0 + abs(ric_u["ricci_uu"]) + scal["frobenius_ii_sq"]

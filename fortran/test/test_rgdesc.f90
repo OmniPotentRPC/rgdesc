@@ -197,21 +197,24 @@ contains
     real(c_double), allocatable :: w_desc(:), hwv(:)
     real(c_double), allocatable :: rgrad(:), gamma_uv(:), gamma_vu(:), gamma_vv(:)
     real(c_double), allocatable :: gamma_vw(:), step_retr(:), step_adap(:), pt_vec(:)
-    real(c_double), allocatable :: rhvp_u(:), rhvp_v(:), gamma_f(:)
+    real(c_double), allocatable :: rhvp_u(:), rhvp_v(:), gamma_f(:), adap_gamma_vv(:)
     real(c_double), allocatable, target :: custom_w(:)
     integer(c_int8_t), target :: frozen(nd)
-    type(rgdesc_pullback_metric) :: metric, metric_fixed
+    type(rgdesc_pullback_metric), target :: metric, metric_curv
+    type(rgdesc_pullback_metric) :: metric_fixed
+    type(rgdesc_pullback_metric), pointer :: adap_metric
     real(c_double) :: meps, tol_dual, tol_solve, cbrt_eps, fd_step, tol_fd, fd_val
     real(c_double) :: dual_lhs, dual_rhs, eff_lam, rho, tr_g
     real(c_double) :: ip_vv, ip_uu, norm_v, ip_u_rgrad, euc_ip
     real(c_double) :: kappa_retr, accel_retr, kappa_nc, radius_nc, accel_nc
+    real(c_double) :: adap_norm_v, adap_kappa_nc, adap_radius_nc, adap_accel_nc
     real(c_double) :: sym_lhs, sym_rhs, k1, r1, a1, k2, r2, a2, net_t
     real(c_double) :: rate, s_small, s_large, eff_scale, lin_term, quad_term, expected_step
     real(c_double) :: step_scale, kappa_adap, radius_adap
     real(c_double) :: ric_uu, norm_ric, h_norm_ric, ric_2u, norm_ric_2u, h_norm_tmp
     real(c_double) :: ric_zero, norm_ric_zero
     real(c_double) :: scal_s, h_norm_sc, frob_sq, mean_k, expected_mean_k
-    logical :: adap_clipped
+    logical :: adap_clipped, oas_flat
     integer(c_int) :: st
     integer :: idx, jdx, ax, d_len, k_free
 
@@ -459,27 +462,67 @@ contains
     end if
 
     ! Curvature-adaptive geodesic retraction: unclipped, clipped, zero velocity
+    v_zero = 0.0_c_double
+    u_twice = 2.0_c_double * u
+    oas_flat = (rho >= 1.0_c_double - tol_dual)
     rate = max(kappa_nc * norm_v, 0.5_c_double * accel_nc)
+    if (oas_flat) then
+      if (rate > tol_solve) error stop "flat OAS curvature rate not zero"
+      call metric%curvature_adaptive_retract(tplan, tpos, v, step_adap, &
+          step_scale, adap_clipped, kappa_adap, radius_adap, st, tz)
+      if (st /= RGDESC_OK) error stop "curvature_adaptive_retract (flat OAS) failed"
+      if (abs(step_scale - 1.0_c_double) > tol_dual .or. adap_clipped) then
+        error stop "flat OAS adaptive step should be unclipped"
+      end if
+      if (abs(kappa_adap) > tol_solve) error stop "flat OAS kappa_normal must be 0"
+      if (ieee_is_finite(radius_adap) .or. ieee_is_nan(radius_adap) .or. &
+          radius_adap <= 0.0_c_double) then
+        error stop "flat OAS curvature_radius must be +Inf"
+      end if
+      do idx = 1, nd
+        if (abs(step_adap(idx) - v(idx)) > tol_solve * (1.0_c_double + abs(v(idx)))) then
+          error stop "flat OAS adaptive step != v"
+        end if
+      end do
+
+      call metric_curv%init(tplan, tpos, st, atomic_numbers=tz, &
+          remove_translation=.true., damping=0.25_c_double)
+      if (st /= RGDESC_OK) error stop "metric_curv%init failed"
+      adap_metric => metric_curv
+      call adap_metric%norm(v, adap_norm_v, st)
+      if (st /= RGDESC_OK) error stop "metric_curv%norm failed"
+      call adap_metric%normal_curvature(tplan, tpos, v, adap_kappa_nc, adap_radius_nc, &
+          adap_accel_nc, st, tz)
+      if (st /= RGDESC_OK) error stop "metric_curv%normal_curvature failed"
+      call adap_metric%christoffel(tplan, tpos, v, v, adap_gamma_vv, st, tz)
+      if (st /= RGDESC_OK) error stop "metric_curv%christoffel failed"
+      rate = max(adap_kappa_nc * adap_norm_v, 0.5_c_double * adap_accel_nc)
+    else
+      adap_metric => metric
+      adap_norm_v = norm_v
+      adap_kappa_nc = kappa_nc
+      adap_accel_nc = accel_nc
+      adap_gamma_vv = gamma_vv
+    end if
+
     if (rate <= meps) error stop "curvature rate not positive"
     s_small = 0.25_c_double / (1.0_c_double + rate)
     s_large = 4.0_c_double / rate
     v_small = s_small * v
     v_large = s_large * v
-    v_zero = 0.0_c_double
-    u_twice = 2.0_c_double * u
 
-    call metric%curvature_adaptive_retract(tplan, tpos, v_small, step_adap, &
+    call adap_metric%curvature_adaptive_retract(tplan, tpos, v_small, step_adap, &
         step_scale, adap_clipped, kappa_adap, radius_adap, st, tz)
     if (st /= RGDESC_OK) error stop "curvature_adaptive_retract (small) failed"
     if (abs(step_scale - 1.0_c_double) > tol_dual .or. adap_clipped) then
       error stop "small adaptive step should be unclipped"
     end if
-    if (abs(kappa_adap - kappa_nc) > tol_dual * (1.0_c_double + kappa_nc)) then
+    if (abs(kappa_adap - adap_kappa_nc) > tol_dual * (1.0_c_double + adap_kappa_nc)) then
       error stop "small adaptive kappa_normal mismatch"
     end if
     do idx = 1, nd
       lin_term = s_small * v(idx)
-      quad_term = 0.5_c_double * s_small * s_small * gamma_vv(idx)
+      quad_term = 0.5_c_double * s_small * s_small * adap_gamma_vv(idx)
       expected_step = lin_term - quad_term
       if (abs(step_adap(idx) - expected_step) > &
           tol_solve * (1.0_c_double + abs(lin_term) + abs(quad_term))) then
@@ -487,7 +530,7 @@ contains
       end if
     end do
 
-    call metric%curvature_adaptive_retract(tplan, tpos, v_large, step_adap, &
+    call adap_metric%curvature_adaptive_retract(tplan, tpos, v_large, step_adap, &
         step_scale, adap_clipped, kappa_adap, radius_adap, st, tz)
     if (st /= RGDESC_OK) error stop "curvature_adaptive_retract (large) failed"
     if (.not. adap_clipped) error stop "large adaptive step must be clipped"
@@ -498,7 +541,7 @@ contains
       error stop "large adaptive step_scale mismatch"
     end if
     eff_scale = step_scale * s_large
-    if (kappa_adap * eff_scale * norm_v > 1.0_c_double + tol_solve) then
+    if (kappa_adap * eff_scale * adap_norm_v > 1.0_c_double + tol_solve) then
       error stop "large adaptive normal deflection exceeded 1"
     end if
     if (kappa_adap > meps) then
@@ -509,7 +552,7 @@ contains
     end if
     do idx = 1, nd
       lin_term = eff_scale * v(idx)
-      quad_term = 0.5_c_double * eff_scale * eff_scale * gamma_vv(idx)
+      quad_term = 0.5_c_double * eff_scale * eff_scale * adap_gamma_vv(idx)
       expected_step = lin_term - quad_term
       if (abs(step_adap(idx) - expected_step) > &
           tol_solve * (1.0_c_double + abs(lin_term) + abs(quad_term))) then
@@ -517,7 +560,7 @@ contains
       end if
     end do
 
-    call metric%curvature_adaptive_retract(tplan, tpos, v_zero, step_adap, &
+    call adap_metric%curvature_adaptive_retract(tplan, tpos, v_zero, step_adap, &
         step_scale, adap_clipped, kappa_adap, radius_adap, st, tz)
     if (st /= RGDESC_OK) error stop "curvature_adaptive_retract (zero) failed"
     if (abs(step_scale - 1.0_c_double) > tol_dual .or. adap_clipped) then
@@ -529,6 +572,7 @@ contains
     end if
     if (radius_adap <= 0.0_c_double) error stop "zero adaptive curvature_radius not positive"
     if (any(abs(step_adap) > tol_dual)) error stop "zero adaptive step must be 0"
+    if (oas_flat) call metric_curv%destroy()
 
     ! Intrinsic Ricci curvature: ratio, quadratic scaling, zero tangent
     call metric%inner(u, u, ip_uu, st)

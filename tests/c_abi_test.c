@@ -763,35 +763,91 @@ static void verify_second_order_and_metric(
       label);
 
   /* Curvature-adaptive geodesic retraction: unclipped, clipped, zero, and NULL opts */
-  const double rate = fmax(kappa_nc * norm_v, 0.5 * accel_nc);
+  for (size_t i = 0u; i < n_dof; ++i) {
+    v_zero[i] = 0.0;
+    u_twice[i] = 2.0 * u[i];
+  }
+  double step_scale = 0.0;
+  uint8_t clipped_u8 = 1u;
+  double kappa_adap = -1.0;
+  double radius_adap = -1.0;
+
+  const rgdesc_pullback_metric_t *adap_metric = metric;
+  rgdesc_pullback_metric_t *metric_curv = NULL;
+  double *gamma_vv_curv = NULL;
+  const double *adap_gamma_vv = gamma_vv;
+  double adap_norm_v = norm_v;
+  double adap_kappa_nc = kappa_nc;
+  double adap_accel_nc = accel_nc;
+  double rate = fmax(kappa_nc * norm_v, 0.5 * accel_nc);
+
+  /* When OAS saturates at rho == 1 (n_samples < k_free on small free clusters),
+   * G_OAS = mean_diag * I_k is flat Euclidean space: verify flat invariants on
+   * the OAS metric, then verify curvature clipping on fixed damping = 0.25. */
+  if (oas_rho >= 1.0 - tol_dual) {
+    require_cond(rate <= tol_solve, "flat OAS curvature rate == 0", label);
+    check_ok(
+        rgdesc_pullback_metric_curvature_adaptive_retract(
+            metric, plan, &sys, v, n_dof, step_adap, &step_scale, &clipped_u8,
+            &kappa_adap, &radius_adap),
+        "curvature_adaptive_retract (flat OAS)");
+    require_cond(fabs(step_scale - 1.0) <= tol_dual, "flat OAS step_scale == 1", label);
+    require_cond(clipped_u8 == 0u, "flat OAS unclipped", label);
+    require_cond(
+        fabs(kappa_adap) <= tol_solve && isinf(radius_adap) && radius_adap > 0.0,
+        "flat OAS zero curvature and +Inf radius",
+        label);
+    for (size_t i = 0u; i < n_dof; ++i) {
+      require_cond(
+          fabs(step_adap[i] - v[i]) <= tol_solve * (1.0 + fabs(v[i])),
+          "flat OAS step == v",
+          label);
+    }
+
+    metric_curv = rgdesc_pullback_metric_create(
+        plan, &sys, NULL, 0u, NULL, 0u, 1u, 0.25, &metric_st);
+    check_ok(metric_st, "pullback_metric_create (curved fixed damping)");
+    require_cond(metric_curv != NULL, "metric_curv != NULL", label);
+    gamma_vv_curv = (double *)calloc(n_dof, sizeof(double));
+    assert(gamma_vv_curv != NULL);
+    check_ok(
+        rgdesc_pullback_metric_norm(metric_curv, v, n_dof, &adap_norm_v),
+        "metric_curv norm(v)");
+    check_ok(
+        rgdesc_pullback_metric_normal_curvature(
+            metric_curv, plan, &sys, v, n_dof, &adap_kappa_nc, NULL, &adap_accel_nc),
+        "metric_curv normal_curvature(v)");
+    check_ok(
+        rgdesc_pullback_metric_christoffel(
+            metric_curv, plan, &sys, v, v, n_dof, gamma_vv_curv),
+        "metric_curv christoffel(v, v)");
+    adap_metric = metric_curv;
+    adap_gamma_vv = gamma_vv_curv;
+    rate = fmax(adap_kappa_nc * adap_norm_v, 0.5 * adap_accel_nc);
+  }
+
   require_cond(rate > eps, "curvature rate > eps", label);
   const double s_small = 0.25 / (1.0 + rate);
   const double s_large = 4.0 / rate;
   for (size_t i = 0u; i < n_dof; ++i) {
     v_small[i] = s_small * v[i];
     v_large[i] = s_large * v[i];
-    v_zero[i] = 0.0;
-    u_twice[i] = 2.0 * u[i];
   }
 
-  double step_scale = 0.0;
-  uint8_t clipped_u8 = 1u;
-  double kappa_adap = -1.0;
-  double radius_adap = -1.0;
   check_ok(
       rgdesc_pullback_metric_curvature_adaptive_retract(
-          metric, plan, &sys, v_small, n_dof, step_adap, &step_scale, &clipped_u8,
+          adap_metric, plan, &sys, v_small, n_dof, step_adap, &step_scale, &clipped_u8,
           &kappa_adap, &radius_adap),
       "curvature_adaptive_retract (small)");
   require_cond(fabs(step_scale - 1.0) <= tol_dual, "small step_scale == 1", label);
   require_cond(clipped_u8 == 0u, "small unclipped", label);
   require_cond(
-      fabs(kappa_adap - kappa_nc) <= tol_dual * (1.0 + kappa_nc),
+      fabs(kappa_adap - adap_kappa_nc) <= tol_dual * (1.0 + adap_kappa_nc),
       "small kappa_adap == kappa_nc",
       label);
   for (size_t i = 0u; i < n_dof; ++i) {
     const double lin = s_small * v[i];
-    const double quad = 0.5 * s_small * s_small * gamma_vv[i];
+    const double quad = 0.5 * s_small * s_small * adap_gamma_vv[i];
     const double expected = lin - quad;
     require_cond(
         fabs(step_adap[i] - expected) <= tol_solve * (1.0 + fabs(lin) + fabs(quad)),
@@ -801,7 +857,7 @@ static void verify_second_order_and_metric(
 
   check_ok(
       rgdesc_pullback_metric_curvature_adaptive_retract(
-          metric, plan, &sys, v_large, n_dof, step_adap, &step_scale, &clipped_u8,
+          adap_metric, plan, &sys, v_large, n_dof, step_adap, &step_scale, &clipped_u8,
           &kappa_adap, &radius_adap),
       "curvature_adaptive_retract (large)");
   require_cond(clipped_u8 == 1u, "large clipped", label);
@@ -809,7 +865,7 @@ static void verify_second_order_and_metric(
   require_cond(fabs(step_scale - 0.25) <= tol_solve, "large step_scale == 0.25", label);
   const double eff_scale = step_scale * s_large;
   require_cond(
-      kappa_adap * eff_scale * norm_v <= 1.0 + tol_solve,
+      kappa_adap * eff_scale * adap_norm_v <= 1.0 + tol_solve,
       "large normal deflection <= 1",
       label);
   if (kappa_adap > eps) {
@@ -820,7 +876,7 @@ static void verify_second_order_and_metric(
   }
   for (size_t i = 0u; i < n_dof; ++i) {
     const double lin = eff_scale * v[i];
-    const double quad = 0.5 * eff_scale * eff_scale * gamma_vv[i];
+    const double quad = 0.5 * eff_scale * eff_scale * adap_gamma_vv[i];
     const double expected = lin - quad;
     require_cond(
         fabs(step_adap[i] - expected) <= tol_solve * (1.0 + fabs(lin) + fabs(quad)),
@@ -830,7 +886,7 @@ static void verify_second_order_and_metric(
 
   check_ok(
       rgdesc_pullback_metric_curvature_adaptive_retract(
-          metric, plan, &sys, v_large, n_dof, step_adap_null, NULL, NULL, NULL, NULL),
+          adap_metric, plan, &sys, v_large, n_dof, step_adap_null, NULL, NULL, NULL, NULL),
       "curvature_adaptive_retract (NULL opts)");
   for (size_t i = 0u; i < n_dof; ++i) {
     require_cond(
@@ -841,7 +897,7 @@ static void verify_second_order_and_metric(
 
   check_ok(
       rgdesc_pullback_metric_curvature_adaptive_retract(
-          metric, plan, &sys, v_zero, n_dof, step_adap, &step_scale, &clipped_u8,
+          adap_metric, plan, &sys, v_zero, n_dof, step_adap, &step_scale, &clipped_u8,
           &kappa_adap, &radius_adap),
       "curvature_adaptive_retract (zero)");
   require_cond(fabs(step_scale - 1.0) <= tol_dual && clipped_u8 == 0u, "zero unclipped", label);
@@ -850,6 +906,8 @@ static void verify_second_order_and_metric(
   for (size_t i = 0u; i < n_dof; ++i) {
     require_cond(fabs(step_adap[i]) <= tol_dual, "zero adaptive step == 0", label);
   }
+  free(gamma_vv_curv);
+  rgdesc_pullback_metric_destroy(metric_curv);
 
   /* Intrinsic Ricci curvature: ratio, quadratic scaling, zero tangent, NULL opts */
   double ip_uu = 0.0;
