@@ -1,1 +1,0 @@
-The C ABI exports `rgdesc_oas_sample_count(active_rows, n_atoms, n_frozen, periodic)`, the sample count `PullbackMetric` uses for OAS shrinkage. A free cell caps that count at `N(N-1)/2 - F(F-1)/2`, and a periodic cell keeps the active-row count.

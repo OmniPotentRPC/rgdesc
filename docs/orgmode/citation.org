@@ -11,7 +11,7 @@ the repository.
 @software{goswami_rgdesc_2026,
   author       = {Goswami, Rohit},
   title        = {{rgdesc}: Differentiable Atomistic Structural Descriptors and Jacobians},
-  version      = {0.2.0},
+  version      = {0.3.0},
   year         = {2026},
   month        = dec,
   license      = {MIT},

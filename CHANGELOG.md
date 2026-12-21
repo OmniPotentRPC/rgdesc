@@ -2,11 +2,17 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-20
 
 ### Added
 
 - The C ABI exports `rgdesc_oas_sample_count(active_rows, n_atoms, n_frozen, periodic)`, the OAS sample count used by `PullbackMetric`. ABI minor is 1.
+
+### Changed
+
+- **Breaking:** `PullbackMetric::from_jacobian_with_basis` takes `n_atoms`, `n_frozen`, and `periodic` after `precision`, so the OAS sample count can follow the cell. Callers of the 0.2.0 seven-argument form add the three arguments.
+- `rgconf` moves from 0.3.0 to 0.6.0.
+- Align workspace, C/C++, Fortran, Python, Meson, CMake, Pixi, citation, OpenGraph, and documentation metadata for release `0.3.0`.
 
 ### Fixed
 
