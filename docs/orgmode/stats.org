@@ -8,7 +8,7 @@ Machine-readable snapshot (including longitudinal history): [[https://rgdesc.rgo
 #+begin_export rst
 .. note::
 
-   **Privacy guarantee**: ``rgdesc``, ``rgdesc-core``, ``rgdesc-conf``, ``rgdesc-capi``, and ``rgdesc-metatensor`` contain **zero** runtime telemetry and never phone home. All figures below come exclusively from public package registries (crates.io), GitHub, and cookieless Antics documentation aggregates.
+   **Privacy guarantee**: ``rgdesc``, ``rgdesc-core``, ``rgdesc-conf``, ``rgdesc-capi``, and ``rgdesc-metatensor`` contain **zero** runtime telemetry and never phone home. All figures below come exclusively from public package registries (crates.io, PyPI), GitHub, and cookieless Antics documentation aggregates.
 
 .. list-table:: Adoption Summary
    :header-rows: 1
@@ -18,41 +18,52 @@ Machine-readable snapshot (including longitudinal history): [[https://rgdesc.rgo
      - Value
      - Scope
    * - **Total Downloads**
-     - **641**
-     - crates.io + GitHub
+     - **1,653**
+     - crates.io + PyPI + GitHub
    * - **GitHub Community**
      - **0 stars | 0 forks**
-     - 3 releases (v0.2.0)
+     - 4 releases (v0.3.0)
    * - **Scholarly Citations**
      - **0**
      - 0 tracked DOI(s)
-   * - **Distribution Channels**
-     - **5 channels**
-     - crates.io + GitHub
+   * - **Docs Traffic (30d)**
+     - **53 views**
+     - 29 visitor-days (Antics)
 
 .. figure:: /_static/adoption_summary.svg
    :alt: Bar chart of rgdesc cumulative downloads by distribution channel
    :align: center
    :width: 100%
 
-   Cumulative tracked downloads as of 2026-12-18 UTC (updated weekly via GitHub Actions).
+   Cumulative tracked downloads as of 2026-12-21 UTC (updated weekly via GitHub Actions).
 #+end_export
 
 * Package Registries & Releases
 
 | Channel | Package / Artifact | Latest | Total Downloads | Recent / Notes |
 |---------+--------------------+--------+-----------------+----------------|
-| [[https://crates.io/crates/rgdesc-core][crates.io]] | =rgdesc-core= | =0.2.0= | 495 | 495 (90d), 4 versions |
-| [[https://crates.io/crates/rgdesc-conf][crates.io]] | =rgdesc-conf= | =0.2.0= | 118 | 118 (90d), 4 versions |
-| [[https://crates.io/crates/rgdesc-capi][crates.io]] | =rgdesc-capi= | =0.2.0= | 8 | 8 (90d), 4 versions |
-| [[https://crates.io/crates/rgdesc-metatensor][crates.io]] | =rgdesc-metatensor= | =0.2.0= | 8 | 8 (90d), 4 versions |
-| [[https://github.com/OmniPotentRPC/rgdesc/releases][GitHub Releases]] | =Release assets & installers= | =v0.2.0= | 12 | 3 tagged releases |
+| [[https://crates.io/crates/rgdesc-core][crates.io]] | =rgdesc-core= | =0.3.0= | 1,135 | 1,135 (90d), 5 versions |
+| [[https://crates.io/crates/rgdesc-conf][crates.io]] | =rgdesc-conf= | =0.3.0= | 256 | 256 (90d), 5 versions |
+| [[https://crates.io/crates/rgdesc-capi][crates.io]] | =rgdesc-capi= | =0.3.0= | 13 | 13 (90d), 5 versions |
+| [[https://crates.io/crates/rgdesc-metatensor][crates.io]] | =rgdesc-metatensor= | =0.3.0= | 12 | 12 (90d), 5 versions |
+| [[https://pypi.org/project/rgdesc/][PyPI]] | =rgdesc= | =0.3.0= | 220 | 0 (30d), 2 releases |
+| [[https://github.com/OmniPotentRPC/rgdesc/releases][GitHub Releases]] | =Release assets & installers= | =v0.3.0= | 17 | 4 tagged releases |
 
 * Documentation Traffic
 
 Documentation pages on =rgdesc.rgoswami.me= use cookieless, privacy-respecting [[https://antics.turtletech.us/][Antics]] analytics. View the live read-only public dashboard: [[https://antics.turtletech.us/share/45d23c2f-d01c-45cd-afd2-e397b0c63351][Antics public dashboard]].
 
+| Metric (30d snapshot) | Count |
+|---+---|
+| Visitor-days | 29 |
+| Pageviews | 53 |
+
+| Top Documentation Pages | Visitor-days | Pageviews |
+|---+---+---|
+| =Crawler= | 19 | 41 |
+| =/= | 6 | 12 |
+
 * Updating These Statistics
 
 This page and =docs/source/_static/stats.json= are regenerated automatically each week by =.github/workflows/update_stats.yml= using =TurtleTech-ehf/meerkat=.
-Last updated: *2026-12-18T10:42:22Z*.
+Last updated: *2026-12-21T14:39:58Z*.

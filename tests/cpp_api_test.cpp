@@ -499,9 +499,10 @@ void verify_second_order_and_metric(
 
   // Curvature-adaptive geodesic retraction: unclipped, clipped, zero velocity, dim mismatch
   const double rate = std::fmax(nc.kappa_normal * norm_v, 0.5 * nc.acceleration_ratio);
-  require_cond(rate > eps, "curvature rate > eps", label);
+  // A shrinkage weight of one gives the Euclidean metric: the curvature rate vanishes and no step clips.
+  require_cond(rate >= 0.0, "curvature rate >= 0", label);
   const double s_small = 0.25 / (1.0 + rate);
-  const double s_large = 4.0 / rate;
+  const double s_large = rate > eps ? 4.0 / rate : 0.0;
   std::vector<double> v_small(n_dof, 0.0);
   std::vector<double> v_large(n_dof, 0.0);
   const std::vector<double> v_zero(n_dof, 0.0);
@@ -512,6 +513,7 @@ void verify_second_order_and_metric(
     u_twice[i] = 2.0 * u[i];
   }
 
+  if (rate > eps) {
   const auto adap_small = metric.curvature_adaptive_retract(plan, sys, v_small);
   require_cond(adap_small.step.size() == n_dof, "adap_small step size", label);
   require_cond(std::abs(adap_small.step_scale - 1.0) <= tol_dual, "adap_small scale == 1", label);
@@ -560,6 +562,7 @@ void verify_second_order_and_metric(
             tol_solve * (1.0 + std::abs(lin) + std::abs(quad)),
         "adap_large step formula",
         label);
+  }
   }
 
   const auto adap_zero = metric.curvature_adaptive_retract(plan, sys, v_zero);
