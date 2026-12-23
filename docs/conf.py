@@ -167,7 +167,7 @@ html_theme_options = {
                 {
                     "title": "C / C++20 API (Doxygen)",
                     "url": "https://rgdesc.rgoswami.me/c-api/",
-                    "summary": "Stable C ABI v1.0 (rgdesc.h) and header-only C++20 wrapper (rgdesc.hpp)",
+                    "summary": "Stable C ABI (rgdesc.h) and header-only C++20 wrapper (rgdesc.hpp)",
                     "external": True,
                 },
                 {

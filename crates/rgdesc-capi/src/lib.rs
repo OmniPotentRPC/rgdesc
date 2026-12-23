@@ -881,7 +881,7 @@ pub extern "C" fn rgdesc_plan_create_steinhardt(
     })
 }
 
-/// Create a descriptor plan from a framed binary Cap'n Proto `DescriptorPlanConfig` message.
+/// Create a descriptor plan from a framed binary Cap'n Proto `RgDescConfig` message.
 #[unsafe(no_mangle)]
 pub extern "C" fn rgdesc_plan_from_capnp(
     capnp_bytes: *const u8,
@@ -903,7 +903,7 @@ pub extern "C" fn rgdesc_plan_from_capnp(
     })
 }
 
-/// Encode a `rgdesc_soap_config_t` into a framed binary Cap'n Proto `DescriptorPlanConfig` message.
+/// Encode a `rgdesc_soap_config_t` into a framed binary Cap'n Proto `RgDescConfig` message.
 ///
 /// Pass `out_bytes == NULL` to query the required byte length in `*out_len`.
 #[unsafe(no_mangle)]
@@ -2656,7 +2656,7 @@ mod tests {
         assert_eq!(d, 2);
         rgdesc_plan_destroy(st_plan);
 
-        // Binary Cap'n Proto DescriptorPlanConfig round-trip
+        // Binary Cap'n Proto RgDescConfig round-trip
         let mut conf = ResolvedDescriptorConf::default();
         conf.soap.cutoff = 3.5;
         conf.soap.max_radial = 3;

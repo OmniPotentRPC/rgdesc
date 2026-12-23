@@ -1,7 +1,7 @@
 #+TITLE: Getting started with C, C++20, and Fortran
 #+OPTIONS: toc:nil num:nil
 
-~rgdesc-capi~ exposes a stable C99/C11 ABI v1.0 (~include/rgdesc.h~), a
+~rgdesc-capi~ exposes a stable C99/C11 ABI (~include/rgdesc.h~), a
 header-only C++20 RAII wrapper (~include/rgdesc.hpp~), and Fortran 2008+
 bindings (~fortran/src/rgdesc_ffi.f90~ and ~fortran/src/rgdesc.f90~). All three
 languages link against the same ~librgdesc~ shared or static library produced by
@@ -242,7 +242,7 @@ executable('hcn_cpp', 'hcn_cpp.cpp', dependencies: [rgdesc_dep])
 
 * Next steps
 
-- See @@rst::doc:`../reference/c_abi`@@ for full C ABI v1.0 wire discipline,
+- See @@rst::doc:`../reference/c_abi`@@ for the version and wire discipline of the C ABI,
   error codes, versioned struct layouts, and DLPack tensor exchange.
 - Browse the generated Doxygen C/C++ API and FORD Fortran API linked from the
   top navigation bar.

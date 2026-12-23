@@ -1,4 +1,4 @@
-!> Low-level ISO_C_BINDING interface to `include/rgdesc.h` (ABI v1.0).
+!> Low-level ISO_C_BINDING interface to `include/rgdesc.h`.
 module rgdesc_ffi
   use, intrinsic :: iso_c_binding
   implicit none

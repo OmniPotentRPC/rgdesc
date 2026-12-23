@@ -161,9 +161,11 @@ p_a = per_atom_plan.eval(positions, atomic_numbers=atomic_numbers).reshape(len(p
 mask, robust_z = rgdesc.active_atoms(p_a, k_sigma=2.0)
 #+end_src
 
-* Loading configurations from INI, TOML, or JSON
+* Exchanging plans as Cap'n Proto messages
 
-Round-trip plans as framed binary Cap'n Proto ~rgconf::RgDescConfig~ messages:
+~to_capnp~ encodes a plan as a framed binary ~RgDescConfig~ message of ~rgconf~,
+and ~from_capnp~ builds the same plan from it. Every family except
+~pair_angular_chiral~ has a message:
 
 #+begin_src python
 wire = plan.to_capnp()
@@ -175,5 +177,5 @@ assert reloaded.digest_hex() == plan.digest_hex()
 
 - See @@rst::doc:`../reference/descriptors`@@ for all Python ~PyPlan~ factories
   (~soap~, ~ace~, ~invdist~, ~morse~, ~steinhardt~, ~pair_angular_chiral~).
-- See @@rst::doc:`../howto/rgconf_and_ini_toml`@@ for full unit conversion and
-  alias precedence rules.
+- See @@rst::doc:`../howto/rgconf_and_ini_toml`@@ for the messages in Rust and C++
+  and for the conversion of lengths.

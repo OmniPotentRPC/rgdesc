@@ -4,8 +4,8 @@
 
 ## Core Crates
 - `rgdesc-core`: Pure-Rust descriptors (including Steinhardt 2nd-order AD), nonsingular solid-harmonic dual 1-jets, matrix-free 2nd-order AD, `PullbackMetric` isometric-graph Riemannian geometry (`from_descriptor_with_basis` / `from_jacobian_with_basis` with unit-trace shrinkage, `curvature_adaptive_geodesic_retraction`, `ricci_curvature`, `scalar_curvature`, `riemannian_newton_cg`), certified `rgsafemath-core 0.11.0` Gram/Cholesky solvers, PBC via `minimage` + `linkcell`, `fast_gemm`, optional `enzyme` AD, plus optional `eindir` (`PullbackObjective`) and `readcon` (`system_from_con_frame`, `eval_con_frame`, `eval_con_frame_with_jacobian`) feature bridges.
-- `rgdesc-conf`: INI (`[SOAP NEB]`), TOML (`[soap]`, `[descriptor]`), JSON, and `rgconf` Cap'n Proto wire (`rgconf::descriptor_capnp::rg_desc_config`) loader.
-- `rgdesc-capi`: Stable C11 ABI v1.0 (`include/rgdesc.h`, including 2nd-order AD and `rgdesc_pullback_metric_t` Riemannian geometry), C++20 RAII (`include/rgdesc.hpp`), Fortran 2008 OOP parity (`fortran/src/{rgdesc_ffi,rgdesc}.f90`), DLPack export, `cargo-c` / Meson / CMake.
+- `rgdesc-conf`: reads and writes plan configurations as `rgconf` Cap'n Proto messages (`rgconf::descriptor_capnp::rg_desc_config`). INI, TOML and JSON files are not read.
+- `rgdesc-capi`: Stable C11 ABI (`include/rgdesc.h`, including 2nd-order AD and `rgdesc_pullback_metric_t` Riemannian geometry), C++20 RAII (`include/rgdesc.hpp`), Fortran 2008 OOP parity (`fortran/src/{rgdesc_ffi,rgdesc}.f90`), DLPack export, `cargo-c` / Meson / CMake.
 - `rgdesc-python`: PyO3 + maturin `abi3-py310` bindings with NumPy, DLPack, and ASE helpers.
 - `rgdesc-metatensor`: Optional comparison of the SOAP power spectrum and its derivatives with `featomic` 0.6.0 (`power_spectrum_parity`, `power_spectrum_gradient_parity`) and `metatensor::TensorMap` exporter (`to_tensor_map`).
 

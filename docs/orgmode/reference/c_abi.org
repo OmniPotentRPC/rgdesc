@@ -17,8 +17,7 @@ Following the DLPack and ~rgsaddle~ ABI conventions:
        uint32_t minor;
    } rgdesc_version_t;
    #+end_src
-   followed immediately by a 64-bit ~uint64_t flags~ word (must be ~0~ in ABI
-   1.0).
+   followed immediately by a 64-bit ~uint64_t flags~ word, which must be ~0~.
 2. *Strict major validation*: Readers reject any wire struct whose
    ~version.major != RGDESC_ABI_MAJOR~ with ~RGDESC_ERR_ABI_MISMATCH~. Always
    initialize structs with the inline ~*_default()~ helpers in ~rgdesc.h~ or

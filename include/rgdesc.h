@@ -122,7 +122,7 @@ typedef enum rgdesc_normalization_t {
 typedef struct rgdesc_system_t {
   /** Wire ABI version header (must have `major == RGDESC_ABI_MAJOR`). */
   rgdesc_version_t version;
-  /** Reserved bitmask flags (must be 0 in ABI 1.0). */
+  /** Reserved bitmask flags (must be 0). */
   uint64_t flags;
   /** Number of atoms in the configuration. */
   size_t n_atoms;
@@ -475,14 +475,14 @@ rgdesc_status_t rgdesc_plan_create_steinhardt(
     const rgdesc_steinhardt_config_t *cfg,
     rgdesc_plan_t **out_plan);
 
-/** Decode a framed binary Cap'n Proto `DescriptorPlanConfig` message (`schema/rgdesc.capnp`). */
+/** Decode a framed binary Cap'n Proto `RgDescConfig` message (`descriptor.capnp` of `rgconf`). */
 rgdesc_status_t rgdesc_plan_from_capnp(
     const uint8_t *capnp_bytes,
     size_t capnp_len,
     rgdesc_plan_t **out_plan);
 
 /**
- * Encode a `rgdesc_soap_config_t` into a framed binary Cap'n Proto `DescriptorPlanConfig`.
+ * Encode a `rgdesc_soap_config_t` into a framed binary Cap'n Proto `RgDescConfig`.
  * Pass `out_bytes == NULL` to query the required byte length in `*out_len`.
  */
 rgdesc_status_t rgdesc_soap_config_to_capnp(

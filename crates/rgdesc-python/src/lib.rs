@@ -591,14 +591,14 @@ impl PyPlan {
         })
     }
 
-    /// Decode a framed binary Cap'n Proto `DescriptorPlanConfig` (`schema/rgdesc.capnp`).
+    /// Decode a framed binary Cap'n Proto `RgDescConfig` (`descriptor.capnp` of `rgconf`).
     #[staticmethod]
     fn from_capnp(data: &[u8]) -> PyResult<Self> {
         let cfg = from_capnp_bytes(data).map_err(conf_err_to_py)?;
         Self::from_resolved_conf(cfg)
     }
 
-    /// Encode this plan into a framed binary Cap'n Proto `DescriptorPlanConfig`.
+    /// Encode this plan into a framed binary Cap'n Proto `RgDescConfig`.
     fn to_capnp<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         let mut cfg = ResolvedDescriptorConf::default();
         match self.inner.as_ref() {
@@ -624,7 +624,7 @@ impl PyPlan {
             }
             PlanInner::PairAngularChiral(_) => {
                 return Err(PyValueError::new_err(
-                    "pair_angular_chiral is not yet part of rgdesc.capnp",
+                    "RgDescConfig of rgconf has no family for pair_angular_chiral",
                 ));
             }
         }
