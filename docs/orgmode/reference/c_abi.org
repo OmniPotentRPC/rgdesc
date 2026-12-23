@@ -262,3 +262,7 @@ cleanup and zero-copy ~(3, n_atoms)~ coordinate storage:
   ~christoffel~, ~geodesic_retract~, ~curvature_adaptive_retract~,
   ~parallel_transport~, ~riemannian_hvp~, ~normal_curvature~,
   ~sectional_curvature~, ~ricci_curvature~, ~scalar_curvature~.
+
+An array section with a stride, such as ~positions(:, 1:n:2)~, is packed into a
+copy for the duration of the call; contiguous arrays are read in place. Arrays
+whose sizes do not fit together are refused with ~RGDESC_ERR_DIM_MISMATCH~.

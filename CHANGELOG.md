@@ -7,6 +7,7 @@ All notable changes to `rgdesc` are documented in this file.
 ### Fixed
 
 - The chiral moment of `PairAngularChiralDescriptor` sums over all neighbours of an atom. In 0.4.0 it stopped after eight, in the order of the neighbour list, so an atom with more neighbours got another value when the atoms were listed in another order. Values and derivatives of such systems change; with at most eight neighbours per atom only the last bits can differ. The schema version is 2 with `include_chiral`, so the digest differs from 0.4.0 as well. The cost of the moment grows linearly with the number of neighbours, no longer with its cube.
+- The Fortran type-bound procedures accept array sections with a stride. In 0.4.0 the C library read a section of `positions` from a copy that was already freed, and a section of `atomic_numbers`, `weights` or `frozen_mask` as if it had no gaps, so the results were wrong without an error. Packed arrays gave right results. `positions` without three rows, `atomic_numbers` that do not match the number of atoms and `desired` of the wrong length are now refused with `RGDESC_ERR_DIM_MISMATCH`, and `dim` returns 0 on an error.
 
 ## [0.4.0] - 2026-12-23
 

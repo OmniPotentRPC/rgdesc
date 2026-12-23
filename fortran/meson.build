@@ -17,8 +17,9 @@ rgdesc_fortran_dep = declare_dependency(
   dependencies: [rgdesc_c_dep],
 )
 
-test_rgdesc_exe = executable('test_rgdesc_fortran',
-  'test/test_rgdesc.f90',
-  dependencies: [rgdesc_fortran_dep],
-)
-test('rgdesc_fortran_parity', test_rgdesc_exe)
+foreach name : ['test_rgdesc', 'test_systems']
+  test(name, executable(name,
+    'test' / name + '.f90',
+    dependencies: [rgdesc_fortran_dep],
+  ))
+endforeach
