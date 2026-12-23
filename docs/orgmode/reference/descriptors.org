@@ -157,7 +157,7 @@ fn main() -> Result<(), DescError> {
     });
 
     // The neighbours of one atom: the vector from the atom to each of them, and a weight.
-    let neighbours = [
+    let neighbours: [([f64; 3], f64); 3] = [
         ([0.96, 0.0, 0.0], 1.0),
         ([-0.24, 0.93, 0.0], 1.0),
         ([1.2, 1.1, 2.4], 0.5),
