@@ -4,8 +4,13 @@ All notable changes to `rgdesc` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `rgdesc-metatensor` with the feature `featomic-oracle` compares the SOAP power spectrum with `featomic` 0.6.0. `power_spectrum_parity` compares the values, `power_spectrum_gradient_parity` the derivatives with respect to the positions. Molecules, crystals, slabs and wires with up to 8 radial functions agree within 7.0e-12 (values) and 3.6e-11 (derivatives) of the largest entry of an atom. The reference page lists the settings, the measured differences and the constants between the two libraries.
+
 ### Changed
 
+- **Breaking:** `OracleParityReport` of `rgdesc-metatensor` is `#[non_exhaustive]` and has the new fields `centers`, `max_rel_diff` and `worst`, the labels of the entry with the largest relative difference. No function of 0.3.1 returned this type.
 - **Breaking:** the `readcon` feature works on `ConFrame` of `readcon-core` 0.27.2 (before: 0.17.1). `system_from_con_frame`, `eval_con_frame` and `eval_con_frame_with_jacobian` take this type, so a caller moves to `readcon-core` 0.27 with it. Coordinates come from `ConFrame::positions`, and a frame that does not hold one row of three numbers per atom record is refused with `DescError::InvalidGeometry`. Files of CON specification 4 are read as well; files that 0.3.1 could read give the same bits.
 - `linkcell` moves from 0.4.2 to 0.8.7 and `minimage` from 0.2.3 to 0.3.5. Both are now caret requirements and are taken without their C interface, so a program that links `rgdesc` gets one copy of each and `librgdesc` exports only `rgdesc_*` symbols. Neighbour lists, minimum images, descriptor values and Jacobians keep every bit, except for the cells named under Fixed.
 - `rgsafemath-core` moves from 0.10.1 to 0.11.0. Neighbour lists, descriptor values, Jacobians, pullback metrics and curvatures keep every bit.

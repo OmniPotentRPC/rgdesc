@@ -4,6 +4,12 @@
 //! or `libmetatensor` build cost unless explicitly opting into `featomic-oracle` or
 //! `metatensor-export`.
 
+#[cfg(feature = "featomic-oracle")]
+mod oracle;
+
+#[cfg(feature = "featomic-oracle")]
+pub use oracle::{power_spectrum_gradient_parity, power_spectrum_parity};
+
 use rgdesc_core::{DescError, Descriptor, SoapConfig, SoapDescriptor, SystemView};
 use thiserror::Error;
 
@@ -15,13 +21,51 @@ pub enum MetatensorError {
     Backend(String),
 }
 
-/// Parity report comparing `rgdesc` against an external oracle (such as `featomic`).
-#[derive(Debug, Clone)]
+/// Differences between `rgdesc` and a reference implementation (such as `featomic`).
+///
+/// Every centre atom of the compared systems contributes one row: its feature vector, or all
+/// derivatives of that vector. All numbers are in the order and the normalization of `rgdesc`.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct OracleParityReport {
+    /// Features per centre atom in `rgdesc`.
     pub rgdesc_dim: usize,
+    /// Properties in all blocks of the reference. `featomic` has a block for each centre species
+    /// and stores `(n1, n2)` and `(n2, n1)`, so this number is larger than `rgdesc_dim`.
     pub oracle_dim: usize,
+    /// Number of compared rows.
+    pub centers: usize,
+    /// Smallest cosine similarity of two rows. A row that is zero in both is left out.
     pub cosine_similarity: f64,
+    /// Largest absolute difference.
     pub max_abs_diff: f64,
+    /// Largest difference relative to the largest reference value in the same row. It is infinite
+    /// when the reference row is zero and the `rgdesc` row is not.
+    pub max_rel_diff: f64,
+    /// The entry that has `max_rel_diff`. `None` when both are equal.
+    pub worst: Option<OracleEntry>,
+}
+
+/// Labels of an entry of the power spectrum or of its derivatives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OracleEntry {
+    /// Index of the system in the compared set.
+    pub system: usize,
+    /// Index of the centre atom.
+    pub center: usize,
+    /// Species of the centre atom.
+    pub center_species: u32,
+    /// Species of the two neighbour densities.
+    pub neighbor_species: [u32; 2],
+    /// Angular channel.
+    pub l: usize,
+    /// Radial function of the first neighbour density.
+    pub n1: usize,
+    /// Radial function of the second neighbour density.
+    pub n2: usize,
+    /// Moved atom and Cartesian axis of a derivative. `None` for a value.
+    pub derivative: Option<(usize, usize)>,
 }
 
 /// Compute cosine similarity between two descriptor vectors of equal length.

@@ -27,5 +27,9 @@ metatensor = { version = "=0.2.3", optional = true }
 ndarray = { version = "0.16", optional = true }
 
 [[test]]
+name = "featomic_parity"
+required-features = ["featomic-oracle"]
+
+[[test]]
 name = "metatensor_export"
 required-features = ["metatensor-export"]
