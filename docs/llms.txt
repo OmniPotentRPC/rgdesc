@@ -7,7 +7,7 @@
 - `rgdesc-conf`: INI (`[SOAP NEB]`), TOML (`[soap]`, `[descriptor]`), JSON, and `rgconf` Cap'n Proto wire (`rgconf::descriptor_capnp::rg_desc_config`) loader.
 - `rgdesc-capi`: Stable C11 ABI v1.0 (`include/rgdesc.h`, including 2nd-order AD and `rgdesc_pullback_metric_t` Riemannian geometry), C++20 RAII (`include/rgdesc.hpp`), Fortran 2008 OOP parity (`fortran/src/{rgdesc_ffi,rgdesc}.f90`), DLPack export, `cargo-c` / Meson / CMake.
 - `rgdesc-python`: PyO3 + maturin `abi3-py310` bindings with NumPy, DLPack, and ASE helpers.
-- `rgdesc-metatensor`: Optional `featomic` oracle and `metatensor::TensorMap` exporter.
+- `rgdesc-metatensor`: Optional comparison of the SOAP power spectrum and its derivatives with `featomic` 0.6.0 (`power_spectrum_parity`, `power_spectrum_gradient_parity`) and `metatensor::TensorMap` exporter (`to_tensor_map`).
 
 ## Ecosystem (https://scimap.rgoswami.me)
 - `rgsafemath` (0.11.0): certified numerics (`dot2`, `Sum2`, `blue_norm2`, `mgs2_reorthogonalize`, `ruiz_equilibrate`, `ozaki2_gemm`, `angle_rad`, `unit_roundoff`).
