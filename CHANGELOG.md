@@ -2,17 +2,15 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
-## [0.3.1] - 2026-12-20
+## [0.3.1] - 2026-12-22
 
 ### Changed
 
-- Upgrade `rgsafemath-core` to `0.10.1`, inheriting cross-architecture 0-bit exact AVX2/AVX-512/NEON SIMD compensated reductions (`Sum2`, `dot2`, `blue_norm2`), Kahan Sec. 12 subnormal-safe `angle_rad` / `acute_angle_rad`, faster DGKS `mgs2_reorthogonalize` / `subspace_angles`, and aarch64 NEON fixes.
-- Use `slice::as_chunks::<3>()` in `oas_population` to satisfy strict Rust Clippy linting (`-D warnings`).
+- `rgsafemath-core` moves from 0.6.0 to 0.10.1. Its compensated sums and dot products now run in SIMD kernels, so descriptor values, Jacobians and curvatures can differ from 0.3.0 in the last bits.
 
 ### Fixed
 
-- `PullbackMetric::sectional_curvature` rejects collinear tangent vectors on every metric. The threshold on their angle was a fixed `2u`; it now follows the rounding of the inputs and the anisotropy of the metric. A pair such as `u` and `2.5 u` could pass as a plane, and with little damping the curvature returned for it was rounding noise (`6.7e16` at a damping of `1e-6`).
-- Handle exact flat-metric OAS saturation ($\rho_{\mathrm{OAS}} = 1$, where $G_{\mathrm{OAS}} = \bar{\mu} I_k$) in C, C++, Fortran, and Python second-order curvature-adaptive retraction parity tests while verifying curvature clipping on fixed-damping metrics across all descriptor families.
+- `PullbackMetric::sectional_curvature` returns `DescError::InvalidGeometry` for collinear tangent vectors on every metric. The threshold on their angle was a fixed `2u`; it now follows the rounding of the inputs and the anisotropy of the metric. In 0.3.0 a pair such as `u` and `2.5 u` could pass as a plane, and the curvature returned for it was rounding noise (`2e14` at a damping of `0.25`, `-4e17` at `1e-6`).
 
 ## [0.3.0] - 2026-12-20
 
@@ -59,7 +57,7 @@ All notable changes to `rgdesc` are documented in this file.
 
 ### Fixed
 
-- Build hygiene (`Software-vszz`): `scripts/meson_cargo_build.py` no longer passes `--locked` on untracked or stale git-ignored `Cargo.lock` files during Meson and wrap-git builds, enforcing `--locked` only when explicitly requested via `RGDESC_CARGO_LOCKED=1`, when `Cargo.lock` is git-tracked, or when building from a non-git sdist/tarball.
+- Build hygiene: `scripts/meson_cargo_build.py` no longer passes `--locked` on untracked or stale git-ignored `Cargo.lock` files during Meson and wrap-git builds, enforcing `--locked` only when explicitly requested via `RGDESC_CARGO_LOCKED=1`, when `Cargo.lock` is git-tracked, or when building from a non-git sdist/tarball.
 
 ## [0.1.3] - 2026-12-17
 
