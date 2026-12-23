@@ -1419,6 +1419,10 @@ impl PullbackMetric {
     /// Uses a single 106-bit `Sum2` accumulator for \(R(u, v, v, u)\) (preventing
     /// cancellation on developable/flat immersions) and Kahan's singularity-free
     /// [`rgsafemath_core::angle_rad`] for the 2-plane parallelogram area.
+    ///
+    /// Returns [`DescError::InvalidGeometry`] when `u` or `v` has no horizontal part, or
+    /// when the angle between them in \(G_\lambda\) is not larger than the rounding of
+    /// two collinear inputs.
     pub fn sectional_curvature(
         &self,
         desc: &dyn Descriptor,
@@ -1441,9 +1445,20 @@ impl PullbackMetric {
         let nv = blue_norm2(&aug_v);
         let theta = angle_rad(&aug_u, &aug_v);
         let sin_theta = theta.sin();
-        // Account for O(free_dim * u) matvec rounding in J * (c * u) vs c * (J * u)
-        // when Kahan angle_rad resolves sub-1e-15 collinearity dust.
-        let tol = 64.0 * (self.free_dim().max(1) as f64) * unit_roundoff();
+        // Exactly collinear inputs still enclose a small angle. Rounding v and forming
+        // Z^T v with `dot2` move the reduced vector by at most 2 u ||v||, and
+        // (W^{1/2} J_Z, sqrt(lambda) I_k) stretches that by at most sqrt(tr G_lambda),
+        // so the direction of v~ is known to 2 u sqrt(tr G_lambda) ||v|| / ||v||_G.
+        // No fixed multiple of u bounds this when the metric is soft along v and stiff
+        // across it. The products inside v~ (2 u per vector) and the normalisation and
+        // arc tangent of `angle_rad` (about 10 u) stay below the constant 16 u.
+        let k = self.free_dim();
+        let stretch = (0..k)
+            .map(|i| self.gram_lambda[i * k + i])
+            .sum::<f64>()
+            .sqrt();
+        let tol = unit_roundoff()
+            * (16.0 + 2.0 * stretch * (blue_norm2(u) / nu + blue_norm2(v) / nv));
         if !(nu > 0.0 && nv > 0.0 && theta.is_finite() && sin_theta.abs() > tol) {
             return Err(DescError::InvalidGeometry(
                 "tangent vectors span a degenerate 2-plane (zero or collinear in G_lambda)".into(),
@@ -2716,6 +2731,68 @@ mod tests {
                 .sectional_curvature(&desc, &sys, &u, &u_scaled)
                 .is_err()
         );
+    }
+
+    /// The anisotropy of the metric amplifies the rounding of the inputs. Collinear
+    /// pairs are rejected however soft the metric is along them, and a pair in the same
+    /// plane that encloses a real angle keeps its curvature.
+    #[test]
+    fn collinear_tangents_are_rejected_on_ill_conditioned_metrics() {
+        let desc = NonlinearHarmonicDescriptor::new(1.0);
+        let pos = [[0.45, -0.3, 0.55]];
+        let sys = single_atom_sys(&pos);
+        let free = PullbackConstraints::unconstrained(3);
+        // One weighted row leaves a plane of directions that only the damping measures.
+        let weights = Array1::from_vec(vec![1.0, 1e-30, 1e-30, 1e-30]);
+        let angle = 1e-3;
+        for damping in [0.25, 1e-6, 1e-12] {
+            let metric =
+                PullbackMetric::from_descriptor(&desc, &sys, weights.view(), &free, damping)
+                    .unwrap();
+            let stiff = metric.jacobian.row(0).to_vec();
+            let stiff_sq = dot2(&stiff, &stiff);
+            // R(u, v, v, u) cancels to angle^2 of its terms, and each term comes from a
+            // solve with G_lambda. Nothing is left to compare once this passes one.
+            let condition = 1.0 + stiff_sq / damping;
+            let spread = 256.0 * unit_roundoff() * (1.0 / angle + condition) / angle;
+            for n in 1..=64 {
+                let t = f64::from(n);
+                let mut u = [(1.3 * t).sin(), (2.1 * t).cos(), (0.7 * t).sin()];
+                for _ in 0..2 {
+                    let along = dot2(&u, &stiff) / stiff_sq;
+                    for (ui, gi) in u.iter_mut().zip(&stiff) {
+                        *ui -= along * gi;
+                    }
+                }
+                for factor in [0.3, -1.7, 2.5] {
+                    let v = u.map(|x| factor * x);
+                    let got = metric.sectional_curvature(&desc, &sys, &u, &v);
+                    assert!(
+                        matches!(got, Err(DescError::InvalidGeometry(_))),
+                        "damping {damping}, pair {n}, factor {factor}: {got:?}"
+                    );
+                }
+
+                let across = [
+                    stiff[1] * u[2] - stiff[2] * u[1],
+                    stiff[2] * u[0] - stiff[0] * u[2],
+                    stiff[0] * u[1] - stiff[1] * u[0],
+                ];
+                let near = [0, 1, 2].map(|i| u[i] + angle * across[i]);
+                let wide = metric
+                    .sectional_curvature(&desc, &sys, &u, &across)
+                    .unwrap()
+                    .sectional_curvature;
+                let narrow = metric
+                    .sectional_curvature(&desc, &sys, &u, &near)
+                    .unwrap()
+                    .sectional_curvature;
+                assert!(
+                    spread > 1.0 || (narrow - wide).abs() <= spread * wide.abs(),
+                    "damping {damping}, pair {n}: {narrow} vs {wide}, allowed {spread:e}"
+                );
+            }
+        }
     }
 
     /// Test 5: Exact Riemannian Hessian Symmetry & Covariant Derivative Verification.

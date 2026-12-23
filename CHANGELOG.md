@@ -11,6 +11,7 @@ All notable changes to `rgdesc` are documented in this file.
 
 ### Fixed
 
+- `PullbackMetric::sectional_curvature` rejects collinear tangent vectors on every metric. The threshold on their angle was a fixed `2u`; it now follows the rounding of the inputs and the anisotropy of the metric. A pair such as `u` and `2.5 u` could pass as a plane, and with little damping the curvature returned for it was rounding noise (`6.7e16` at a damping of `1e-6`).
 - Handle exact flat-metric OAS saturation ($\rho_{\mathrm{OAS}} = 1$, where $G_{\mathrm{OAS}} = \bar{\mu} I_k$) in C, C++, Fortran, and Python second-order curvature-adaptive retraction parity tests while verifying curvature clipping on fixed-damping metrics across all descriptor families.
 
 ## [0.3.0] - 2026-12-20
