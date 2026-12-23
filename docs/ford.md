@@ -33,10 +33,12 @@ The Fortran bindings for `rgdesc` provide two cleanly layered modules under `for
    (`rgdesc_eval_jacobian`, `rgdesc_directional_second_derivative`,
    `rgdesc_weighted_hessian_vec`), and `rgdesc_pullback_metric_*` Levi-Civita Riemannian
    geometry bindings.
-2. **`rgdesc` (`fortran/src/rgdesc.f90`)**: High-level, memory-safe Fortran 2008 wrapper types
-   (`rgdesc_plan`, `rgdesc_pullback_metric`) with `final` destructors, assumed-shape
-   `real(real64)` array interfaces, zero-copy `(3, n_atoms)` coordinate handling, exact
-   2nd-order AD, geodesic retractions, Gauss curvatures, and status-to-error diagnostics.
+2. **`rgdesc` (`fortran/src/rgdesc.f90`)**: Fortran 2008 types with `final` cleanup and
+   assumed-shape arrays: `rgdesc_system` (atoms with species, cell and frozen atoms),
+   `rgdesc_plan` (features, dense and sparse first derivatives, exact second derivatives),
+   `rgdesc_sparse_environments` and `rgdesc_pullback_metric` (geodesic retractions, parallel
+   transport, Gauss curvatures). Coordinates have the shape `(3, n_atoms)` and all indices
+   start at 1.
 
 ## Building with `fpm` or Meson
 

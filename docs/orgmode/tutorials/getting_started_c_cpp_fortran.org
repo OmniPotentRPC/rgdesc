@@ -168,68 +168,109 @@ The Fortran binding consists of two modules under ~fortran/src/~:
 
 - ~rgdesc_ffi~ (~fortran/src/rgdesc_ffi.f90~): raw ~iso_c_binding~ interfaces to
   ~include/rgdesc.h~.
-- ~rgdesc~ (~fortran/src/rgdesc.f90~): idiomatic Fortran derived types with
-  ~final~ cleanup and automatic column-major ~(3, N)~ to row-major ~(N, 3)~
-  layout handling.
+- ~rgdesc~ (~fortran/src/rgdesc.f90~): derived types with ~final~ cleanup.
+  Coordinates have the shape ~(3, n_atoms)~ and a Jacobian has the shape
+  ~(3 * n_moving, D)~, which is the order in memory of the C library. All indices
+  start at 1.
+
+~rgdesc_system~ holds the atoms with their species, their cell and the choice of
+the moving ones. Every method takes such a system, or bare positions for atoms in
+free space.
 
 #+begin_src fortran
 program hcn_soap_demo
-  use, intrinsic :: iso_fortran_env, only: real64, int32
-  use rgdesc, only: rgdesc_plan, rgdesc_soap_config, rgdesc_system, &
-                    RGDESC_AGG_SYSTEM_MEAN, RGDESC_NORM_CONTRACTIVE_L2
+  use, intrinsic :: iso_c_binding, only: c_double, c_int, c_int32_t, c_loc, c_size_t
+  use rgdesc
   implicit none
 
-  type(rgdesc_soap_config) :: cfg
+  type(rgdesc_soap_config_t) :: cfg
   type(rgdesc_plan) :: plan
-  type(rgdesc_system) :: sys
-  real(real64) :: pos(3, 3)
-  integer(int32) :: species(3)
-  real(real64), allocatable :: val(:), jac(:, :)
-  integer :: ierr
+  type(rgdesc_system) :: molecule, crystal
+  type(rgdesc_sparse_environments) :: environments
+  integer(c_int32_t), target :: elements(3) = [1_c_int32_t, 6_c_int32_t, 7_c_int32_t]
+  real(c_double) :: positions(3, 3)
+  real(c_double), allocatable :: features(:), jacobian(:, :)
+  integer(c_int) :: status
+  integer :: b
 
-  ! Fortran column-major: pos(:, atom_index) = [x, y, z]
-  pos(:, 1) = [0.00_real64, 0.00_real64, 0.00_real64]
-  pos(:, 2) = [1.06_real64, 0.00_real64, 0.00_real64]
-  pos(:, 3) = [2.22_real64, 0.00_real64, 0.00_real64]
-  species = [1_int32, 6_int32, 7_int32]
-
-  cfg%cutoff = 4.0_real64
-  cfg%gaussian_width = 0.3_real64
+  cfg%cutoff = 4.0_c_double
+  cfg%gaussian_width = 0.3_c_double
   cfg%max_radial = 6
   cfg%max_angular = 4
+  cfg%species_vocab = c_loc(elements)
+  cfg%n_species = size(elements, kind=c_size_t)
   cfg%aggregation = RGDESC_AGG_SYSTEM_MEAN
   cfg%normalization = RGDESC_NORM_CONTRACTIVE_L2
+  call plan%init_soap(cfg, status)
+  call check(status)
 
-  call plan%init_soap(cfg, species_vocab=species, ierr=ierr)
-  if (ierr /= 0) error stop "Failed to initialize SOAP plan"
+  ! HCN in free space. positions(:, a) are the coordinates of atom a.
+  positions(:, 1) = [0.00_c_double, 0.00_c_double, 0.00_c_double]
+  positions(:, 2) = [1.06_c_double, 0.00_c_double, 0.00_c_double]
+  positions(:, 3) = [2.22_c_double, 0.00_c_double, 0.00_c_double]
+  call molecule%init(positions, status, atomic_numbers=elements)
+  call check(status)
+  call plan%eval_jacobian(molecule, features, jacobian, status)
+  call check(status)
+  print '(a, i0, 3a, es12.4)', "SOAP dim=", size(features), ", digest=", plan%digest_hex(), &
+      ", features(1)=", features(1)
 
-  call sys%set_free(pos, species=species)
-  call plan%eval_with_jacobian(sys, val, jac, ierr=ierr)
-  if (ierr /= 0) error stop "Failed to evaluate SOAP + Jacobian"
+  ! The same atoms in a periodic cell, where only C and N move.
+  call crystal%init(positions, status, atomic_numbers=elements, &
+      cell_lengths=[6.0_c_double, 5.0_c_double, 5.0_c_double], moving=[.false., .true., .true.])
+  call check(status)
+  call plan%eval_jacobian(crystal, features, jacobian, status)
+  call check(status)
+  print '(a, i0, a, i0)', "Jacobian of the crystal: ", size(jacobian, 1), " x ", size(jacobian, 2)
 
-  print '(A,I0,A,ES14.6)', "SOAP dim = ", size(val), ", val(1) = ", val(1)
-  ! plan is finalized automatically on scope exit
+  ! Features of every atom, with derivatives for the moving atoms within its cutoff only.
+  call plan%eval_sparse(crystal, environments, status)
+  call check(status)
+  do b = environments%support_offsets(1), environments%support_offsets(2) - 1
+    print '(a, i0, a, es10.2)', "atom 1 and moving atom ", environments%support(b), &
+        ": largest derivative ", maxval(abs(environments%blocks(:, :, b)))
+  end do
+
+  ! A plan that is a variable of a procedure is released at its end. The variables of a main
+  ! program are not.
+  call plan%destroy()
+
+contains
+
+  subroutine check(status)
+    integer(c_int), intent(in) :: status
+    if (status == RGDESC_OK) return
+    print '(a, i0, 2a)', "rgdesc status ", status, ": ", rgdesc_error_message()
+    error stop
+  end subroutine check
+
 end program hcn_soap_demo
+#+end_src
+
+The two modules are compiled with the program. With a checkout of the repository
+in ~rgdesc/~:
+
+#+begin_src console
+$ gfortran -O2 rgdesc/fortran/src/rgdesc_ffi.f90 rgdesc/fortran/src/rgdesc.f90 \
+    hcn_fortran.f90 $(pkg-config --libs rgdesc) -o hcn_fortran
 #+end_src
 
 ** Using ~fpm~ (Fortran Package Manager)
 
-Reference ~rgdesc~ in your ~fpm.toml~ and link ~rgdesc~ from ~pkg-config~:
+The package is the directory ~fortran/~ of the repository. Name it in your
+~fpm.toml~ by its path in a checkout:
 
 #+begin_src toml
-[build]
-link = ["rgdesc"]
-
 [dependencies]
-rgdesc = { git = "https://github.com/OmniPotentRPC/rgdesc" }
+rgdesc = { path = "../rgdesc/fortran" }
 #+end_src
 
-Run tests with ~fpm test --flag "$(pkg-config --libs rgdesc)"~.
+The C library comes from the linker flags: ~fpm run --link-flag "$(pkg-config --libs rgdesc)"~.
 
 ** Using Meson
 
 A Meson consumer resolves ~rgdesc~ either via ~pkg-config~ or as a Meson
-subproject:
+subproject. A Fortran program lists the two modules among its sources:
 
 #+begin_src meson
 project('my_code', ['c', 'cpp', 'fortran'],
@@ -238,6 +279,8 @@ project('my_code', ['c', 'cpp', 'fortran'],
 rgdesc_dep = dependency('rgdesc', fallback: ['rgdesc', 'rgdesc_dep'])
 
 executable('hcn_cpp', 'hcn_cpp.cpp', dependencies: [rgdesc_dep])
+executable('hcn_fortran', 'rgdesc_ffi.f90', 'rgdesc.f90', 'hcn_fortran.f90',
+  dependencies: [rgdesc_dep])
 #+end_src
 
 * Next steps

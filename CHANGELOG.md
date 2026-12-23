@@ -2,6 +2,17 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Fortran: `rgdesc_system` holds atoms with an orthorhombic or triclinic cell, its periodic directions and frozen atoms. Every method of `rgdesc_plan` and `rgdesc_pullback_metric` that depends on the atoms accepts it in place of the positions. Until now these methods evaluated atoms in free space only, and a cell or frozen atoms needed the C structures. Calls with positions work as before.
+- Fortran: `eval_sparse` with the result type `rgdesc_sparse_environments`, `init_pair_angular_chiral`, `init_from_capnp` and `digest_hex` of `rgdesc_plan`, and the procedures `rgdesc_find_active_atoms`, `rgdesc_soap_to_capnp` and `rgdesc_error_message`. `rgdesc_solve_pullback` accepts `weights`, `frozen_mask` and `remove_translation`. Module `rgdesc_ffi` declares every function of `rgdesc.h`.
+
+### Fixed
+
+- The Fortran example of the tutorial for C, C++ and Fortran used types and methods that the modules do not have. It now compiles and shows a molecule, a crystal with a frozen atom, and sparse derivatives. The `fpm` dependency on the page is the directory `fortran/` of a checkout; the `git` form it had before fails, because `fpm` looks for its manifest at the root of the repository.
+
 ## [0.4.1] - 2026-12-23
 
 ### Fixed
