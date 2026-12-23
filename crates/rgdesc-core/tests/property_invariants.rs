@@ -1,7 +1,7 @@
 use rgdesc_core::{
-    leader_cluster, AceConfig, AceDescriptor, Aggregation, AutoScaleParams, CellSpec,
-    CutoffSmoothing, Descriptor, Normalization, RadialBasisKind, SoapConfig, SoapDescriptor,
-    SteinhardtConfig, SteinhardtDescriptor, SystemView,
+    AceConfig, AceDescriptor, Aggregation, AutoScaleParams, CellSpec, CutoffSmoothing, Descriptor,
+    Normalization, RadialBasisKind, SoapConfig, SoapDescriptor, SteinhardtConfig,
+    SteinhardtDescriptor, SystemView, leader_cluster,
 };
 
 #[test]
@@ -15,7 +15,9 @@ fn jvp_vjp_adjoint_identity_for_soap_ace_steinhardt() {
     let species = [6u32, 7, 1, 1];
     let sys = SystemView::new(&pos, Some(&species), CellSpec::Free, None).unwrap();
 
-    let v = vec![0.13, -0.27, 0.41, -0.09, 0.22, -0.31, 0.07, 0.19, -0.11, -0.23, 0.05, 0.17];
+    let v = vec![
+        0.13, -0.27, 0.41, -0.09, 0.22, -0.31, 0.07, 0.19, -0.11, -0.23, 0.05, 0.17,
+    ];
 
     let descriptors: Vec<Box<dyn Descriptor>> = vec![
         Box::new(
@@ -117,7 +119,7 @@ fn soap_auto_scale_is_homothetic_scale_invariant() {
 fn slab_mixed_pbc_and_schema_digest_stability() {
     let pos = [
         [0.2, 0.2, 0.0],
-        [9.8, 0.2, 0.5], // wraps across x-boundary (dx = -0.4)
+        [9.8, 0.2, 0.5],  // wraps across x-boundary (dx = -0.4)
         [0.2, 0.2, 12.0], // far along open z-axis (must NOT wrap!)
     ];
     let slab = CellSpec::Orthorhombic {
@@ -162,11 +164,8 @@ fn slab_mixed_pbc_and_schema_digest_stability() {
     assert_eq!(s1.schema().digest(), s2.schema().digest());
 
     // Leader clustering groups identical rows
-    let rows = ndarray::Array2::from_shape_vec(
-        (3, 2),
-        vec![0.0, 0.0, 0.01, -0.01, 5.0, 5.0],
-    )
-    .unwrap();
+    let rows =
+        ndarray::Array2::from_shape_vec((3, 2), vec![0.0, 0.0, 0.01, -0.01, 5.0, 5.0]).unwrap();
     let cl = leader_cluster(rows.view(), 0.2).unwrap();
     assert_eq!(cl.centers.len(), 2);
     assert_eq!(cl.assignments, vec![0, 0, 1]);

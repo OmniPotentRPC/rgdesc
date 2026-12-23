@@ -84,13 +84,7 @@ pub mod autodiff_kernels {
     use std::autodiff::autodiff_reverse;
 
     /// LLVM Enzyme reverse-mode differentiated `pairwise_invdist_loss`.
-    #[autodiff_reverse(
-        d_pairwise_invdist_loss,
-        Duplicated,
-        Const,
-        Const,
-        Active
-    )]
+    #[autodiff_reverse(d_pairwise_invdist_loss, Duplicated, Const, Const, Active)]
     pub fn pairwise_invdist_loss_ad(pos: &[f64], ref_invd: &[f64], weights: &[f64]) -> f64 {
         super::pairwise_invdist_loss(pos, ref_invd, weights)
     }

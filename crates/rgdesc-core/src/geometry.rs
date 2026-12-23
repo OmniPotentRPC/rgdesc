@@ -569,25 +569,13 @@ impl PullbackMetric {
         let k = z_basis.len();
         if !unit_trace {
             let assembled = assemble_weighted_gram_and_oas(
-                jacobian,
-                weights,
-                &z_basis,
-                None,
-                damping,
-                precision,
-                n_atoms,
-                n_frozen,
-                periodic,
+                jacobian, weights, &z_basis, None, damping, precision, n_atoms, n_frozen, periodic,
             )?;
 
             let mut gram_lambda = assembled.gram_lambda;
             let mut eff_damping = assembled.eff_damping;
-            let (factor, added_bump) = SpdFactor::factor_with_fallback(
-                k,
-                &gram_lambda,
-                assembled.mean_diag,
-                eff_damping,
-            )?;
+            let (factor, added_bump) =
+                SpdFactor::factor_with_fallback(k, &gram_lambda, assembled.mean_diag, eff_damping)?;
             if added_bump > 0.0 {
                 eff_damping += added_bump;
                 for i in 0..k {
@@ -1457,8 +1445,8 @@ impl PullbackMetric {
             .map(|i| self.gram_lambda[i * k + i])
             .sum::<f64>()
             .sqrt();
-        let tol = unit_roundoff()
-            * (16.0 + 2.0 * stretch * (blue_norm2(u) / nu + blue_norm2(v) / nv));
+        let tol =
+            unit_roundoff() * (16.0 + 2.0 * stretch * (blue_norm2(u) / nu + blue_norm2(v) / nv));
         if !(nu > 0.0 && nv > 0.0 && theta.is_finite() && sin_theta.abs() > tol) {
             return Err(DescError::InvalidGeometry(
                 "tangent vectors span a degenerate 2-plane (zero or collinear in G_lambda)".into(),
@@ -1938,8 +1926,7 @@ impl PullbackMetric {
         }
 
         let eps_mach = 2.0 * unit_roundoff();
-        let forcing_tol =
-            r0_norm * r0_norm.sqrt().clamp(2.0 * unit_roundoff().sqrt(), 0.5);
+        let forcing_tol = r0_norm * r0_norm.sqrt().clamp(2.0 * unit_roundoff().sqrt(), 0.5);
         let max_iters = k.max(1);
 
         let mut s = vec![0.0_f64; n_dof];
@@ -2374,11 +2361,7 @@ mod tests {
         };
         let uncon = PullbackConstraints::unconstrained(3);
 
-        for &(w_xy, w_z, lam) in &[
-            (1.0, 1.0, 1e-12),
-            (1.0, 1.0, 0.35),
-            (2.5, 1.7, 0.42),
-        ] {
+        for &(w_xy, w_z, lam) in &[(1.0, 1.0, 1e-12), (1.0, 1.0, 0.35), (2.5, 1.7, 0.42)] {
             let weights = Array1::from_vec(vec![w_xy, w_xy, w_z]);
             let denom = w_xy + lam + 4.0 * w_z * a * a * r2;
             let k_exact = (4.0 * w_z * a * a) / (denom * denom);
@@ -2403,8 +2386,8 @@ mod tests {
             );
 
             // Unconstrained 3D product Sigma x R with oblique 2-plane in xy, plus flat xz plane.
-            let m3 = PullbackMetric::from_descriptor(&desc, &sys, weights.view(), &uncon, lam)
-                .unwrap();
+            let m3 =
+                PullbackMetric::from_descriptor(&desc, &sys, weights.view(), &uncon, lam).unwrap();
             let rep3 = m3
                 .sectional_curvature(&desc, &sys, &[1.0, 0.3, 0.0], &[-0.4, 1.2, 0.0])
                 .unwrap();
@@ -2511,8 +2494,8 @@ mod tests {
         let metric_mat = |p: [f64; 3]| -> [[f64; 3]; 3] {
             let p_arr = [p];
             let s = single_atom_sys(&p_arr);
-            let m = PullbackMetric::from_descriptor(&desc, &s, weights.view(), &uncon, lam)
-                .unwrap();
+            let m =
+                PullbackMetric::from_descriptor(&desc, &s, weights.view(), &uncon, lam).unwrap();
             let mut g = [[0.0_f64; 3]; 3];
             for i in 0..3 {
                 for j in 0..3 {
@@ -2569,7 +2552,9 @@ mod tests {
         let gamma_vv = metric.levi_civita_christoffel(&desc, &sys, &v, &v).unwrap();
         for i in 0..3 {
             assert!((retr.displacement[i] - (v[i] - 0.5 * gamma_vv[i])).abs() < 1e-14);
-            assert!((retr.retracted_positions[0][i] - (x0[i] + retr.displacement[i])).abs() < 1e-14);
+            assert!(
+                (retr.retracted_positions[0][i] - (x0[i] + retr.displacement[i])).abs() < 1e-14
+            );
         }
 
         // Verify parallel transport metric compatibility: d/dt|_{t=0} <P_{tv}(u), P_{tv}(w)>_{G(x+tv)} == 0.
@@ -2629,8 +2614,8 @@ mod tests {
         let gamma_tensor_at = |p: [f64; 3]| -> [[[f64; 3]; 3]; 3] {
             let p_arr = [p];
             let s = single_atom_sys(&p_arr);
-            let m = PullbackMetric::from_descriptor(&desc, &s, weights.view(), &uncon, lam)
-                .unwrap();
+            let m =
+                PullbackMetric::from_descriptor(&desc, &s, weights.view(), &uncon, lam).unwrap();
             let mut gam = [[[0.0_f64; 3]; 3]; 3];
             for i in 0..3 {
                 let mut ei = [0.0_f64; 3];
@@ -2940,26 +2925,21 @@ mod tests {
         assert!(m1_ozaki.gram_abs_bound().is_some());
         assert!((m1.eff_damping() - m1_ozaki.eff_damping()).abs() < 1e-13);
 
-        let m1_from_jac = PullbackMetric::from_jacobian(
-            m1.jacobian(),
-            w1.view(),
-            None,
-            &uncon,
-            0.0,
-        )
-        .unwrap();
+        let m1_from_jac =
+            PullbackMetric::from_jacobian(m1.jacobian(), w1.view(), None, &uncon, 0.0).unwrap();
         assert!(m1_from_jac.values().is_none());
         assert!((m1.eff_damping() - m1_from_jac.eff_damping()).abs() < 1e-15);
 
-        let rho1 = m1.oas_rho().expect("OAS must populate oas_rho when damping == 0.0");
+        let rho1 = m1
+            .oas_rho()
+            .expect("OAS must populate oas_rho when damping == 0.0");
         let rho2 = m2.oas_rho().expect("OAS must populate oas_rho");
         let rho3 = m3.oas_rho().expect("OAS must populate oas_rho");
         assert!(m1.eff_damping().is_finite() && m1.eff_damping() > 0.0);
         assert!((rho1 - rho2).abs() < 1e-13);
         assert!((rho1 - rho3).abs() < 1e-13);
         assert!(
-            ((m2.eff_damping() / m1.eff_damping()) - alpha * alpha).abs() / (alpha * alpha)
-                < 1e-12
+            ((m2.eff_damping() / m1.eff_damping()) - alpha * alpha).abs() / (alpha * alpha) < 1e-12
         );
         assert!((m3.eff_damping() - m1.eff_damping()).abs() < 1e-12 * m1.eff_damping());
 
@@ -3030,7 +3010,9 @@ mod tests {
         assert_eq!(adap_small.step_scale, 1.0);
         assert!(!adap_small.clipped_by_curvature);
         for i in 0..3 {
-            assert!((adap_small.retraction.displacement[i] - plain_small.displacement[i]).abs() < 1e-15);
+            assert!(
+                (adap_small.retraction.displacement[i] - plain_small.displacement[i]).abs() < 1e-15
+            );
         }
 
         // 2. Large velocity: clipped parameter-free to satisfy kappa_N * ||t v||_G <= 1 and eta_eff <= 2.
@@ -3056,7 +3038,8 @@ mod tests {
         let plain_scaled = metric.geodesic_retraction(&desc, &sys, &v_scaled).unwrap();
         for i in 0..3 {
             assert!(
-                (adap_large.retraction.displacement[i] - plain_scaled.displacement[i]).abs() < 1e-13
+                (adap_large.retraction.displacement[i] - plain_scaled.displacement[i]).abs()
+                    < 1e-13
             );
         }
 
@@ -3073,8 +3056,8 @@ mod tests {
             rigid_group_labels: Vec::new(),
             remove_translation: false,
         };
-        let m0 =
-            PullbackMetric::from_descriptor(&desc, &sys, weights.view(), &all_frozen, 0.15).unwrap();
+        let m0 = PullbackMetric::from_descriptor(&desc, &sys, weights.view(), &all_frozen, 0.15)
+            .unwrap();
         let adap_k0 = m0
             .curvature_adaptive_geodesic_retraction(&desc, &sys, &v_large)
             .unwrap();
@@ -3119,9 +3102,7 @@ mod tests {
         assert_eq!(sc2.free_dim, 2);
         assert!((sc2.scalar_curvature - 2.0 * k_exact).abs() < 1e-13);
         assert!((sc2.mean_sectional_curvature - k_exact).abs() < 1e-13);
-        let ric2 = m2
-            .ricci_curvature(&desc, &sys, &[0.8, -0.5, 0.0])
-            .unwrap();
+        let ric2 = m2.ricci_curvature(&desc, &sys, &[0.8, -0.5, 0.0]).unwrap();
         assert!((ric2.normalized_ricci - k_exact).abs() < 1e-13);
         assert!((ric2.mean_curvature_norm - sc2.mean_curvature_norm).abs() < 1e-13);
 
@@ -3161,12 +3142,12 @@ mod tests {
             assert!((r_a.mean_curvature_norm - sc_nl.mean_curvature_norm).abs() < 1e-13);
         }
         assert!(
-            (ric_trace - sc_nl.scalar_curvature).abs() < 1e-13 * (1.0 + sc_nl.scalar_curvature.abs())
+            (ric_trace - sc_nl.scalar_curvature).abs()
+                < 1e-13 * (1.0 + sc_nl.scalar_curvature.abs())
         );
         let gauss_diff = sc_nl.mean_curvature_norm.powi(2) - sc_nl.frobenius_ii_sq;
         assert!(
-            (gauss_diff - sc_nl.scalar_curvature).abs()
-                < 1e-12 * (1.0 + sc_nl.frobenius_ii_sq)
+            (gauss_diff - sc_nl.scalar_curvature).abs() < 1e-12 * (1.0 + sc_nl.frobenius_ii_sq)
         );
 
         // 3. k == 1 and k == 0 edge cases must cleanly yield zero intrinsic curvature.
@@ -3182,7 +3163,9 @@ mod tests {
         assert_eq!(sc1.scalar_curvature, 0.0);
         assert_eq!(sc1.mean_sectional_curvature, 0.0);
         assert!(sc1.mean_curvature_norm >= 0.0 && sc1.frobenius_ii_sq >= 0.0);
-        let ric1 = m1.ricci_curvature(&nl_desc, &nl_sys, &[1.0, 0.0, 0.0]).unwrap();
+        let ric1 = m1
+            .ricci_curvature(&nl_desc, &nl_sys, &[1.0, 0.0, 0.0])
+            .unwrap();
         assert_eq!(ric1.ricci_uu, 0.0);
         assert_eq!(ric1.normalized_ricci, 0.0);
 
@@ -3197,7 +3180,9 @@ mod tests {
         assert_eq!(sc0.free_dim, 0);
         assert_eq!(sc0.scalar_curvature, 0.0);
         assert_eq!(sc0.mean_sectional_curvature, 0.0);
-        let ric0 = m0.ricci_curvature(&nl_desc, &nl_sys, &[1.0, 0.0, 0.0]).unwrap();
+        let ric0 = m0
+            .ricci_curvature(&nl_desc, &nl_sys, &[1.0, 0.0, 0.0])
+            .unwrap();
         assert_eq!(ric0.ricci_uu, 0.0);
         assert_eq!(ric0.normalized_ricci, 0.0);
     }
@@ -3365,16 +3350,20 @@ mod tests {
         let species = [1u32; 6];
         let pairs = 6 * 5 / 2;
         assert!(!CellSpec::Free.is_periodic());
-        assert!(!CellSpec::Orthorhombic {
-            lengths: [30.0, 30.0, 30.0],
-            periodic: [false, false, false],
-        }
-        .is_periodic());
-        assert!(CellSpec::Orthorhombic {
-            lengths: [30.0, 30.0, 30.0],
-            periodic: [true, false, false],
-        }
-        .is_periodic());
+        assert!(
+            !CellSpec::Orthorhombic {
+                lengths: [30.0, 30.0, 30.0],
+                periodic: [false, false, false],
+            }
+            .is_periodic()
+        );
+        assert!(
+            CellSpec::Orthorhombic {
+                lengths: [30.0, 30.0, 30.0],
+                periodic: [true, false, false],
+            }
+            .is_periodic()
+        );
 
         let soap = SoapDescriptor::new(SoapConfig {
             cutoff: 5.0,
@@ -3411,78 +3400,83 @@ mod tests {
         .unwrap();
 
         // Returns (active rows, sample count, rho).
-        let check = |desc: &dyn Descriptor, sys: &SystemView<'_>, label: &str| -> (usize, usize, f64) {
-            let d = desc.dim_for_system(sys).unwrap();
-            let weights = Array1::ones(d);
-            let n_dof = 3 * sys.n_moving();
-            let z_basis: Vec<Vec<f64>> = (0..n_dof)
-                .map(|c| {
-                    let mut column = vec![0.0; n_dof];
-                    column[c] = 1.0;
-                    column
-                })
-                .collect();
-            let metric = PullbackMetric::from_descriptor_with_basis(
-                desc,
-                sys,
-                weights.view(),
-                z_basis.clone(),
-                vec![false; n_dof],
-                0.0,
-                true,
-                GramPrecision::AdaptiveCompensated,
-            )
-            .unwrap_or_else(|err| panic!("{label}: {err}"));
-            let (_, jacobian) = desc.compute_with_jacobian(sys).unwrap();
-            let raw = assemble_raw_weighted_gram(
-                jacobian.view(),
-                weights.view(),
-                &z_basis,
-                None,
-                GramPrecision::AdaptiveCompensated,
-            )
-            .unwrap();
-            let active = count_active_weighted_rows(raw.jz.view(), weights.view(), raw.mean_diag);
-            let n_frozen = sys.n_atoms() - sys.n_moving();
-            let n_samples =
-                oas_sample_count(active, sys.n_atoms(), n_frozen, sys.cell.is_periodic());
-            let k = metric.free_dim();
-            assert_eq!(k, n_dof, "{label}");
-            let rho = oas_shrinkage(raw.trace_gram, raw.trace_gram_sq, k, n_samples)
-                .clamp(unit_roundoff(), 1.0);
-            let got = metric.oas_rho().unwrap();
-            assert!(
-                (got - rho).abs() <= 1e-12,
-                "{label}: rho {got} vs formula {rho} (active={active}, n_samples={n_samples})"
-            );
-            let scale = (1.0 - rho) / raw.mean_diag;
-            let g = metric.gram_lambda();
-            for i in 0..k {
-                for j in 0..k {
-                    let mut expected = scale * raw.gram_raw[i * k + j];
-                    if i == j {
-                        expected += rho;
+        let check =
+            |desc: &dyn Descriptor, sys: &SystemView<'_>, label: &str| -> (usize, usize, f64) {
+                let d = desc.dim_for_system(sys).unwrap();
+                let weights = Array1::ones(d);
+                let n_dof = 3 * sys.n_moving();
+                let z_basis: Vec<Vec<f64>> = (0..n_dof)
+                    .map(|c| {
+                        let mut column = vec![0.0; n_dof];
+                        column[c] = 1.0;
+                        column
+                    })
+                    .collect();
+                let metric = PullbackMetric::from_descriptor_with_basis(
+                    desc,
+                    sys,
+                    weights.view(),
+                    z_basis.clone(),
+                    vec![false; n_dof],
+                    0.0,
+                    true,
+                    GramPrecision::AdaptiveCompensated,
+                )
+                .unwrap_or_else(|err| panic!("{label}: {err}"));
+                let (_, jacobian) = desc.compute_with_jacobian(sys).unwrap();
+                let raw = assemble_raw_weighted_gram(
+                    jacobian.view(),
+                    weights.view(),
+                    &z_basis,
+                    None,
+                    GramPrecision::AdaptiveCompensated,
+                )
+                .unwrap();
+                let active =
+                    count_active_weighted_rows(raw.jz.view(), weights.view(), raw.mean_diag);
+                let n_frozen = sys.n_atoms() - sys.n_moving();
+                let n_samples =
+                    oas_sample_count(active, sys.n_atoms(), n_frozen, sys.cell.is_periodic());
+                let k = metric.free_dim();
+                assert_eq!(k, n_dof, "{label}");
+                let rho = oas_shrinkage(raw.trace_gram, raw.trace_gram_sq, k, n_samples)
+                    .clamp(unit_roundoff(), 1.0);
+                let got = metric.oas_rho().unwrap();
+                assert!(
+                    (got - rho).abs() <= 1e-12,
+                    "{label}: rho {got} vs formula {rho} (active={active}, n_samples={n_samples})"
+                );
+                let scale = (1.0 - rho) / raw.mean_diag;
+                let g = metric.gram_lambda();
+                for i in 0..k {
+                    for j in 0..k {
+                        let mut expected = scale * raw.gram_raw[i * k + j];
+                        if i == j {
+                            expected += rho;
+                        }
+                        let err = (g[i * k + j] - expected).abs();
+                        assert!(
+                            err <= 1e-8 * (1.0 + expected.abs()),
+                            "{label}: G[{i},{j}] {got} vs {expected}",
+                            got = g[i * k + j]
+                        );
                     }
-                    let err = (g[i * k + j] - expected).abs();
-                    assert!(
-                        err <= 1e-8 * (1.0 + expected.abs()),
-                        "{label}: G[{i},{j}] {got} vs {expected}",
-                        got = g[i * k + j]
-                    );
                 }
-            }
-            let trace: f64 = (0..k).map(|i| g[i * k + i]).sum();
-            assert!(
-                (trace / (k as f64) - 1.0).abs() < 1e-12,
-                "{label}: tr(G)/k = {}",
-                trace / (k as f64)
-            );
-            (active, n_samples, rho)
-        };
+                let trace: f64 = (0..k).map(|i| g[i * k + i]).sum();
+                assert!(
+                    (trace / (k as f64) - 1.0).abs() < 1e-12,
+                    "{label}: tr(G)/k = {}",
+                    trace / (k as f64)
+                );
+                (active, n_samples, rho)
+            };
 
         let (active_pair, n_pair, _) = check(&pairs_desc, &free, "inverse distance, free");
         assert_eq!(pairs_desc.dim_for_system(&free).unwrap(), pairs);
-        assert!(active_pair <= pairs, "pair rows {active_pair} exceed P={pairs}");
+        assert!(
+            active_pair <= pairs,
+            "pair rows {active_pair} exceed P={pairs}"
+        );
         assert_eq!(n_pair, active_pair, "pair descriptor sample count changed");
 
         let (active_soap, n_soap, rho_soap) = check(&soap, &free, "soap, free");
@@ -3490,7 +3484,10 @@ mod tests {
             active_soap > pairs,
             "soap active rows {active_soap} should exceed P={pairs}"
         );
-        assert_eq!(n_soap, pairs, "soap on six atoms should shrink with P samples");
+        assert_eq!(
+            n_soap, pairs,
+            "soap on six atoms should shrink with P samples"
+        );
         let (_, jacobian) = soap.compute_with_jacobian(&free).unwrap();
         let d = soap.dim_for_system(&free).unwrap();
         let weights = Array1::ones(d);

@@ -139,7 +139,9 @@ fn check_e3_invariance_of_curvatures(desc: &dyn Descriptor, pos: &[[f64; 3]], sp
     let sc0 = metric0.sectional_curvature(desc, &sys, &u0, &v0).unwrap();
     let ric0 = metric0.ricci_curvature(desc, &sys, &u0).unwrap();
     let scal0 = metric0.scalar_curvature(desc, &sys).unwrap();
-    let g0 = metric0.levi_civita_christoffel(desc, &sys, &u0, &v0).unwrap();
+    let g0 = metric0
+        .levi_civita_christoffel(desc, &sys, &u0, &v0)
+        .unwrap();
 
     // Verify exact Gauss trace identity sum_a Ric(e_a, e_a) == S(x) on small systems.
     if metric0.free_dim() <= 8 {
@@ -187,8 +189,8 @@ fn check_e3_invariance_of_curvatures(desc: &dyn Descriptor, pos: &[[f64; 3]], sp
         );
 
         let nc_rot = metric_rot.normal_curvature(desc, &sys_rot, &u_rot).unwrap();
-        let nc_rel = (nc_rot.kappa_normal - nc0.kappa_normal).abs()
-            / nc0.kappa_normal.abs().max(1.0);
+        let nc_rel =
+            (nc_rot.kappa_normal - nc0.kappa_normal).abs() / nc0.kappa_normal.abs().max(1.0);
         assert!(
             nc_rel < 1e-10,
             "{} kappa_normal not E(3)-invariant at {deg} deg: {} vs {}",
@@ -621,8 +623,9 @@ fn soap_and_ace_riemannian_hvp_self_adjoint_and_koszul_christoffel() {
         let metric_at = |dir: &[f64], step: f64| -> (Vec<[f64; 3]>, PullbackMetric) {
             let p_s = shift_positions(&pos, dir, step);
             let s_s = SystemView::new(&p_s, Some(&sp), CellSpec::Free, None).unwrap();
-            let m_s = PullbackMetric::from_descriptor(desc, &s_s, weights.view(), &constraints, lam)
-                .unwrap();
+            let m_s =
+                PullbackMetric::from_descriptor(desc, &s_s, weights.view(), &constraints, lam)
+                    .unwrap();
             (p_s, m_s)
         };
 
@@ -650,15 +653,15 @@ fn soap_and_ace_riemannian_hvp_self_adjoint_and_koszul_christoffel() {
         for (col_idx, w_h) in metric.z_basis().iter().enumerate() {
             let (_, m_pw) = metric_at(w_h, h);
             let (_, m_mw) = metric_at(w_h, -h);
-            let du_vw =
-                (m_pu.metric_inner(&v_h, w_h).unwrap() - m_mu.metric_inner(&v_h, w_h).unwrap())
-                    / (2.0 * h);
-            let dv_uw =
-                (m_pv.metric_inner(&u_h, w_h).unwrap() - m_mv.metric_inner(&u_h, w_h).unwrap())
-                    / (2.0 * h);
-            let dw_uv =
-                (m_pw.metric_inner(&u_h, &v_h).unwrap() - m_mw.metric_inner(&u_h, &v_h).unwrap())
-                    / (2.0 * h);
+            let du_vw = (m_pu.metric_inner(&v_h, w_h).unwrap()
+                - m_mu.metric_inner(&v_h, w_h).unwrap())
+                / (2.0 * h);
+            let dv_uw = (m_pv.metric_inner(&u_h, w_h).unwrap()
+                - m_mv.metric_inner(&u_h, w_h).unwrap())
+                / (2.0 * h);
+            let dw_uv = (m_pw.metric_inner(&u_h, &v_h).unwrap()
+                - m_mw.metric_inner(&u_h, &v_h).unwrap())
+                / (2.0 * h);
             let lhs = 2.0 * metric.metric_inner(&gamma_uv, w_h).unwrap();
             let rhs = du_vw + dv_uw - dw_uv;
             let err = (lhs - rhs).abs();
@@ -883,9 +886,7 @@ fn analytical_sphere_s2_exact_gauss_curvatures_and_real_chart_ricci_scalar() {
                 "S^2(R={radius}, theta={theta}) scalar S mismatch: got {}, exact {s_sphere}",
                 scal_lim.scalar_curvature
             );
-            assert!(
-                (scal_lim.mean_sectional_curvature - k_sphere).abs() < 1e-11 * k_sphere
-            );
+            assert!((scal_lim.mean_sectional_curvature - k_sphere).abs() < 1e-11 * k_sphere);
             assert!(
                 (scal_lim.mean_curvature_norm - h_sphere).abs() < 1e-11 * h_sphere,
                 "S^2(R={radius}, theta={theta}) ||H|| mismatch: got {}, exact {h_sphere}",
@@ -932,8 +933,7 @@ fn analytical_sphere_s2_exact_gauss_curvatures_and_real_chart_ricci_scalar() {
                 2.0 * k_exact
             );
             assert!(
-                (scal_reg.mean_sectional_curvature - k_exact).abs()
-                    < 1e-13 * (1.0 + k_exact.abs())
+                (scal_reg.mean_sectional_curvature - k_exact).abs() < 1e-13 * (1.0 + k_exact.abs())
             );
             let gauss_check = scal_reg.mean_curvature_norm.powi(2) - scal_reg.frobenius_ii_sq;
             assert!(
@@ -981,7 +981,8 @@ fn analytical_sphere_s2_exact_gauss_curvatures_and_real_chart_ricci_scalar() {
     let u_rot = rotate_flat(&rot, &u0);
     let sys_rot = SystemView::new(&pos_rot, Some(&sp), CellSpec::Free, None).unwrap();
 
-    let charts: [(&str, &dyn Descriptor); 2] = [("soap_weighted", &soap), ("morse_weighted", &morse)];
+    let charts: [(&str, &dyn Descriptor); 2] =
+        [("soap_weighted", &soap), ("morse_weighted", &morse)];
     for (label, desc) in charts {
         let d = desc.dim_for_system(&sys).unwrap();
         let weights = Array1::from_shape_fn(d, |r| 1.0 + 0.2 * ((r % 4) as f64));
@@ -1073,7 +1074,10 @@ fn curvature_adaptive_retraction_and_riemannian_newton_cg_on_real_descriptor_cha
         let plain_small = metric
             .geodesic_retraction(desc, &sys_star, &v_small)
             .unwrap();
-        assert_eq!(adap_small.step_scale, 1.0, "{label}: small step should not clip");
+        assert_eq!(
+            adap_small.step_scale, 1.0,
+            "{label}: small step should not clip"
+        );
         assert!(!adap_small.clipped_by_curvature);
         for (&a, &b) in adap_small
             .retraction
@@ -1184,9 +1188,21 @@ fn curvature_adaptive_retraction_and_riemannian_newton_cg_on_real_descriptor_cha
 
     // Zero-COM starting perturbation (~0.06 Angstrom).
     let mut x = [
-        [pos_star[0][0] + 0.03, pos_star[0][1] - 0.02, pos_star[0][2] + 0.015],
-        [pos_star[1][0] - 0.02, pos_star[1][1] + 0.035, pos_star[1][2] - 0.025],
-        [pos_star[2][0] - 0.01, pos_star[2][1] - 0.015, pos_star[2][2] + 0.01],
+        [
+            pos_star[0][0] + 0.03,
+            pos_star[0][1] - 0.02,
+            pos_star[0][2] + 0.015,
+        ],
+        [
+            pos_star[1][0] - 0.02,
+            pos_star[1][1] + 0.035,
+            pos_star[1][2] - 0.025,
+        ],
+        [
+            pos_star[2][0] - 0.01,
+            pos_star[2][1] - 0.015,
+            pos_star[2][2] + 0.01,
+        ],
     ];
     let w_morse = Array1::ones(3);
     let mut final_gnorm = f64::INFINITY;
@@ -1233,9 +1249,7 @@ fn curvature_adaptive_retraction_and_riemannian_newton_cg_on_real_descriptor_cha
             .unwrap();
 
     // 3a. Iter-0 negative curvature: strictly negative definite Euclidean Hessian H_E = -6 I.
-    let g_neg0 = [
-        8e-4, -6e-4, 4e-4, -5e-4, 9e-4, -3e-4, -3e-4, -3e-4, -1e-4,
-    ];
+    let g_neg0 = [8e-4, -6e-4, 4e-4, -5e-4, 9e-4, -3e-4, -3e-4, -3e-4, -1e-4];
     let res_neg0 = m_soap
         .riemannian_newton_cg(&soap, &sys_star, &g_neg0, |p| {
             Ok(p.iter().map(|&x| -6.0 * x).collect())
@@ -1247,7 +1261,11 @@ fn curvature_adaptive_retraction_and_riemannian_newton_cg_on_real_descriptor_cha
         .negative_curvature_direction
         .as_ref()
         .expect("iter-0 negative curvature must expose direction");
-    for (&d_i, &g_i) in res_neg0.direction.iter().zip(res_neg0.riemannian_grad.iter()) {
+    for (&d_i, &g_i) in res_neg0
+        .direction
+        .iter()
+        .zip(res_neg0.riemannian_grad.iter())
+    {
         assert!((d_i + g_i).abs() < 1e-13);
     }
     let euclid_hp0: Vec<f64> = nc0.iter().map(|&x| -6.0 * x).collect();

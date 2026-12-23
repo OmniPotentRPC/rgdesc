@@ -14,8 +14,8 @@ use crate::neighbors::build_neighbor_list;
 use crate::schema::{Aggregation, DescriptorSchema, Normalization};
 use crate::soap::{aggregate_values, apply_norm_and_chain_jacobian, apply_norm_inplace};
 use crate::spherical::{
-    lm_index, n_lm, real_spherical_harmonics_and_grad, real_spherical_harmonics_and_grad_jet,
-    CutoffSmoothing, RadialBasis, RadialBasisKind,
+    CutoffSmoothing, RadialBasis, RadialBasisKind, lm_index, n_lm,
+    real_spherical_harmonics_and_grad, real_spherical_harmonics_and_grad_jet,
 };
 use crate::system::SystemView;
 use crate::traits::Descriptor;
@@ -99,10 +99,14 @@ impl AceDescriptor {
 
     pub fn new(mut config: AceConfig) -> Result<Self, DescError> {
         if !config.cutoff.is_finite() || config.cutoff <= 0.0 {
-            return Err(DescError::InvalidConfig("ACE cutoff must be positive".into()));
+            return Err(DescError::InvalidConfig(
+                "ACE cutoff must be positive".into(),
+            ));
         }
         if config.max_radial == 0 {
-            return Err(DescError::InvalidConfig("ACE max_radial must be >= 1".into()));
+            return Err(DescError::InvalidConfig(
+                "ACE max_radial must be >= 1".into(),
+            ));
         }
         config.species_vocab.sort_unstable();
         config.species_vocab.dedup();
@@ -126,9 +130,16 @@ impl AceDescriptor {
                 for m2 in -(l2 as isize)..=(l2 as isize) {
                     let m3 = m1 + m2;
                     if m3.abs() <= l3 as isize {
-                        let c = cg(l1 as i32, m1 as i32, l2 as i32, m2 as i32, l3 as i32, m3 as i32);
+                        let c = cg(
+                            l1 as i32, m1 as i32, l2 as i32, m2 as i32, l3 as i32, m3 as i32,
+                        );
                         if c.abs() > cg_zero_tol {
-                            entries.push(CgEntry { m1, m2, m3, coeff: c });
+                            entries.push(CgEntry {
+                                m1,
+                                m2,
+                                m3,
+                                coeff: c,
+                            });
                         }
                     }
                 }
@@ -232,7 +243,10 @@ impl AceDescriptor {
             let end = nl.offsets[i + 1];
             for p_idx in start..end {
                 let p = nl.pairs[p_idx];
-                let (fc, dfc) = self.config.smoothing.eval_and_deriv(p.dist, self.config.cutoff);
+                let (fc, dfc) = self
+                    .config
+                    .smoothing
+                    .eval_and_deriv(p.dist, self.config.cutoff);
                 if fc == 0.0 && dfc == 0.0 {
                     continue;
                 }
@@ -661,13 +675,7 @@ fn real_to_complex_l(c_real: &[f64], l: usize) -> Vec<(f64, f64)> {
 
 /// Accumulate partial derivatives `(d/d(C_re), d/d(C_im))` of `C_{l, m}` into `adj_real`.
 #[inline]
-fn accum_complex_adjoint_to_real(
-    l: usize,
-    m: isize,
-    d_re: f64,
-    d_im: f64,
-    adj_real: &mut [f64],
-) {
+fn accum_complex_adjoint_to_real(l: usize, m: isize, d_re: f64, d_im: f64, adj_real: &mut [f64]) {
     if m == 0 {
         adj_real[lm_index(l, 0)] += d_re;
     } else if m > 0 {
@@ -720,9 +728,7 @@ fn wigner_3j(l1: i32, l2: i32, l3: i32, m1: i32, m2: i32, m3: i32) -> f64 {
             sum += sgn / denom;
         }
     }
-    let pref = (fact(l1 + l2 - l3)
-        * fact(l1 - l2 + l3)
-        * fact(-l1 + l2 + l3)
+    let pref = (fact(l1 + l2 - l3) * fact(l1 - l2 + l3) * fact(-l1 + l2 + l3)
         / fact(l1 + l2 + l3 + 1)
         * fact(l1 - m1)
         * fact(l1 + m1)
@@ -818,7 +824,8 @@ impl Descriptor for AceDescriptor {
                 for i in 0..n {
                     let row_off = i * self.d_atom;
                     let raw: Vec<f64> = per_atom.row(i).to_vec();
-                    let mut sub_jac = jac_out.slice_mut(ndarray::s![row_off..row_off + self.d_atom, ..]);
+                    let mut sub_jac =
+                        jac_out.slice_mut(ndarray::s![row_off..row_off + self.d_atom, ..]);
                     sub_jac.assign(&jacs[i]);
                     apply_norm_and_chain_jacobian(
                         &raw,
@@ -1008,13 +1015,7 @@ impl Descriptor for AceDescriptor {
                 self.basis
                     .eval_deriv_and_second(p.dist, &mut g, &mut dg, &mut d2g);
                 real_spherical_harmonics_and_grad_jet(
-                    p.vec,
-                    dv_v,
-                    l_max,
-                    &mut ylm,
-                    &mut dylm,
-                    &mut dy_v,
-                    &mut ddy_v,
+                    p.vec, dv_v, l_max, &mut ylm, &mut dylm, &mut dy_v, &mut ddy_v,
                 );
 
                 let sp_j = atom_sp[p.j];
@@ -1274,13 +1275,7 @@ impl Descriptor for AceDescriptor {
                 self.basis
                     .eval_deriv_and_second(p.dist, &mut g, &mut dg, &mut d2g);
                 real_spherical_harmonics_and_grad_jet(
-                    p.vec,
-                    dv_v,
-                    l_max,
-                    &mut ylm,
-                    &mut dylm,
-                    &mut dy_v,
-                    &mut ddy_v,
+                    p.vec, dv_v, l_max, &mut ylm, &mut dylm, &mut dy_v, &mut ddy_v,
                 );
 
                 let sp_j = atom_sp[p.j];
@@ -1656,8 +1651,12 @@ mod tests {
                 let mut pm = pos;
                 pp[a][ax] += h;
                 pm[a][ax] -= h;
-                let vp = ace.compute(&SystemView::new(&pp, None, CellSpec::Free, None).unwrap()).unwrap();
-                let vm = ace.compute(&SystemView::new(&pm, None, CellSpec::Free, None).unwrap()).unwrap();
+                let vp = ace
+                    .compute(&SystemView::new(&pp, None, CellSpec::Free, None).unwrap())
+                    .unwrap();
+                let vm = ace
+                    .compute(&SystemView::new(&pm, None, CellSpec::Free, None).unwrap())
+                    .unwrap();
                 for r in 0..v0.len() {
                     let fd = (vp[r] - vm[r]) / (2.0 * h);
                     let err = (jac[[r, 3 * a + ax]] - fd).abs();
@@ -1717,9 +1716,18 @@ mod tests {
         let sys0 = SystemView::new(pos, species, CellSpec::Free, None).unwrap();
         let (v0, j0) = ace.compute_with_jacobian(&sys0).unwrap();
         let rotations = [
-            ("15deg_z", axis_angle_rotation([0.0, 0.0, 1.0], 15.0_f64.to_radians())),
-            ("45deg_z", axis_angle_rotation([0.0, 0.0, 1.0], 45.0_f64.to_radians())),
-            ("90deg_y", axis_angle_rotation([0.0, 1.0, 0.0], 90.0_f64.to_radians())),
+            (
+                "15deg_z",
+                axis_angle_rotation([0.0, 0.0, 1.0], 15.0_f64.to_radians()),
+            ),
+            (
+                "45deg_z",
+                axis_angle_rotation([0.0, 0.0, 1.0], 45.0_f64.to_radians()),
+            ),
+            (
+                "90deg_y",
+                axis_angle_rotation([0.0, 1.0, 0.0], 90.0_f64.to_radians()),
+            ),
             ("arb_3d", axis_angle_rotation([0.37, -0.81, 0.45], 1.234)),
         ];
         for (rname, rot) in rotations {
@@ -1837,12 +1845,14 @@ mod tests {
         assert_eq!(u.len(), n_dof);
         assert_eq!(v.len(), n_dof);
 
-        let w: Vec<f64> = (0..d)
-            .map(|k| ((k as f64) * 0.43 + 0.17).sin())
-            .collect();
+        let w: Vec<f64> = (0..d).map(|k| ((k as f64) * 0.43 + 0.17).sin()).collect();
 
-        let d2_uv = ace.compute_directional_second_derivative(&sys, u, v).unwrap();
-        let d2_vu = ace.compute_directional_second_derivative(&sys, v, u).unwrap();
+        let d2_uv = ace
+            .compute_directional_second_derivative(&sys, u, v)
+            .unwrap();
+        let d2_vu = ace
+            .compute_directional_second_derivative(&sys, v, u)
+            .unwrap();
         let hwv = ace.compute_weighted_hessian_vec(&sys, &w, v).unwrap();
 
         // 1. Exact bilinear symmetry: D^2 B[u, v] == D^2 B[v, u].
@@ -2111,11 +2121,15 @@ mod tests {
         assert!(h_froz.is_empty());
 
         let pol_sys = SystemView::new(&polar_pos, None, CellSpec::Free, None).unwrap();
-        assert!(ace_pol
-            .compute_directional_second_derivative(&pol_sys, &[0.0; 3], &v_pol)
-            .is_err());
-        assert!(ace_pol
-            .compute_weighted_hessian_vec(&pol_sys, &[0.0; 1], &v_pol)
-            .is_err());
+        assert!(
+            ace_pol
+                .compute_directional_second_derivative(&pol_sys, &[0.0; 3], &v_pol)
+                .is_err()
+        );
+        assert!(
+            ace_pol
+                .compute_weighted_hessian_vec(&pol_sys, &[0.0; 1], &v_pol)
+                .is_err()
+        );
     }
 }

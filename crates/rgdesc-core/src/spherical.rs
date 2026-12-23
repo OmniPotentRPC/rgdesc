@@ -571,8 +571,8 @@ impl RadialBasis {
                 let sigma = ((n as f64).sqrt().max(1.0)) * cutoff / (max_radial as f64);
                 let alpha = 0.5 / (sigma * sigma);
                 let log_gamma = libm::lgamma(n as f64 + 1.5);
-                let norm = (2.0 / log_gamma.exp()).sqrt()
-                    * (2.0 * alpha).powf((2 * n + 3) as f64 / 4.0);
+                let norm =
+                    (2.0 / log_gamma.exp()).sqrt() * (2.0 * alpha).powf((2 * n + 3) as f64 / 4.0);
                 gto_alpha.push(alpha);
                 gto_norm.push(norm);
             }
@@ -649,7 +649,8 @@ impl RadialBasis {
                 // Wait: normalized 3D Gaussian is (2 pi sigma^2)^(-3/2), and
                 // expansion over solid angle yields 4 pi * i_l(r r' / sigma^2).
                 let inv_2s2 = 0.5 / (self.gaussian_width * self.gaussian_width);
-                let pref = 4.0 * PI / (2.0 * PI * self.gaussian_width * self.gaussian_width).powf(1.5);
+                let pref =
+                    4.0 * PI / (2.0 * PI * self.gaussian_width * self.gaussian_width).powf(1.5);
                 let nq = self.gl_nodes.len();
                 for n in 0..self.max_radial {
                     let mut acc = 0.0;
@@ -714,7 +715,12 @@ impl RadialBasis {
                         continue;
                     }
                     let x = r * rq * inv_s2;
-                    scaled_mod_spherical_bessel_and_deriv(x, self.max_angular, &mut il_scaled, &mut dil_scaled);
+                    scaled_mod_spherical_bessel_and_deriv(
+                        x,
+                        self.max_angular,
+                        &mut il_scaled,
+                        &mut dil_scaled,
+                    );
 
                     // d/dr [ exp(-(r-rq)^2 / (2 s^2)) * (e^{-x} i_l(x)) ]
                     //   = exp(-(r-rq)^2/(2 s^2)) * [ -(r-rq)/s^2 * e^{-x} i_l(x) + (rq/s^2) * d/dx(e^{-x} i_l(x)) ]
@@ -793,13 +799,7 @@ impl RadialBasis {
 
     /// Evaluate radial weights `g`, first radial derivatives `dg`, and exact
     /// second radial derivatives `d2g` (all indexed `[n * (l_max + 1) + l]`) at `r > 0`.
-    pub fn eval_deriv_and_second(
-        &self,
-        r: f64,
-        g: &mut [f64],
-        dg: &mut [f64],
-        d2g: &mut [f64],
-    ) {
+    pub fn eval_deriv_and_second(&self, r: f64, g: &mut [f64], dg: &mut [f64], d2g: &mut [f64]) {
         let nl = self.max_angular + 1;
         debug_assert_eq!(g.len(), self.max_radial * nl);
         debug_assert_eq!(dg.len(), self.max_radial * nl);
@@ -1019,12 +1019,7 @@ pub fn scaled_mod_spherical_bessel_deriv_and_second(
 /// for `0 <= l <= l_max` and `x >= 0`.
 ///
 /// Uses Taylor series for small `x` and stable Miller downward recurrence for larger `x`.
-pub fn scaled_mod_spherical_bessel_and_deriv(
-    x: f64,
-    l_max: usize,
-    f: &mut [f64],
-    df: &mut [f64],
-) {
+pub fn scaled_mod_spherical_bessel_and_deriv(x: f64, l_max: usize, f: &mut [f64], df: &mut [f64]) {
     let nl = l_max + 1;
     debug_assert_eq!(f.len(), nl);
     debug_assert_eq!(df.len(), nl);

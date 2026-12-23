@@ -203,9 +203,24 @@ fn chiral_triple_grad_jet(
     let f_abc = f_ab.mul(pc.f);
 
     let r_fac = f_abc.mul(r_asym).scale(inv_n);
-    let dr_dra = pa.df.mul(f_bc).mul(r_asym).add(f_abc.mul(da_dra)).scale(inv_n);
-    let dr_drb = pb.df.mul(f_ca).mul(r_asym).add(f_abc.mul(da_drb)).scale(inv_n);
-    let dr_drc = pc.df.mul(f_ab).mul(r_asym).add(f_abc.mul(da_drc)).scale(inv_n);
+    let dr_dra = pa
+        .df
+        .mul(f_bc)
+        .mul(r_asym)
+        .add(f_abc.mul(da_dra))
+        .scale(inv_n);
+    let dr_drb = pb
+        .df
+        .mul(f_ca)
+        .mul(r_asym)
+        .add(f_abc.mul(da_drb))
+        .scale(inv_n);
+    let dr_drc = pc
+        .df
+        .mul(f_ab)
+        .mul(r_asym)
+        .add(f_abc.mul(da_drc))
+        .scale(inv_n);
 
     let u_bc = dual_cross(pb.u, pc.u);
     let u_ca = dual_cross(pc.u, pa.u);
@@ -881,8 +896,7 @@ impl Descriptor for MorsePairDescriptor {
                 if wi != 0.0 && (atom_to_mov[i].is_some() || atom_to_mov[j].is_some()) {
                     let dv = mic_displacement(&sys.cell, sys.positions[i], sys.positions[j])?;
                     let r = blue_norm2(&dv).max(r_min);
-                    let ex =
-                        (-self.config.alpha * (r - self.config.r_eq) / self.config.r_eq).exp();
+                    let ex = (-self.config.alpha * (r - self.config.r_eq) / self.config.r_eq).exp();
                     let r2 = r * r;
                     let dq_dr = -a_over_re * ex - self.config.beta * self.config.r_eq / r2;
                     let d2q_dr2 =
@@ -946,7 +960,9 @@ impl PairAngularChiralDescriptor {
             return Err(DescError::InvalidConfig("cutoff must be positive".into()));
         }
         if config.n_radial_bins == 0 {
-            return Err(DescError::InvalidConfig("n_radial_bins must be >= 1".into()));
+            return Err(DescError::InvalidConfig(
+                "n_radial_bins must be >= 1".into(),
+            ));
         }
         let dim = config.n_radial_bins + config.n_angular_bins + usize::from(config.include_chiral);
         let params_json = serde_json::to_string(&config).unwrap_or_default();
@@ -959,7 +975,11 @@ impl PairAngularChiralDescriptor {
             species_vocab: Vec::new(),
             params_json,
         };
-        Ok(Self { config, schema, dim })
+        Ok(Self {
+            config,
+            schema,
+            dim,
+        })
     }
 }
 
@@ -993,7 +1013,10 @@ impl Descriptor for PairAngularChiralDescriptor {
 
         // 1. Smooth Gaussian radial pair histogram
         for p in &nl.pairs {
-            let (fc, _) = self.config.smoothing.eval_and_deriv(p.dist, self.config.cutoff);
+            let (fc, _) = self
+                .config
+                .smoothing
+                .eval_and_deriv(p.dist, self.config.cutoff);
             for b in 0..nr {
                 let center = (b as f64 + 0.5) * dr;
                 let diff = p.dist - center;
@@ -1010,16 +1033,20 @@ impl Descriptor for PairAngularChiralDescriptor {
                 let nbrs = nl.neighbors_of(i);
                 for a in 0..nbrs.len() {
                     let pa = nbrs[a];
-                    let (fa, _) = self.config.smoothing.eval_and_deriv(pa.dist, self.config.cutoff);
+                    let (fa, _) = self
+                        .config
+                        .smoothing
+                        .eval_and_deriv(pa.dist, self.config.cutoff);
                     for b in (a + 1)..nbrs.len() {
                         let pb = nbrs[b];
-                        let (fb, _) =
-                            self.config.smoothing.eval_and_deriv(pb.dist, self.config.cutoff);
+                        let (fb, _) = self
+                            .config
+                            .smoothing
+                            .eval_and_deriv(pb.dist, self.config.cutoff);
                         let w = inv_n * fa * fb;
-                        let cos_th = (pa.vec[0] * pb.vec[0]
-                            + pa.vec[1] * pb.vec[1]
-                            + pa.vec[2] * pb.vec[2])
-                            / (pa.dist * pb.dist);
+                        let cos_th =
+                            (pa.vec[0] * pb.vec[0] + pa.vec[1] * pb.vec[1] + pa.vec[2] * pb.vec[2])
+                                / (pa.dist * pb.dist);
                         for k in 0..na {
                             let c = -1.0 + (k as f64 + 0.5) * da;
                             let diff = cos_th - c;
@@ -1038,26 +1065,33 @@ impl Descriptor for PairAngularChiralDescriptor {
                 let m = nbrs.len().min(8);
                 for a in 0..m {
                     let pa = nbrs[a];
-                    let (fa, _) = self.config.smoothing.eval_and_deriv(pa.dist, self.config.cutoff);
+                    let (fa, _) = self
+                        .config
+                        .smoothing
+                        .eval_and_deriv(pa.dist, self.config.cutoff);
                     for b in (a + 1)..m {
                         let pb = nbrs[b];
-                        let (fb, _) =
-                            self.config.smoothing.eval_and_deriv(pb.dist, self.config.cutoff);
+                        let (fb, _) = self
+                            .config
+                            .smoothing
+                            .eval_and_deriv(pb.dist, self.config.cutoff);
                         for c in (b + 1)..m {
                             let pc = nbrs[c];
-                            let (fc, _) =
-                                self.config.smoothing.eval_and_deriv(pc.dist, self.config.cutoff);
+                            let (fc, _) = self
+                                .config
+                                .smoothing
+                                .eval_and_deriv(pc.dist, self.config.cutoff);
                             // Scalar triple product weighted by ordered distance difference
                             let cr = [
                                 pa.vec[1] * pb.vec[2] - pa.vec[2] * pb.vec[1],
                                 pa.vec[2] * pb.vec[0] - pa.vec[0] * pb.vec[2],
                                 pa.vec[0] * pb.vec[1] - pa.vec[1] * pb.vec[0],
                             ];
-                            let det =
-                                cr[0] * pc.vec[0] + cr[1] * pc.vec[1] + cr[2] * pc.vec[2];
-                            let r_asym = (pa.dist - pb.dist) * (pb.dist - pc.dist) * (pc.dist - pa.dist);
-                            chiral += inv_n * fa * fb * fc * det * r_asym
-                                / (pa.dist * pb.dist * pc.dist);
+                            let det = cr[0] * pc.vec[0] + cr[1] * pc.vec[1] + cr[2] * pc.vec[2];
+                            let r_asym =
+                                (pa.dist - pb.dist) * (pb.dist - pc.dist) * (pc.dist - pa.dist);
+                            chiral +=
+                                inv_n * fa * fb * fc * det * r_asym / (pa.dist * pb.dist * pc.dist);
                         }
                     }
                 }
@@ -1103,7 +1137,10 @@ impl Descriptor for PairAngularChiralDescriptor {
         let dr = self.config.cutoff / (nr as f64);
         let inv_2sig2 = 0.5 / (dr * dr);
         for p in &nl.pairs {
-            let (fc, dfc) = self.config.smoothing.eval_and_deriv(p.dist, self.config.cutoff);
+            let (fc, dfc) = self
+                .config
+                .smoothing
+                .eval_and_deriv(p.dist, self.config.cutoff);
             let mi = atom_to_mov[p.i];
             let mj = atom_to_mov[p.j];
             if mi.is_none() && mj.is_none() {
@@ -1139,7 +1176,10 @@ impl Descriptor for PairAngularChiralDescriptor {
                 for a in 0..nbrs.len() {
                     let pa = nbrs[a];
                     let ma = atom_to_mov[pa.j];
-                    let (fa, dfa) = self.config.smoothing.eval_and_deriv(pa.dist, self.config.cutoff);
+                    let (fa, dfa) = self
+                        .config
+                        .smoothing
+                        .eval_and_deriv(pa.dist, self.config.cutoff);
                     let inv_ra = 1.0 / pa.dist;
                     let ua = [pa.vec[0] * inv_ra, pa.vec[1] * inv_ra, pa.vec[2] * inv_ra];
                     for b in (a + 1)..nbrs.len() {
@@ -1148,8 +1188,10 @@ impl Descriptor for PairAngularChiralDescriptor {
                         if mi.is_none() && ma.is_none() && mb.is_none() {
                             continue;
                         }
-                        let (fb, dfb) =
-                            self.config.smoothing.eval_and_deriv(pb.dist, self.config.cutoff);
+                        let (fb, dfb) = self
+                            .config
+                            .smoothing
+                            .eval_and_deriv(pb.dist, self.config.cutoff);
                         let inv_rb = 1.0 / pb.dist;
                         let ub = [pb.vec[0] * inv_rb, pb.vec[1] * inv_rb, pb.vec[2] * inv_rb];
                         let cos_th = ua[0] * ub[0] + ua[1] * ub[1] + ua[2] * ub[2];
@@ -1169,8 +1211,10 @@ impl Descriptor for PairAngularChiralDescriptor {
                             let ex = (-inv_2siga2 * diff * diff).exp();
                             let dex_dcos = -2.0 * inv_2siga2 * diff * ex;
                             for ax in 0..3 {
-                                let ga = inv_n * (dfa * ua[ax] * fb * ex + fa * fb * dex_dcos * dcos_dva[ax]);
-                                let gb = inv_n * (fa * dfb * ub[ax] * ex + fa * fb * dex_dcos * dcos_dvb[ax]);
+                                let ga = inv_n
+                                    * (dfa * ua[ax] * fb * ex + fa * fb * dex_dcos * dcos_dva[ax]);
+                                let gb = inv_n
+                                    * (fa * dfb * ub[ax] * ex + fa * fb * dex_dcos * dcos_dvb[ax]);
                                 if let Some(sa) = ma {
                                     jac_out[[nr + k, 3 * sa + ax]] += ga;
                                 }
@@ -1344,7 +1388,13 @@ impl Descriptor for PairAngularChiralDescriptor {
                             v_atom[p.j][1] - v_atom[i][1],
                             v_atom[p.j][2] - v_atom[i][2],
                         ];
-                        PairJet::new(p.vec, p.dist, dv_v, self.config.smoothing, self.config.cutoff)
+                        PairJet::new(
+                            p.vec,
+                            p.dist,
+                            dv_v,
+                            self.config.smoothing,
+                            self.config.cutoff,
+                        )
                     })
                     .collect();
 
@@ -1563,7 +1613,13 @@ impl Descriptor for PairAngularChiralDescriptor {
                             v_atom[p.j][1] - v_atom[i][1],
                             v_atom[p.j][2] - v_atom[i][2],
                         ];
-                        PairJet::new(p.vec, p.dist, dv_v, self.config.smoothing, self.config.cutoff)
+                        PairJet::new(
+                            p.vec,
+                            p.dist,
+                            dv_v,
+                            self.config.smoothing,
+                            self.config.cutoff,
+                        )
                     })
                     .collect();
 
@@ -1674,7 +1730,12 @@ mod tests {
 
     #[test]
     fn invdist_and_morse_fd_jacobians() {
-        let pos = [[0.0, 0.0, 0.0], [1.4, 0.2, -0.1], [0.5, 1.6, 0.7], [-1.1, 0.8, 0.9]];
+        let pos = [
+            [0.0, 0.0, 0.0],
+            [1.4, 0.2, -0.1],
+            [0.5, 1.6, 0.7],
+            [-1.1, 0.8, 0.9],
+        ];
         let mask = [true, true, true, false];
         let sys = SystemView::new(&pos, None, CellSpec::Free, Some(&mask)).unwrap();
 
@@ -1688,8 +1749,12 @@ mod tests {
                 let mut pm = pos;
                 pp[m][ax] += h;
                 pm[m][ax] -= h;
-                let vp = invd.compute(&SystemView::new(&pp, None, CellSpec::Free, Some(&mask)).unwrap()).unwrap();
-                let vm = invd.compute(&SystemView::new(&pm, None, CellSpec::Free, Some(&mask)).unwrap()).unwrap();
+                let vp = invd
+                    .compute(&SystemView::new(&pp, None, CellSpec::Free, Some(&mask)).unwrap())
+                    .unwrap();
+                let vm = invd
+                    .compute(&SystemView::new(&pm, None, CellSpec::Free, Some(&mask)).unwrap())
+                    .unwrap();
                 for r in 0..v.len() {
                     let fd = (vp[r] - vm[r]) / (2.0 * h);
                     assert!((j[[r, 3 * m + ax]] - fd).abs() < 1e-7);
@@ -1705,8 +1770,12 @@ mod tests {
                 let mut pm = pos;
                 pp[m][ax] += h;
                 pm[m][ax] -= h;
-                let vp = morse.compute(&SystemView::new(&pp, None, CellSpec::Free, Some(&mask)).unwrap()).unwrap();
-                let vm = morse.compute(&SystemView::new(&pm, None, CellSpec::Free, Some(&mask)).unwrap()).unwrap();
+                let vp = morse
+                    .compute(&SystemView::new(&pp, None, CellSpec::Free, Some(&mask)).unwrap())
+                    .unwrap();
+                let vm = morse
+                    .compute(&SystemView::new(&pm, None, CellSpec::Free, Some(&mask)).unwrap())
+                    .unwrap();
                 for r in 0..vm0.len() {
                     let fd = (vp[r] - vm[r]) / (2.0 * h);
                     assert!((jm[[r, 3 * m + ax]] - fd).abs() < 1e-7);
@@ -1717,7 +1786,12 @@ mod tests {
 
     #[test]
     fn pair_angular_chiral_fd_jacobian() {
-        let pos = [[0.0, 0.0, 0.0], [1.4, 0.2, -0.1], [0.5, 1.6, 0.7], [-1.1, 0.8, 0.9]];
+        let pos = [
+            [0.0, 0.0, 0.0],
+            [1.4, 0.2, -0.1],
+            [0.5, 1.6, 0.7],
+            [-1.1, 0.8, 0.9],
+        ];
         let sys = SystemView::new(&pos, None, CellSpec::Free, None).unwrap();
         let desc = PairAngularChiralDescriptor::new(PairAngularChiralConfig {
             cutoff: 4.0,
@@ -1735,8 +1809,12 @@ mod tests {
                 let mut pm = pos;
                 pp[a][ax] += h;
                 pm[a][ax] -= h;
-                let vp = desc.compute(&SystemView::new(&pp, None, CellSpec::Free, None).unwrap()).unwrap();
-                let vm = desc.compute(&SystemView::new(&pm, None, CellSpec::Free, None).unwrap()).unwrap();
+                let vp = desc
+                    .compute(&SystemView::new(&pp, None, CellSpec::Free, None).unwrap())
+                    .unwrap();
+                let vm = desc
+                    .compute(&SystemView::new(&pm, None, CellSpec::Free, None).unwrap())
+                    .unwrap();
                 for r in 0..v.len() {
                     let fd = (vp[r] - vm[r]) / (2.0 * h);
                     assert!(
@@ -1759,15 +1837,22 @@ mod tests {
         v: &[f64],
         label: &str,
     ) {
-        assert!(desc.supports_second_order(), "{label}: supports_second_order must be true");
+        assert!(
+            desc.supports_second_order(),
+            "{label}: supports_second_order must be true"
+        );
         let sys = SystemView::new(pos, None, cell, mask).unwrap();
         let d = desc.dim_for_system(&sys).unwrap();
         let n_dof = 3 * sys.n_moving();
         assert_eq!(u.len(), n_dof);
         assert_eq!(v.len(), n_dof);
 
-        let d2_uv = desc.compute_directional_second_derivative(&sys, u, v).unwrap();
-        let d2_vu = desc.compute_directional_second_derivative(&sys, v, u).unwrap();
+        let d2_uv = desc
+            .compute_directional_second_derivative(&sys, u, v)
+            .unwrap();
+        let d2_vu = desc
+            .compute_directional_second_derivative(&sys, v, u)
+            .unwrap();
         assert_eq!(d2_uv.len(), d);
 
         // 1. Exact bilinear symmetry D^2 p[u, v] == D^2 p[v, u]
@@ -1839,24 +1924,52 @@ mod tests {
         let v9 = [-0.25, 0.39, -0.14, 0.44, -0.18, 0.33, -0.29, 0.51, 0.17];
 
         let invd_all = InverseDistanceDescriptor::new(InverseDistanceConfig::default());
-        verify_second_order(&invd_all, &pos, CellSpec::Free, Some(&mask), &u9, &v9, "invdist_free_masked");
+        verify_second_order(
+            &invd_all,
+            &pos,
+            CellSpec::Free,
+            Some(&mask),
+            &u9,
+            &v9,
+            "invdist_free_masked",
+        );
 
         let invd_mm = InverseDistanceDescriptor::new(InverseDistanceConfig {
             include_moving_frozen: false,
             ..Default::default()
         });
-        verify_second_order(&invd_mm, &pos, CellSpec::Free, Some(&mask), &u9, &v9, "invdist_mm_only");
+        verify_second_order(
+            &invd_mm,
+            &pos,
+            CellSpec::Free,
+            Some(&mask),
+            &u9,
+            &v9,
+            "invdist_mm_only",
+        );
 
         let ortho = CellSpec::Orthorhombic {
             lengths: [6.0, 6.0, 6.0],
             periodic: [true, true, true],
         };
-        let u12 = [0.31, -0.47, 0.22, -0.19, 0.53, -0.28, 0.41, 0.13, -0.37, -0.12, 0.29, 0.18];
-        let v12 = [-0.25, 0.39, -0.14, 0.44, -0.18, 0.33, -0.29, 0.51, 0.17, 0.21, -0.34, 0.09];
+        let u12 = [
+            0.31, -0.47, 0.22, -0.19, 0.53, -0.28, 0.41, 0.13, -0.37, -0.12, 0.29, 0.18,
+        ];
+        let v12 = [
+            -0.25, 0.39, -0.14, 0.44, -0.18, 0.33, -0.29, 0.51, 0.17, 0.21, -0.34, 0.09,
+        ];
         verify_second_order(&invd_all, &pos, ortho, None, &u12, &v12, "invdist_pbc");
 
         let morse = MorsePairDescriptor::new(MorsePairConfig::default()).unwrap();
-        verify_second_order(&morse, &pos, CellSpec::Free, Some(&mask), &u9, &v9, "morse_free_masked");
+        verify_second_order(
+            &morse,
+            &pos,
+            CellSpec::Free,
+            Some(&mask),
+            &u9,
+            &v9,
+            "morse_free_masked",
+        );
         verify_second_order(&morse, &pos, ortho, None, &u12, &v12, "morse_pbc");
 
         // Dimension mismatch checks
@@ -1864,12 +1977,18 @@ mod tests {
         let mut out_ok = vec![0.0; invd_all.dim_for_system(&sys).unwrap()];
         assert!(matches!(
             invd_all.directional_second_derivative(&sys, &u9[..6], &v9, &mut out_ok),
-            Err(DescError::DimensionMismatch { expected: 9, got: 6 })
+            Err(DescError::DimensionMismatch {
+                expected: 9,
+                got: 6
+            })
         ));
         let mut out_hvp = vec![0.0; 9];
         assert!(matches!(
             morse.weighted_hessian_vec(&sys, &[0.0; 2], &v9, &mut out_hvp),
-            Err(DescError::DimensionMismatch { expected: 6, got: 2 })
+            Err(DescError::DimensionMismatch {
+                expected: 6,
+                got: 2
+            })
         ));
     }
 
@@ -1881,8 +2000,12 @@ mod tests {
             [0.5, 1.6, 0.7],
             [-1.1, 0.8, 0.9],
         ];
-        let u12 = [0.31, -0.47, 0.22, -0.19, 0.53, -0.28, 0.41, 0.13, -0.37, -0.12, 0.29, 0.18];
-        let v12 = [-0.25, 0.39, -0.14, 0.44, -0.18, 0.33, -0.29, 0.51, 0.17, 0.21, -0.34, 0.09];
+        let u12 = [
+            0.31, -0.47, 0.22, -0.19, 0.53, -0.28, 0.41, 0.13, -0.37, -0.12, 0.29, 0.18,
+        ];
+        let v12 = [
+            -0.25, 0.39, -0.14, 0.44, -0.18, 0.33, -0.29, 0.51, 0.17, 0.21, -0.34, 0.09,
+        ];
 
         // cutoff = 3.2, width = 0.8 places pair (1,3) at r = 2.759 strictly inside switching window (2.4, 3.2)
         for smoothing in [
@@ -1924,6 +2047,14 @@ mod tests {
             include_chiral: true,
         })
         .unwrap();
-        verify_second_order(&desc_pbc, &pos, ortho, Some(&mask), &u9, &v9, "pac_pbc_masked");
+        verify_second_order(
+            &desc_pbc,
+            &pos,
+            ortho,
+            Some(&mask),
+            &u9,
+            &v9,
+            "pac_pbc_masked",
+        );
     }
 }

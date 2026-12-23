@@ -8,15 +8,15 @@ use pyo3::types::{PyBytes, PyDict};
 use rgdesc_conf::{
     ConfError, DescriptorFamily, ResolvedDescriptorConf, from_capnp_bytes, to_capnp_bytes,
 };
-use rgdesc_core::fast_gemm::{fast_matmul as core_fast_matmul, MatmulBackend};
+use rgdesc_core::fast_gemm::{MatmulBackend, fast_matmul as core_fast_matmul};
 use rgdesc_core::{
+    AceConfig, AceDescriptor, Aggregation, AutoScaleParams, CellSpec, CutoffSmoothing, DescError,
+    Descriptor, GramPrecision, InverseDistanceConfig, InverseDistanceDescriptor, MorsePairConfig,
+    MorsePairDescriptor, Normalization, PairAngularChiralConfig, PairAngularChiralDescriptor,
+    PullbackConfig, PullbackConstraints, PullbackMetric as CorePullbackMetric, RadialBasisKind,
+    SoapConfig, SoapDescriptor, SteinhardtConfig, SteinhardtDescriptor, SystemView,
     certified_weighted_gram as core_certified_weighted_gram, regularized_pullback,
-    select_active_atoms, AceConfig, AceDescriptor, Aggregation, AutoScaleParams, CellSpec,
-    CutoffSmoothing, DescError, Descriptor, GramPrecision, InverseDistanceConfig,
-    InverseDistanceDescriptor, MorsePairConfig, MorsePairDescriptor, Normalization,
-    PairAngularChiralConfig, PairAngularChiralDescriptor, PullbackConfig, PullbackConstraints,
-    PullbackMetric as CorePullbackMetric, RadialBasisKind, SoapConfig, SoapDescriptor,
-    SteinhardtConfig, SteinhardtDescriptor, SystemView,
+    select_active_atoms,
 };
 use std::sync::Arc;
 
@@ -120,8 +120,7 @@ fn parse_auto_scale_any(arg: Option<&Bound<'_, PyAny>>) -> PyResult<Option<AutoS
     if let Ok(flag) = obj.extract::<bool>() {
         return Ok(flag.then(AutoScaleParams::default));
     }
-    if let Ok((cutoff_factor, gaussian_factor, smoothing_factor)) =
-        obj.extract::<(f64, f64, f64)>()
+    if let Ok((cutoff_factor, gaussian_factor, smoothing_factor)) = obj.extract::<(f64, f64, f64)>()
     {
         return Ok(Some(AutoScaleParams {
             cutoff_factor,
@@ -874,8 +873,7 @@ impl PyPullbackMetric {
         };
         let n_dof = 3 * n_moving;
         let frozen_coordinates = expand_frozen_mask(frozen_mask, n_dof)?;
-        let weights_opt: Option<Vec<f64>> =
-            weights.map(|w| w.as_array().iter().copied().collect());
+        let weights_opt: Option<Vec<f64>> = weights.map(|w| w.as_array().iter().copied().collect());
         let constraints = PullbackConstraints {
             frozen_coordinates,
             rigid_group_labels: rigid_group_labels.unwrap_or_default(),
@@ -956,7 +954,11 @@ impl PyPullbackMetric {
 
     #[getter]
     fn gram_lambda(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
-        flat_square_to_py(py, self.metric.free_dim(), self.metric.gram_lambda().to_vec())
+        flat_square_to_py(
+            py,
+            self.metric.free_dim(),
+            self.metric.gram_lambda().to_vec(),
+        )
     }
 
     #[getter]
@@ -1073,7 +1075,10 @@ impl PyPullbackMetric {
             "horizontal_velocity",
             PyArray1::from_vec(py, res.horizontal_velocity),
         )?;
-        dict.set_item("retracted_positions", PyArray2::from_owned_array(py, pos_arr))?;
+        dict.set_item(
+            "retracted_positions",
+            PyArray2::from_owned_array(py, pos_arr),
+        )?;
         dict.set_item("velocity_metric_norm", res.velocity_metric_norm)?;
         dict.set_item("acceleration_metric_norm", res.acceleration_metric_norm)?;
         dict.set_item("acceleration_ratio", res.acceleration_ratio)?;
@@ -1113,13 +1118,8 @@ impl PyPullbackMetric {
         let out = py
             .allow_threads(|| {
                 let sys = self.system.as_view()?;
-                self.metric.riemannian_hvp(
-                    self.plan.as_descriptor(),
-                    &sys,
-                    &g_vec,
-                    &v_vec,
-                    &h_vec,
-                )
+                self.metric
+                    .riemannian_hvp(self.plan.as_descriptor(), &sys, &g_vec, &v_vec, &h_vec)
             })
             .map_err(desc_err_to_py)?;
         Ok(PyArray1::from_vec(py, out).unbind())
@@ -1306,7 +1306,8 @@ impl PyPullbackMetric {
         let rep = py
             .allow_threads(|| {
                 let sys = self.system.as_view()?;
-                self.metric.scalar_curvature(self.plan.as_descriptor(), &sys)
+                self.metric
+                    .scalar_curvature(self.plan.as_descriptor(), &sys)
             })
             .map_err(desc_err_to_py)?;
 

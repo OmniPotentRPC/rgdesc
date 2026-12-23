@@ -87,8 +87,8 @@ pub fn to_tensor_map(
         .map_err(|e| MetatensorError::Backend(e.to_string()))?;
     let block = TensorBlock::new(arr.into_dyn(), &samples, &[], &properties)
         .map_err(|e| MetatensorError::Backend(e.to_string()))?;
-    let keys = Labels::new(["_"], &[[0i32]])
-        .map_err(|e| MetatensorError::Backend(e.to_string()))?;
+    let keys =
+        Labels::new(["_"], &[[0i32]]).map_err(|e| MetatensorError::Backend(e.to_string()))?;
     TensorMap::new(keys, vec![block]).map_err(|e| MetatensorError::Backend(e.to_string()))
 }
 

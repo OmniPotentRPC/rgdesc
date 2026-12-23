@@ -271,7 +271,14 @@ fn leaf_gemm(a: ArrayView2<'_, f64>, b: ArrayView2<'_, f64>) -> Array2<f64> {
         let fa = Mat::from_fn(m, k, |i, j| a[[i, j]]);
         let fb = Mat::from_fn(k, n, |i, j| b[[i, j]]);
         let mut fc = Mat::<f64>::zeros(m, n);
-        faer::linalg::matmul::matmul(fc.as_mut(), Accum::Replace, fa.as_ref(), fb.as_ref(), 1.0, Par::Seq);
+        faer::linalg::matmul::matmul(
+            fc.as_mut(),
+            Accum::Replace,
+            fa.as_ref(),
+            fb.as_ref(),
+            1.0,
+            Par::Seq,
+        );
         Array2::from_shape_fn((m, n), |(i, j)| fc[(i, j)])
     }
     #[cfg(not(feature = "faer"))]

@@ -9,13 +9,13 @@ use crate::soap::{
     pullback_norm_jet,
 };
 use crate::spherical::{
-    lm_index, n_lm, real_spherical_harmonics_and_grad, real_spherical_harmonics_and_grad_jet,
-    CutoffSmoothing,
+    CutoffSmoothing, lm_index, n_lm, real_spherical_harmonics_and_grad,
+    real_spherical_harmonics_and_grad_jet,
 };
 use crate::system::SystemView;
 use crate::traits::Descriptor;
 use ndarray::{Array2, ArrayViewMut2};
-use rgsafemath_core::{unit_roundoff, Sum2};
+use rgsafemath_core::{Sum2, unit_roundoff};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
@@ -185,7 +185,9 @@ impl SteinhardtDescriptor {
             return Err(DescError::InvalidConfig("cutoff must be positive".into()));
         }
         if config.l_values.is_empty() {
-            return Err(DescError::InvalidConfig("l_values must be non-empty".into()));
+            return Err(DescError::InvalidConfig(
+                "l_values must be non-empty".into(),
+            ));
         }
         let l_max = *config.l_values.iter().max().unwrap();
         let params_json = serde_json::to_string(&config).unwrap_or_default();
@@ -248,7 +250,10 @@ impl SteinhardtDescriptor {
             let end = nl.offsets[i + 1];
             for p_idx in start..end {
                 let p = nl.pairs[p_idx];
-                let (w, dw_dr) = self.config.smoothing.eval_and_deriv(p.dist, self.config.cutoff);
+                let (w, dw_dr) = self
+                    .config
+                    .smoothing
+                    .eval_and_deriv(p.dist, self.config.cutoff);
                 if w == 0.0 && dw_dr == 0.0 {
                     continue;
                 }
@@ -384,8 +389,9 @@ impl SteinhardtDescriptor {
                         for ax in 0..3 {
                             let mut dq_vec = vec![0.0; nlm];
                             for lm in 0..nlm {
-                                dq_vec[lm] =
-                                    inv_w * (dw[ax] * (pair_ylm[p_idx][lm] - q_lm[k][lm]) + w * pair_dylm[p_idx][lm][ax]);
+                                dq_vec[lm] = inv_w
+                                    * (dw[ax] * (pair_ylm[p_idx][lm] - q_lm[k][lm])
+                                        + w * pair_dylm[p_idx][lm][ax]);
                             }
                             if let Some(sj) = mj {
                                 let mut unit = [0.0; 3];
@@ -737,13 +743,7 @@ impl Descriptor for SteinhardtDescriptor {
                 wuv_acc.add(wuv);
 
                 real_spherical_harmonics_and_grad_jet(
-                    p.vec,
-                    dv,
-                    self.l_max,
-                    &mut ylm,
-                    &mut dylm,
-                    &mut dy_v,
-                    &mut ddy_v,
+                    p.vec, dv, self.l_max, &mut ylm, &mut dylm, &mut dy_v, &mut ddy_v,
                 );
 
                 for lm in 0..nlm {
@@ -1104,13 +1104,7 @@ impl Descriptor for SteinhardtDescriptor {
                 wi_acc.add_dual(w_j);
 
                 real_spherical_harmonics_and_grad_jet(
-                    p.vec,
-                    dv,
-                    self.l_max,
-                    &mut ylm,
-                    &mut dylm,
-                    &mut dy_v,
-                    &mut ddy_v,
+                    p.vec, dv, self.l_max, &mut ylm, &mut dylm, &mut dy_v, &mut ddy_v,
                 );
                 let mut py = vec![Dual::default(); nlm];
                 let mut pgy = vec![[Dual::default(); 3]; nlm];
@@ -1429,7 +1423,10 @@ impl Descriptor for SteinhardtDescriptor {
 
 /// Errington-Debenedetti tetrahedral order parameter \(q_i = 1 - \frac{3}{8}\sum_{j<k}(\cos\psi_{ijk}+\frac{1}{3})^2\)
 /// computed over the 4 nearest neighbours of each atom (returns `NaN` for atoms with fewer than 4 neighbours within `cutoff`).
-pub fn tetrahedral_order_parameter(sys: &SystemView<'_>, cutoff: f64) -> Result<Vec<f64>, DescError> {
+pub fn tetrahedral_order_parameter(
+    sys: &SystemView<'_>,
+    cutoff: f64,
+) -> Result<Vec<f64>, DescError> {
     let nl = build_neighbor_list(sys, cutoff)?;
     let n = sys.n_atoms();
     let mut out = vec![f64::NAN; n];
@@ -1545,8 +1542,12 @@ mod tests {
         assert_eq!(u.len(), n_dof);
         assert_eq!(v.len(), n_dof);
 
-        let d2_uv = desc.compute_directional_second_derivative(&sys, u, v).unwrap();
-        let d2_vu = desc.compute_directional_second_derivative(&sys, v, u).unwrap();
+        let d2_uv = desc
+            .compute_directional_second_derivative(&sys, u, v)
+            .unwrap();
+        let d2_vu = desc
+            .compute_directional_second_derivative(&sys, v, u)
+            .unwrap();
         assert_eq!(d2_uv.len(), d);
 
         // 1. Exact bilinear symmetry D^2 Phi[u, v] == D^2 Phi[v, u].
@@ -1765,10 +1766,11 @@ mod tests {
                 .unwrap(),
             vec![0.0; d_empty]
         );
-        assert!(desc
-            .compute_weighted_hessian_vec(&empty_sys, &vec![1.0; d_empty], &[])
-            .unwrap()
-            .is_empty());
+        assert!(
+            desc.compute_weighted_hessian_vec(&empty_sys, &vec![1.0; d_empty], &[])
+                .unwrap()
+                .is_empty()
+        );
 
         let all_frozen = [false; 4];
         let frozen_sys =
@@ -1779,18 +1781,21 @@ mod tests {
                 .unwrap(),
             vec![0.0; d_froz]
         );
-        assert!(desc
-            .compute_weighted_hessian_vec(&frozen_sys, &vec![1.0; d_froz], &[])
-            .unwrap()
-            .is_empty());
+        assert!(
+            desc.compute_weighted_hessian_vec(&frozen_sys, &vec![1.0; d_froz], &[])
+                .unwrap()
+                .is_empty()
+        );
 
         let pol_sys = SystemView::new(&polar_pos, None, CellSpec::Free, None).unwrap();
-        assert!(desc
-            .compute_directional_second_derivative(&pol_sys, &[0.0; 3], &v12)
-            .is_err());
-        assert!(desc
-            .compute_weighted_hessian_vec(&pol_sys, &[0.0; 1], &v12)
-            .is_err());
+        assert!(
+            desc.compute_directional_second_derivative(&pol_sys, &[0.0; 3], &v12)
+                .is_err()
+        );
+        assert!(
+            desc.compute_weighted_hessian_vec(&pol_sys, &[0.0; 1], &v12)
+                .is_err()
+        );
     }
 
     #[test]

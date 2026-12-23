@@ -1363,7 +1363,10 @@ pub struct LeaderClustering {
 }
 
 /// Greedy radius-threshold leader clustering over descriptor rows `[n_rows, d]`.
-pub fn leader_cluster(rows: ArrayView2<'_, f64>, radius: f64) -> Result<LeaderClustering, DescError> {
+pub fn leader_cluster(
+    rows: ArrayView2<'_, f64>,
+    radius: f64,
+) -> Result<LeaderClustering, DescError> {
     if !radius.is_finite() || radius <= 0.0 {
         return Err(DescError::InvalidConfig(
             "leader cluster radius must be finite and positive".into(),
@@ -1551,9 +1554,7 @@ mod tests {
         let j = Array2::from_shape_vec(
             (3, 4),
             vec![
-                1.0, 0.2, 0.0, 0.0,
-                0.0, 0.8, -0.3, 0.0,
-                0.5, 0.5, -0.15, 0.0,
+                1.0, 0.2, 0.0, 0.0, 0.0, 0.8, -0.3, 0.0, 0.5, 0.5, -0.15, 0.0,
             ],
         )
         .unwrap();
@@ -1562,8 +1563,15 @@ mod tests {
         let constraints = PullbackConstraints::unconstrained(4);
         let cfg = PullbackConfig::oas(10.0, 1.0);
 
-        let r1 = regularized_pullback(j.view(), desired.view(), weights.view(), None, &constraints, cfg)
-            .unwrap();
+        let r1 = regularized_pullback(
+            j.view(),
+            desired.view(),
+            weights.view(),
+            None,
+            &constraints,
+            cfg,
+        )
+        .unwrap();
         let j_scaled = &j * 1e3;
         let d_scaled = &desired * 1e3;
         let r2 = regularized_pullback(
@@ -1624,7 +1632,10 @@ mod tests {
             assert_eq!(col[11], 0.0);
             for ax in 0..3 {
                 let net_t: f64 = (0..4).map(|a| col[3 * a + ax]).sum();
-                assert!(net_t.abs() < 1e-14, "non-zero translation on axis {ax}: {net_t:e}");
+                assert!(
+                    net_t.abs() < 1e-14,
+                    "non-zero translation on axis {ax}: {net_t:e}"
+                );
             }
             for &(i, j) in &[(0usize, 1usize), (0, 2), (1, 2)] {
                 let mut stretch = 0.0;
@@ -1663,7 +1674,9 @@ mod tests {
         let (a_eq, d_scale) = ruiz_equilibrate_symmetric(3, &a).unwrap();
         assert_eq!(d_scale.len(), 3);
         for i in 0..3 {
-            let row_inf = (0..3).map(|j| a_eq[i * 3 + j].abs()).fold(0.0_f64, f64::max);
+            let row_inf = (0..3)
+                .map(|j| a_eq[i * 3 + j].abs())
+                .fold(0.0_f64, f64::max);
             assert!(
                 (row_inf - 1.0).abs() < 1e-6,
                 "Ruiz row {i} l_inf norm not near 1: {row_inf}"
@@ -1723,7 +1736,10 @@ mod tests {
         let cert = certified_weighted_gram(j.view(), w.view()).unwrap();
         assert_eq!(cert.dim, 4);
         assert!(cert.moduli > 0);
-        let bounds = cert.abs_bound.as_ref().expect("OzakiCertified produces bounds");
+        let bounds = cert
+            .abs_bound
+            .as_ref()
+            .expect("OzakiCertified produces bounds");
 
         // Compare against 106-bit compensated dot2 reference.
         for a in 0..4 {

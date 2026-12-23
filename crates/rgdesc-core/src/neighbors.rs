@@ -96,8 +96,9 @@ pub fn mic_displacement(cell: &CellSpec, p: [f64; 3], q: [f64; 3]) -> Result<[f6
             if periodic == [false, false, false] {
                 return Ok([q[0] - p[0], q[1] - p[1], q[2] - p[2]]);
             }
-            let pc = PartialCell::from_ase(vectors, periodic)
-                .map_err(|e| DescError::InvalidGeometry(format!("invalid triclinic cell: {e:?}")))?;
+            let pc = PartialCell::from_ase(vectors, periodic).map_err(|e| {
+                DescError::InvalidGeometry(format!("invalid triclinic cell: {e:?}"))
+            })?;
             Ok(pc.displacement_euclidean(p, q))
         }
     }
@@ -177,7 +178,9 @@ pub fn build_neighbor_list(sys: &SystemView<'_>, cutoff: f64) -> Result<Neighbor
             periodic: [true, true, true],
         } => {
             let cell = linkcell::Cell::from_vectors(vectors[0], vectors[1], vectors[2], [0.0; 3])
-                .map_err(|e| DescError::InvalidGeometry(format!("invalid triclinic cell: {e:?}")))?;
+                .map_err(|e| {
+                DescError::InvalidGeometry(format!("invalid triclinic cell: {e:?}"))
+            })?;
             build_full_periodic_from_linkcell(pos, &cell, vectors, cutoff)
         }
         CellSpec::Orthorhombic { lengths, periodic } => {
@@ -206,15 +209,12 @@ fn build_full_periodic_from_linkcell(
     for p in raw {
         let s = p.shift;
         // Shift vector from ASE row vectors: s0*a + s1*b + s2*c
-        let sx = s[0] as f64 * vectors[0][0]
-            + s[1] as f64 * vectors[1][0]
-            + s[2] as f64 * vectors[2][0];
-        let sy = s[0] as f64 * vectors[0][1]
-            + s[1] as f64 * vectors[1][1]
-            + s[2] as f64 * vectors[2][1];
-        let sz = s[0] as f64 * vectors[0][2]
-            + s[1] as f64 * vectors[1][2]
-            + s[2] as f64 * vectors[2][2];
+        let sx =
+            s[0] as f64 * vectors[0][0] + s[1] as f64 * vectors[1][0] + s[2] as f64 * vectors[2][0];
+        let sy =
+            s[0] as f64 * vectors[0][1] + s[1] as f64 * vectors[1][1] + s[2] as f64 * vectors[2][1];
+        let sz =
+            s[0] as f64 * vectors[0][2] + s[1] as f64 * vectors[1][2] + s[2] as f64 * vectors[2][2];
         let dv = [
             pos[p.j][0] - pos[p.i][0] + sx,
             pos[p.j][1] - pos[p.i][1] + sy,
@@ -279,9 +279,7 @@ fn build_mixed_periodic(
                     ];
                     let norm = blue_norm2(&cr);
                     let area_scale = blue_norm2(&u) * blue_norm2(&v);
-                    if area_scale == 0.0
-                        || norm <= (2.0 * unit_roundoff()).sqrt() * area_scale
-                    {
+                    if area_scale == 0.0 || norm <= (2.0 * unit_roundoff()).sqrt() * area_scale {
                         return Err(DescError::InvalidGeometry(
                             "degenerate periodic lattice vectors in slab".into(),
                         ));
@@ -306,21 +304,16 @@ fn build_mixed_periodic(
     for p in raw {
         let s = p.shift;
         // Drop any image with non-zero shift along an open axis.
-        if (!periodic[0] && s[0] != 0)
-            || (!periodic[1] && s[1] != 0)
-            || (!periodic[2] && s[2] != 0)
+        if (!periodic[0] && s[0] != 0) || (!periodic[1] && s[1] != 0) || (!periodic[2] && s[2] != 0)
         {
             continue;
         }
-        let sx = s[0] as f64 * vectors[0][0]
-            + s[1] as f64 * vectors[1][0]
-            + s[2] as f64 * vectors[2][0];
-        let sy = s[0] as f64 * vectors[0][1]
-            + s[1] as f64 * vectors[1][1]
-            + s[2] as f64 * vectors[2][1];
-        let sz = s[0] as f64 * vectors[0][2]
-            + s[1] as f64 * vectors[1][2]
-            + s[2] as f64 * vectors[2][2];
+        let sx =
+            s[0] as f64 * vectors[0][0] + s[1] as f64 * vectors[1][0] + s[2] as f64 * vectors[2][0];
+        let sy =
+            s[0] as f64 * vectors[0][1] + s[1] as f64 * vectors[1][1] + s[2] as f64 * vectors[2][1];
+        let sz =
+            s[0] as f64 * vectors[0][2] + s[1] as f64 * vectors[1][2] + s[2] as f64 * vectors[2][2];
         let dv = [
             pos[p.j][0] - pos[p.i][0] + sx,
             pos[p.j][1] - pos[p.i][1] + sy,

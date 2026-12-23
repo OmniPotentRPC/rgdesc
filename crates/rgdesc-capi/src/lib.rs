@@ -459,11 +459,7 @@ impl OwnedSystemBuffers {
                         "triclinic cell matrix contains non-finite values".into(),
                     ));
                 }
-                let vectors = [
-                    [c[0], c[1], c[2]],
-                    [c[3], c[4], c[5]],
-                    [c[6], c[7], c[8]],
-                ];
+                let vectors = [[c[0], c[1], c[2]], [c[3], c[4], c[5]], [c[6], c[7], c[8]]];
                 CellSpec::Triclinic { vectors, periodic }
             }
             other => {
@@ -1717,9 +1713,7 @@ pub extern "C" fn rgdesc_pullback_metric_eff_damping(
 
 /// Return closed-form OAS shrinkage coefficient (`NaN` if explicit damping or `metric == NULL`).
 #[unsafe(no_mangle)]
-pub extern "C" fn rgdesc_pullback_metric_oas_rho(
-    metric: *const rgdesc_pullback_metric_t,
-) -> f64 {
+pub extern "C" fn rgdesc_pullback_metric_oas_rho(metric: *const rgdesc_pullback_metric_t) -> f64 {
     std::panic::catch_unwind(AssertUnwindSafe(|| {
         if metric.is_null() {
             return f64::NAN;
@@ -1773,9 +1767,7 @@ pub extern "C" fn rgdesc_pullback_metric_free_dim(
 
 /// Return ambient moving Cartesian DOF count `n_dof = 3 * n_moving` (`0` if `metric == NULL`).
 #[unsafe(no_mangle)]
-pub extern "C" fn rgdesc_pullback_metric_n_dof(
-    metric: *const rgdesc_pullback_metric_t,
-) -> usize {
+pub extern "C" fn rgdesc_pullback_metric_n_dof(metric: *const rgdesc_pullback_metric_t) -> usize {
     std::panic::catch_unwind(AssertUnwindSafe(|| {
         if metric.is_null() {
             return 0;
@@ -1797,10 +1789,7 @@ pub extern "C" fn rgdesc_pullback_metric_inner(
     ffi_guard(|| {
         let m = borrow_metric(metric)?;
         if inner_out.is_null() {
-            return Err((
-                rgdesc_status_t::RGDESC_ERR_NULL,
-                "inner_out is NULL".into(),
-            ));
+            return Err((rgdesc_status_t::RGDESC_ERR_NULL, "inner_out is NULL".into()));
         }
         let expected_dof = m.inner.n_dof();
         if n_dof != expected_dof {
@@ -1811,7 +1800,10 @@ pub extern "C" fn rgdesc_pullback_metric_inner(
         }
         let u_slice = read_f64_slice(u, n_dof, "u")?;
         let v_slice = read_f64_slice(v, n_dof, "v")?;
-        let val = m.inner.metric_inner(u_slice, v_slice).map_err(map_core_error)?;
+        let val = m
+            .inner
+            .metric_inner(u_slice, v_slice)
+            .map_err(map_core_error)?;
         unsafe {
             *inner_out = val;
         }
@@ -1830,10 +1822,7 @@ pub extern "C" fn rgdesc_pullback_metric_norm(
     ffi_guard(|| {
         let m = borrow_metric(metric)?;
         if norm_out.is_null() {
-            return Err((
-                rgdesc_status_t::RGDESC_ERR_NULL,
-                "norm_out is NULL".into(),
-            ));
+            return Err((rgdesc_status_t::RGDESC_ERR_NULL, "norm_out is NULL".into()));
         }
         let expected_dof = m.inner.n_dof();
         if n_dof != expected_dof {
@@ -1870,7 +1859,10 @@ pub extern "C" fn rgdesc_pullback_metric_riemannian_gradient(
         }
         let g_slice = read_f64_slice(euc_grad, n_dof, "euc_grad")?;
         let out_slice = read_f64_slice_mut(rgrad_out, n_dof, "rgrad_out")?;
-        let rgrad = m.inner.riemannian_gradient(g_slice).map_err(map_core_error)?;
+        let rgrad = m
+            .inner
+            .riemannian_gradient(g_slice)
+            .map_err(map_core_error)?;
         out_slice.copy_from_slice(&rgrad);
         Ok(())
     })
@@ -1954,7 +1946,10 @@ pub extern "C" fn rgdesc_pullback_metric_geodesic_retract(
                 .inner
                 .normal_curvature(p.inner.as_ref(), &view, v_slice)
                 .map_err(map_core_error)?;
-            let v_h = m.inner.project_horizontal(v_slice).map_err(map_core_error)?;
+            let v_h = m
+                .inner
+                .project_horizontal(v_slice)
+                .map_err(map_core_error)?;
             for i in 0..n_dof {
                 out_slice[i] = v_h[i] - 0.5 * nc.second_fundamental_form.christoffel[i];
             }
@@ -2168,10 +2163,7 @@ pub extern "C" fn rgdesc_pullback_metric_curvature_adaptive_retract(
             ));
         }
         if n_dof > 0 && step_out.is_null() {
-            return Err((
-                rgdesc_status_t::RGDESC_ERR_NULL,
-                "step_out is NULL".into(),
-            ));
+            return Err((rgdesc_status_t::RGDESC_ERR_NULL, "step_out is NULL".into()));
         }
         let v_slice = read_f64_slice(v, n_dof, "v")?;
         let res = m
@@ -2845,11 +2837,25 @@ mod tests {
         let mut jvp_p = vec![0.0; dim];
         let mut jvp_m = vec![0.0; dim];
         assert_eq!(
-            rgdesc_jvp(soap_plan, &sys_p, v.as_ptr(), n_dof, jvp_p.as_mut_ptr(), dim),
+            rgdesc_jvp(
+                soap_plan,
+                &sys_p,
+                v.as_ptr(),
+                n_dof,
+                jvp_p.as_mut_ptr(),
+                dim
+            ),
             rgdesc_status_t::RGDESC_OK
         );
         assert_eq!(
-            rgdesc_jvp(soap_plan, &sys_m, v.as_ptr(), n_dof, jvp_m.as_mut_ptr(), dim),
+            rgdesc_jvp(
+                soap_plan,
+                &sys_m,
+                v.as_ptr(),
+                n_dof,
+                jvp_m.as_mut_ptr(),
+                dim
+            ),
             rgdesc_status_t::RGDESC_OK
         );
         for i in 0..dim {
@@ -2998,7 +3004,9 @@ mod tests {
             rgdesc_status_t::RGDESC_OK
         );
         assert!(st_ric_uu.is_finite() && st_norm_ric.is_finite() && st_h_ric >= 0.0);
-        assert!(st_scal.is_finite() && st_h_sc >= 0.0 && st_frob_sq >= 0.0 && st_mean_k.is_finite());
+        assert!(
+            st_scal.is_finite() && st_h_sc >= 0.0 && st_frob_sq >= 0.0 && st_mean_k.is_finite()
+        );
         assert!((st_h_ric - st_h_sc).abs() <= tol_solve * (1.0 + st_h_sc));
         assert!(
             ((st_h_sc * st_h_sc - st_frob_sq) - st_scal).abs()
@@ -3066,7 +3074,9 @@ mod tests {
         assert!((norm_v * norm_v - ip_vv).abs() < 1e-12 * (1.0 + ip_vv));
 
         // Riemannian gradient identity: <u, g_R>_G == <u, g>_2 for horizontal u
-        let euc_grad: Vec<f64> = (0..n_dof).map(|i| ((i as f64 + 1.0) * 0.53).cos()).collect();
+        let euc_grad: Vec<f64> = (0..n_dof)
+            .map(|i| ((i as f64 + 1.0) * 0.53).cos())
+            .collect();
         let mut rgrad = vec![0.0; n_dof];
         assert_eq!(
             rgdesc_pullback_metric_riemannian_gradient(
@@ -3079,7 +3089,13 @@ mod tests {
         );
         let mut ip_u_rgrad = 0.0;
         assert_eq!(
-            rgdesc_pullback_metric_inner(metric, u.as_ptr(), rgrad.as_ptr(), n_dof, &mut ip_u_rgrad),
+            rgdesc_pullback_metric_inner(
+                metric,
+                u.as_ptr(),
+                rgrad.as_ptr(),
+                n_dof,
+                &mut ip_u_rgrad
+            ),
             rgdesc_status_t::RGDESC_OK
         );
         let euc_ip: f64 = u.iter().zip(euc_grad.iter()).map(|(a, b)| a * b).sum();

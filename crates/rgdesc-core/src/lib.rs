@@ -24,11 +24,11 @@ pub mod spherical;
 pub mod system;
 pub mod traits;
 
-pub use ace::{ace_triples, AceConfig, AceDescriptor};
+pub use ace::{AceConfig, AceDescriptor, ace_triples};
 pub use analysis::{
-    certified_weighted_gram, leader_cluster, oas_sample_count, oas_shrinkage, regularized_pullback,
-    select_active_atoms, solve_spd, ActiveAtomReport, CertifiedWeightedGram, GramPrecision,
-    LeaderClustering, PullbackConfig, PullbackConstraints, PullbackResult,
+    ActiveAtomReport, CertifiedWeightedGram, GramPrecision, LeaderClustering, PullbackConfig,
+    PullbackConstraints, PullbackResult, certified_weighted_gram, leader_cluster, oas_sample_count,
+    oas_shrinkage, regularized_pullback, select_active_atoms, solve_spd,
 };
 #[cfg(feature = "eindir")]
 pub use eindir_bridge::{PullbackEvaluation, PullbackObjective, PullbackStepResult};
@@ -39,24 +39,24 @@ pub use geometry::{
     SectionalCurvatureReport,
 };
 pub use neighbors::{
-    build_neighbor_list, median_nearest_neighbor_distance, mic_displacement, NeighborList,
-    NeighborPair,
+    NeighborList, NeighborPair, build_neighbor_list, median_nearest_neighbor_distance,
+    mic_displacement,
 };
-pub use order::{tetrahedral_order_parameter, SteinhardtConfig, SteinhardtDescriptor};
+pub use order::{SteinhardtConfig, SteinhardtDescriptor, tetrahedral_order_parameter};
 pub use pair::{
-    build_pair_scheme, InverseDistanceConfig, InverseDistanceDescriptor, MorsePairConfig,
-    MorsePairDescriptor, PairAngularChiralConfig, PairAngularChiralDescriptor, PairScheme,
+    InverseDistanceConfig, InverseDistanceDescriptor, MorsePairConfig, MorsePairDescriptor,
+    PairAngularChiralConfig, PairAngularChiralDescriptor, PairScheme, build_pair_scheme,
 };
 pub use provider::ExternalProvider;
 #[cfg(feature = "readcon")]
 pub use readcon_bridge::{
-    eval_con_frame, eval_con_frame_with_jacobian, system_from_con_frame, OwnedSystem,
+    OwnedSystem, eval_con_frame, eval_con_frame_with_jacobian, system_from_con_frame,
 };
 pub use schema::{Aggregation, DescriptorDigest, DescriptorSchema, Normalization};
 pub use soap::{AutoScaleParams, SoapConfig, SoapDescriptor};
 pub use spherical::{
-    lm_index, n_lm, real_spherical_harmonics_and_grad, CutoffSmoothing, RadialBasis,
-    RadialBasisKind,
+    CutoffSmoothing, RadialBasis, RadialBasisKind, lm_index, n_lm,
+    real_spherical_harmonics_and_grad,
 };
 pub use system::{CellSpec, SystemView};
 pub use traits::{Descriptor, SparseAtomEnvironments};

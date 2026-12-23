@@ -393,11 +393,7 @@ mod tests {
     impl QuadraticClusterObjective {
         fn new(target: Vec<f64>) -> Self {
             let n = target.len();
-            let bounds = Bounds::new(
-                Array1::from_elem(n, -10.0),
-                Array1::from_elem(n, 10.0),
-                0.0,
-            );
+            let bounds = Bounds::new(Array1::from_elem(n, -10.0), Array1::from_elem(n, 10.0), 0.0);
             Self { target, bounds }
         }
     }

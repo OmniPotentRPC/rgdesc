@@ -2,11 +2,11 @@
 //! analytic dense Jacobians, sparse per-atom support Jacobians, and matrix-free JVP/VJP.
 
 use crate::error::DescError;
-use crate::neighbors::{build_neighbor_list, median_nearest_neighbor_distance, NeighborList};
+use crate::neighbors::{NeighborList, build_neighbor_list, median_nearest_neighbor_distance};
 use crate::schema::{Aggregation, DescriptorSchema, Normalization};
 use crate::spherical::{
-    lm_index, n_lm, real_spherical_harmonics_and_grad, real_spherical_harmonics_and_grad_jet,
-    CutoffSmoothing, RadialBasis, RadialBasisKind,
+    CutoffSmoothing, RadialBasis, RadialBasisKind, lm_index, n_lm,
+    real_spherical_harmonics_and_grad, real_spherical_harmonics_and_grad_jet,
 };
 use crate::system::SystemView;
 use crate::traits::{Descriptor, SparseAtomEnvironments};
@@ -166,7 +166,10 @@ impl SoapDescriptor {
     }
 
     /// Build a concrete scaled SOAP plan if `auto_scale` is enabled; otherwise borrow `self`.
-    fn resolve_for_system(&self, sys: &SystemView<'_>) -> Result<Option<SoapDescriptor>, DescError> {
+    fn resolve_for_system(
+        &self,
+        sys: &SystemView<'_>,
+    ) -> Result<Option<SoapDescriptor>, DescError> {
         let Some(auto) = self.config.auto_scale else {
             return Ok(None);
         };
@@ -261,7 +264,8 @@ impl SoapDescriptor {
                 let sp_i = atom_species[i];
                 for n in 0..n_r {
                     let chan = sp_i * n_r + n;
-                    coeffs[i][chan * nlm] += self.config.center_atom_weight * center_radial[n] * y00;
+                    coeffs[i][chan * nlm] +=
+                        self.config.center_atom_weight * center_radial[n] * y00;
                 }
             }
             let start = nl.offsets[i];
@@ -354,7 +358,10 @@ impl SoapDescriptor {
                 }
             }
             if matches!(self.config.aggregation, Aggregation::PerAtom) {
-                apply_norm_inplace(out.row_mut(i).as_slice_mut().unwrap(), self.config.normalization);
+                apply_norm_inplace(
+                    out.row_mut(i).as_slice_mut().unwrap(),
+                    self.config.normalization,
+                );
             }
         }
         Ok(out)
@@ -834,7 +841,12 @@ impl Descriptor for SoapDescriptor {
                         }
                     }
                 }
-                apply_norm_and_chain_jacobian(&raw_val, self.config.normalization, val_out, jac_out);
+                apply_norm_and_chain_jacobian(
+                    &raw_val,
+                    self.config.normalization,
+                    val_out,
+                    jac_out,
+                );
             }
             Aggregation::SpeciesMean => {
                 let mut counts = vec![0usize; self.n_species];
@@ -869,7 +881,12 @@ impl Descriptor for SoapDescriptor {
                         }
                     }
                 }
-                apply_norm_and_chain_jacobian(&raw_val, self.config.normalization, val_out, jac_out);
+                apply_norm_and_chain_jacobian(
+                    &raw_val,
+                    self.config.normalization,
+                    val_out,
+                    jac_out,
+                );
             }
             Aggregation::SpeciesLeftover => {
                 // p_i - mu_{species(i)} (anneal leftover hop)
@@ -887,7 +904,8 @@ impl Descriptor for SoapDescriptor {
                     counts[0] = n;
                 }
                 let mut sp_mean = vec![vec![0.0; self.d_atom]; self.n_species];
-                let mut sp_mean_jac = vec![Array2::<f64>::zeros((self.d_atom, n_dof)); self.n_species];
+                let mut sp_mean_jac =
+                    vec![Array2::<f64>::zeros((self.d_atom, n_dof)); self.n_species];
                 for i in 0..n {
                     let s = atom_sp[i];
                     let w = 1.0 / (counts[s].max(1) as f64);
@@ -928,7 +946,12 @@ impl Descriptor for SoapDescriptor {
                         }
                     }
                 }
-                apply_norm_and_chain_jacobian(&raw_val, self.config.normalization, val_out, jac_out);
+                apply_norm_and_chain_jacobian(
+                    &raw_val,
+                    self.config.normalization,
+                    val_out,
+                    jac_out,
+                );
             }
         }
         Ok(())
@@ -1040,15 +1063,10 @@ impl Descriptor for SoapDescriptor {
                     v_atom[p.j][1] - v_atom[i][1],
                     v_atom[p.j][2] - v_atom[i][2],
                 ];
-                self.basis.eval_deriv_and_second(r, &mut g, &mut dg, &mut d2g);
+                self.basis
+                    .eval_deriv_and_second(r, &mut g, &mut dg, &mut d2g);
                 real_spherical_harmonics_and_grad_jet(
-                    p.vec,
-                    dv_v,
-                    l_max,
-                    &mut ylm,
-                    &mut dylm,
-                    &mut dy_v,
-                    &mut ddy_v,
+                    p.vec, dv_v, l_max, &mut ylm, &mut dylm, &mut dy_v, &mut ddy_v,
                 );
 
                 let sp_j = atom_species[p.j];
@@ -1081,15 +1099,13 @@ impl Descriptor for SoapDescriptor {
                             let dy_v_lm = dy_v[lm];
                             let ddy_v_lm = ddy_v[lm];
                             let dy_u_lm = dy[0] * du[0] + dy[1] * du[1] + dy[2] * du[2];
-                            let ddy_uv = ddy_v_lm[0] * du[0]
-                                + ddy_v_lm[1] * du[1]
-                                + ddy_v_lm[2] * du[2];
+                            let ddy_uv =
+                                ddy_v_lm[0] * du[0] + ddy_v_lm[1] * du[1] + ddy_v_lm[2] * du[2];
 
                             c[i][c_base + lm] += rad * y;
                             dc_u[i][c_base + lm] += drad * dr_u * y + rad * dy_u_lm;
                             dc_v[i][c_base + lm] += drad * dr_v * y + rad * dy_v_lm;
-                            d2c_uv[i][c_base + lm] +=
-                                (d2rad * dr_v * y + drad * dy_v_lm) * dr_u
+                            d2c_uv[i][c_base + lm] += (d2rad * dr_v * y + drad * dy_v_lm) * dr_u
                                 + drad * y * dur_v_dot_du
                                 + drad * dr_v * dy_u_lm
                                 + rad * ddy_uv;
@@ -1392,15 +1408,10 @@ impl Descriptor for SoapDescriptor {
                     v_atom[p.j][1] - v_atom[i][1],
                     v_atom[p.j][2] - v_atom[i][2],
                 ];
-                self.basis.eval_deriv_and_second(r, &mut g, &mut dg, &mut d2g);
+                self.basis
+                    .eval_deriv_and_second(r, &mut g, &mut dg, &mut d2g);
                 real_spherical_harmonics_and_grad_jet(
-                    p.vec,
-                    dv_v,
-                    l_max,
-                    &mut ylm,
-                    &mut dylm,
-                    &mut dy_v,
-                    &mut ddy_v,
+                    p.vec, dv_v, l_max, &mut ylm, &mut dylm, &mut dy_v, &mut ddy_v,
                 );
 
                 let inv_r = 1.0 / r;
@@ -2010,15 +2021,22 @@ mod tests {
         v: &[f64],
         label: &str,
     ) {
-        assert!(soap.supports_second_order(), "{label}: supports_second_order must be true");
+        assert!(
+            soap.supports_second_order(),
+            "{label}: supports_second_order must be true"
+        );
         let sys = SystemView::new(pos, species, cell, mask).unwrap();
         let d = soap.dim_for_system(&sys).unwrap();
         let n_dof = 3 * sys.n_moving();
         assert_eq!(u.len(), n_dof);
         assert_eq!(v.len(), n_dof);
 
-        let d2_uv = soap.compute_directional_second_derivative(&sys, u, v).unwrap();
-        let d2_vu = soap.compute_directional_second_derivative(&sys, v, u).unwrap();
+        let d2_uv = soap
+            .compute_directional_second_derivative(&sys, u, v)
+            .unwrap();
+        let d2_vu = soap
+            .compute_directional_second_derivative(&sys, v, u)
+            .unwrap();
         assert_eq!(d2_uv.len(), d);
 
         // 1. Exact bilinear symmetry D^2 p[u, v] == D^2 p[v, u]
@@ -2087,8 +2105,12 @@ mod tests {
             [-1.1, 0.8, 0.9],
         ];
         let species = [6u32, 6, 1, 1];
-        let u12 = [0.27, -0.41, 0.19, -0.33, 0.51, -0.14, 0.23, 0.17, -0.38, -0.11, 0.29, 0.35];
-        let v12 = [-0.21, 0.34, -0.16, 0.42, -0.19, 0.28, -0.31, 0.47, 0.13, 0.25, -0.37, 0.08];
+        let u12 = [
+            0.27, -0.41, 0.19, -0.33, 0.51, -0.14, 0.23, 0.17, -0.38, -0.11, 0.29, 0.35,
+        ];
+        let v12 = [
+            -0.21, 0.34, -0.16, 0.42, -0.19, 0.28, -0.31, 0.47, 0.13, 0.25, -0.37, 0.08,
+        ];
 
         // Matrix over all Aggregations x Normalizations with multi-species GTO + ShiftedCosine
         for agg in [
@@ -2219,8 +2241,12 @@ mod tests {
             [0.0, 0.0, -1.6],
             [0.8, -0.5, 0.3],
         ];
-        let u12 = [0.31, -0.27, 0.19, -0.23, 0.41, -0.13, 0.29, 0.37, -0.17, -0.15, 0.21, 0.33];
-        let v12 = [-0.25, 0.39, -0.14, 0.44, -0.18, 0.33, -0.29, 0.51, 0.17, 0.21, -0.34, 0.09];
+        let u12 = [
+            0.31, -0.27, 0.19, -0.23, 0.41, -0.13, 0.29, 0.37, -0.17, -0.15, 0.21, 0.33,
+        ];
+        let v12 = [
+            -0.25, 0.39, -0.14, 0.44, -0.18, 0.33, -0.29, 0.51, 0.17, 0.21, -0.34, 0.09,
+        ];
         let soap_polar = SoapDescriptor::new(SoapConfig {
             cutoff: 3.5,
             smoothing: CutoffSmoothing::ShiftedCosine { width: 0.8 },
@@ -2302,8 +2328,16 @@ mod tests {
             Err(DescError::DimensionMismatch { .. })
         ));
         assert!(matches!(
-            soap_polar.directional_second_derivative(&sys_polar, &u12[..6], &v12, &mut vec![0.0; soap_polar.dim_for_system(&sys_polar).unwrap()]),
-            Err(DescError::DimensionMismatch { expected: 12, got: 6 })
+            soap_polar.directional_second_derivative(
+                &sys_polar,
+                &u12[..6],
+                &v12,
+                &mut vec![0.0; soap_polar.dim_for_system(&sys_polar).unwrap()]
+            ),
+            Err(DescError::DimensionMismatch {
+                expected: 12,
+                got: 6
+            })
         ));
         assert!(matches!(
             soap_polar.weighted_hessian_vec(&sys_polar, &[0.0; 1], &v12, &mut [0.0; 12]),
