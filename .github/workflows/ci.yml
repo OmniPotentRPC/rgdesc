@@ -45,6 +45,25 @@ jobs:
           c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude tests/cpp_api_test.cpp -Ltarget/release -lrgdesc -Wl,-rpath,$PWD/target/release -lm -ldl -lpthread -o /tmp/cpp_api_test
           /tmp/cpp_api_test
 
+  # The build of libmetatensor starts its own cargo. With CARGO_TARGET_DIR set, both wait for the
+  # lock of the same directory, so this job leaves the variable unset.
+  metatensor:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        rust: ["1.89.0", "stable"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.rust }}
+          components: clippy
+      - name: Compare with featomic and export to metatensor
+        run: cargo test -p rgdesc-metatensor --features featomic-oracle,metatensor-export
+      - name: Clippy strict
+        if: matrix.rust == 'stable'
+        run: cargo clippy -p rgdesc-metatensor --features featomic-oracle,metatensor-export --all-targets -- -D warnings
+
   fortran:
     runs-on: ubuntu-latest
     steps:
