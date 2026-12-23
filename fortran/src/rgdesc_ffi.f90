@@ -5,7 +5,7 @@ module rgdesc_ffi
   public
 
   integer(c_int32_t), parameter :: RGDESC_ABI_MAJOR = 1_c_int32_t
-  integer(c_int32_t), parameter :: RGDESC_ABI_MINOR = 1_c_int32_t
+  integer(c_int32_t), parameter :: RGDESC_ABI_MINOR = 2_c_int32_t
 
   integer(c_int), parameter :: RGDESC_OK = 0_c_int
   integer(c_int), parameter :: RGDESC_ERR_NULL = -1_c_int

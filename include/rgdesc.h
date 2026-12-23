@@ -229,6 +229,43 @@ typedef struct rgdesc_pullback_config_t {
   double length_scale;
 } rgdesc_pullback_config_t;
 
+/**
+ * Features of every atom with their derivatives in sparse blocks.
+ *
+ * `rgdesc_eval_sparse` allocates the struct together with its arrays, and
+ * `rgdesc_sparse_free` releases both. The arrays are contiguous and row-major. An array
+ * without elements is `NULL`.
+ *
+ * The blocks of centre `c` are `support_offsets[c] <= b < support_offsets[c + 1]`, and
+ * `blocks[(3 * b + xyz) * d_atom + f]` is the derivative of `features[c * d_atom + f]`
+ * with respect to coordinate `xyz` of the moving atom `support[b]`. A derivative without
+ * a block is zero.
+ */
+typedef struct rgdesc_sparse_t {
+  /** ABI version of the library that filled the struct. */
+  rgdesc_version_t version;
+  /** Reserved bitmask flags (`0`). */
+  uint64_t flags;
+  /** Number of centres, one for each atom. */
+  size_t n_centers;
+  /** Number of features of one centre. */
+  size_t d_atom;
+  /** Number of blocks of all centres together. */
+  size_t n_blocks;
+  /** Features `[n_centers, d_atom]`. */
+  const double *features;
+  /** Index of the atom at each centre `[n_centers]`. */
+  const size_t *center_indices;
+  /** Atomic number of each centre `[n_centers]` (`0` for a system without species). */
+  const uint32_t *center_species;
+  /** First block of each centre, and `n_blocks` as the last entry `[n_centers + 1]`. */
+  const size_t *support_offsets;
+  /** Index of each block's atom among the moving atoms `[n_blocks]`, ascending in a centre. */
+  const size_t *support;
+  /** Derivatives `[n_blocks, 3, d_atom]`. */
+  const double *blocks;
+} rgdesc_sparse_t;
+
 /** Opaque precomputed descriptor evaluation plan. */
 typedef struct rgdesc_plan_t rgdesc_plan_t;
 
@@ -447,6 +484,24 @@ rgdesc_status_t rgdesc_eval_jacobian(
     size_t desc_len,
     double *out_jac,
     size_t jac_len);
+
+/**
+ * Evaluate the features of every atom and their derivatives with respect to the moving
+ * atoms within the cutoff.
+ *
+ * The features are those of a plan with `RGDESC_AGG_PER_ATOM` and the normalization of
+ * `plan`, whichever aggregation `plan` has. SOAP plans implement it; every other plan
+ * returns `RGDESC_ERR_INVALID_CONFIG`.
+ *
+ * The caller releases `*out_sparse` with `rgdesc_sparse_free`. After an error it is `NULL`.
+ */
+rgdesc_status_t rgdesc_eval_sparse(
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    rgdesc_sparse_t **out_sparse);
+
+/** Release the result of `rgdesc_eval_sparse` (`NULL` is a safe no-op). */
+void rgdesc_sparse_free(rgdesc_sparse_t *sparse);
 
 /** Evaluate the Jacobian-vector product `out_jvp = J * v_cart`. */
 rgdesc_status_t rgdesc_jvp(

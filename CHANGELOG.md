@@ -4,6 +4,10 @@ All notable changes to `rgdesc` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `rgdesc_eval_sparse` and `rgdesc_sparse_free` in C, `Plan::eval_sparse` in C++ and `eval_sparse_environments` in the trait `Descriptor` give the features of every atom with their derivatives as sparse blocks. Until now only the Rust type `SoapDescriptor` had them. SOAP plans implement them, the other families refuse. ABI minor is 2.
+
 ### Fixed
 
 - The chiral moment of `PairAngularChiralDescriptor` sums over all neighbours of an atom. In 0.4.0 it stopped after eight, in the order of the neighbour list, so an atom with more neighbours got another value when the atoms were listed in another order. Values and derivatives of such systems change; with at most eight neighbours per atom only the last bits can differ. The schema version is 2 with `include_chiral`, so the digest differs from 0.4.0 as well. The cost of the moment grows linearly with the number of neighbours, no longer with its cube.

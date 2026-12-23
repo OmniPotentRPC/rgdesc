@@ -24,10 +24,14 @@ use std::cell::RefCell;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::panic::AssertUnwindSafe;
 
+mod sparse;
+
+pub use sparse::{rgdesc_eval_sparse, rgdesc_sparse_free, rgdesc_sparse_t};
+
 /// Major ABI version matching `RGDESC_ABI_MAJOR` in `include/rgdesc_version.h`.
 pub const RGDESC_ABI_MAJOR: u32 = 1;
 /// Minor ABI version matching `RGDESC_ABI_MINOR` in `include/rgdesc_version.h`.
-pub const RGDESC_ABI_MINOR: u32 = 1;
+pub const RGDESC_ABI_MINOR: u32 = 2;
 
 pub const RGDESC_CELL_FREE: u32 = 0;
 pub const RGDESC_CELL_ORTHO: u32 = 1;
@@ -501,12 +505,13 @@ fn store_plan(out_plan: *mut *mut rgdesc_plan_t, inner: Box<dyn Descriptor>) -> 
     Ok(())
 }
 
-fn prepare_out_plan(out_plan: *mut *mut rgdesc_plan_t) -> FfiResult<()> {
-    if out_plan.is_null() {
-        return Err((rgdesc_status_t::RGDESC_ERR_NULL, "out_plan is NULL".into()));
+/// Store null in the output handle `out`, so that it is null after an error.
+fn prepare_out<T>(out: *mut *mut T, name: &str) -> FfiResult<()> {
+    if out.is_null() {
+        return Err((rgdesc_status_t::RGDESC_ERR_NULL, format!("{name} is NULL")));
     }
     unsafe {
-        *out_plan = std::ptr::null_mut();
+        *out = std::ptr::null_mut();
     }
     Ok(())
 }
@@ -630,7 +635,7 @@ pub extern "C" fn rgdesc_plan_create_soap(
     out_plan: *mut *mut rgdesc_plan_t,
 ) -> rgdesc_status_t {
     ffi_guard(|| {
-        prepare_out_plan(out_plan)?;
+        prepare_out(out_plan, "out_plan")?;
         if cfg.is_null() {
             return Err((rgdesc_status_t::RGDESC_ERR_NULL, "cfg is NULL".into()));
         }
@@ -692,7 +697,7 @@ pub extern "C" fn rgdesc_plan_create_ace(
     out_plan: *mut *mut rgdesc_plan_t,
 ) -> rgdesc_status_t {
     ffi_guard(|| {
-        prepare_out_plan(out_plan)?;
+        prepare_out(out_plan, "out_plan")?;
         if cfg.is_null() {
             return Err((rgdesc_status_t::RGDESC_ERR_NULL, "cfg is NULL".into()));
         }
@@ -728,7 +733,7 @@ pub extern "C" fn rgdesc_plan_create_invdist(
     out_plan: *mut *mut rgdesc_plan_t,
 ) -> rgdesc_status_t {
     ffi_guard(|| {
-        prepare_out_plan(out_plan)?;
+        prepare_out(out_plan, "out_plan")?;
         if cfg.is_null() {
             return Err((rgdesc_status_t::RGDESC_ERR_NULL, "cfg is NULL".into()));
         }
@@ -757,7 +762,7 @@ pub extern "C" fn rgdesc_plan_create_morse(
     out_plan: *mut *mut rgdesc_plan_t,
 ) -> rgdesc_status_t {
     ffi_guard(|| {
-        prepare_out_plan(out_plan)?;
+        prepare_out(out_plan, "out_plan")?;
         if cfg.is_null() {
             return Err((rgdesc_status_t::RGDESC_ERR_NULL, "cfg is NULL".into()));
         }
@@ -787,7 +792,7 @@ pub extern "C" fn rgdesc_plan_create_steinhardt(
     out_plan: *mut *mut rgdesc_plan_t,
 ) -> rgdesc_status_t {
     ffi_guard(|| {
-        prepare_out_plan(out_plan)?;
+        prepare_out(out_plan, "out_plan")?;
         if cfg.is_null() {
             return Err((rgdesc_status_t::RGDESC_ERR_NULL, "cfg is NULL".into()));
         }
@@ -841,7 +846,7 @@ pub extern "C" fn rgdesc_plan_from_capnp(
     out_plan: *mut *mut rgdesc_plan_t,
 ) -> rgdesc_status_t {
     ffi_guard(|| {
-        prepare_out_plan(out_plan)?;
+        prepare_out(out_plan, "out_plan")?;
         if capnp_bytes.is_null() || capnp_len == 0 {
             return Err((
                 rgdesc_status_t::RGDESC_ERR_NULL,
@@ -1428,15 +1433,7 @@ pub extern "C" fn rgdesc_eval_dlpack(
     out_tensor: *mut *mut DLManagedTensor,
 ) -> rgdesc_status_t {
     ffi_guard(|| {
-        if out_tensor.is_null() {
-            return Err((
-                rgdesc_status_t::RGDESC_ERR_NULL,
-                "out_tensor is NULL".into(),
-            ));
-        }
-        unsafe {
-            *out_tensor = std::ptr::null_mut();
-        }
+        prepare_out(out_tensor, "out_tensor")?;
         let p = borrow_plan(plan)?;
         let bufs = OwnedSystemBuffers::from_raw(sys)?;
         let view = bufs.as_view()?;
@@ -2293,7 +2290,7 @@ mod tests {
     use super::*;
     use std::ffi::CStr;
 
-    fn default_soap_cfg() -> rgdesc_soap_config_t {
+    pub(crate) fn default_soap_cfg() -> rgdesc_soap_config_t {
         rgdesc_soap_config_t {
             version: rgdesc_version_t {
                 major: RGDESC_ABI_MAJOR,
@@ -2322,7 +2319,27 @@ mod tests {
         }
     }
 
-    fn default_sys(pos: &[f64], species: Option<&[u32]>, mask: Option<&[u8]>) -> rgdesc_system_t {
+    pub(crate) fn default_pair_cfg() -> rgdesc_pair_config_t {
+        rgdesc_pair_config_t {
+            version: rgdesc_version_t {
+                major: RGDESC_ABI_MAJOR,
+                minor: RGDESC_ABI_MINOR,
+            },
+            flags: 0,
+            eps: 1e-18,
+            alpha: 1.7,
+            beta: 0.01,
+            r_eq: 1.5,
+            include_moving_frozen: 1,
+            _pad0: [0; 7],
+        }
+    }
+
+    pub(crate) fn default_sys(
+        pos: &[f64],
+        species: Option<&[u32]>,
+        mask: Option<&[u8]>,
+    ) -> rgdesc_system_t {
         rgdesc_system_t {
             version: rgdesc_version_t {
                 major: RGDESC_ABI_MAJOR,
@@ -2540,19 +2557,7 @@ mod tests {
         rgdesc_plan_destroy(ace_plan);
 
         // Inverse distance & Morse
-        let pair_cfg = rgdesc_pair_config_t {
-            version: rgdesc_version_t {
-                major: RGDESC_ABI_MAJOR,
-                minor: RGDESC_ABI_MINOR,
-            },
-            flags: 0,
-            eps: 1e-18,
-            alpha: 1.7,
-            beta: 0.01,
-            r_eq: 1.5,
-            include_moving_frozen: 1,
-            _pad0: [0; 7],
-        };
+        let pair_cfg = default_pair_cfg();
         let mut inv_plan = std::ptr::null_mut();
         assert_eq!(
             rgdesc_plan_create_invdist(&pair_cfg, &mut inv_plan),
