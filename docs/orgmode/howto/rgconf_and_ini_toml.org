@@ -34,7 +34,7 @@ cfg.pullback.trust_radius = 0.05;
 let wire: Vec<u8> = to_capnp_bytes(&cfg)?;
 let decoded = from_capnp_bytes(&wire)?;
 let plan = build_descriptor(&decoded)?;
-assert_eq!(plan.name(), "soap");
+assert_eq!(plan.schema().family, "soap");
 #+end_src
 
 * Binary Cap'n Proto across C, C++20, and Python
