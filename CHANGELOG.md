@@ -8,6 +8,11 @@ All notable changes to `rgdesc` are documented in this file.
 
 - Fortran: `rgdesc_system` holds atoms with an orthorhombic or triclinic cell, its periodic directions and frozen atoms. Every method of `rgdesc_plan` and `rgdesc_pullback_metric` that depends on the atoms accepts it in place of the positions. Until now these methods evaluated atoms in free space only, and a cell or frozen atoms needed the C structures. Calls with positions work as before.
 - Fortran: `eval_sparse` with the result type `rgdesc_sparse_environments`, `init_pair_angular_chiral`, `init_from_capnp` and `digest_hex` of `rgdesc_plan`, and the procedures `rgdesc_find_active_atoms`, `rgdesc_soap_to_capnp` and `rgdesc_error_message`. `rgdesc_solve_pullback` accepts `weights`, `frozen_mask` and `remove_translation`. Module `rgdesc_ffi` declares every function of `rgdesc.h`.
+- Rust: `NeighborExpansion` expands the neighbours of an atom in radial functions and real spherical harmonics, with first and second derivatives. It is the sum that SOAP and ACE are built on. A caller adds one neighbour at a time and so uses its own neighbour list, periodic images and weights; the trait `RadialFunctions` takes radial functions other than those of `RadialBasis`.
+
+### Changed
+
+- SOAP and ACE compute their coefficients with `NeighborExpansion`. Values, Jacobians, products with the Jacobian and its transpose, values per atom and sparse environments keep every bit, and so does `weighted_hessian_vec` of SOAP. `weighted_hessian_vec` of ACE and `directional_second_derivative` of both round differently, by at most 3e-13 of the largest entry. The exception is a spectrum of unit length whose atoms have neighbours only at the very edge of the cutoff: at 3.995 of a cutoff of 4.0 the terms of the second derivative cancel, and the numbers differ by up to 4e-9. The two orders of the directions already disagreed by 7e-9 there in 0.4.1.
 
 ### Fixed
 

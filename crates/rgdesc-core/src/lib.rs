@@ -10,6 +10,7 @@ pub mod analysis;
 pub mod eindir_bridge;
 pub mod enzyme;
 pub mod error;
+pub mod expansion;
 pub mod fast_gemm;
 pub mod geometry;
 pub mod neighbors;
@@ -33,6 +34,7 @@ pub use analysis::{
 #[cfg(feature = "eindir")]
 pub use eindir_bridge::{PullbackEvaluation, PullbackObjective, PullbackStepResult};
 pub use error::DescError;
+pub use expansion::{ExpansionJet, NeighborExpansion, RadialFunctions, SmoothedBasis};
 pub use geometry::{
     CurvatureAdaptiveRetraction, GeodesicRetractionResult, NormalCurvatureReport, PullbackMetric,
     RicciCurvatureReport, RiemannianNewtonCgResult, ScalarCurvatureReport, SecondFundamentalForm,

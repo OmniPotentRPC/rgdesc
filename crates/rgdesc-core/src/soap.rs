@@ -2,12 +2,10 @@
 //! analytic dense Jacobians, sparse per-atom support Jacobians, and matrix-free JVP/VJP.
 
 use crate::error::DescError;
+use crate::expansion::{ListExpansion, PairJets, SecondOrderCoefficients, SmoothedBasis};
 use crate::neighbors::{NeighborList, build_neighbor_list, median_nearest_neighbor_distance};
 use crate::schema::{Aggregation, DescriptorSchema, Normalization};
-use crate::spherical::{
-    CutoffSmoothing, RadialBasis, RadialBasisKind, lm_index, n_lm,
-    real_spherical_harmonics_and_grad, real_spherical_harmonics_and_grad_jet,
-};
+use crate::spherical::{CutoffSmoothing, RadialBasis, RadialBasisKind, n_lm};
 use crate::system::SystemView;
 use crate::traits::{Descriptor, SparseAtomEnvironments};
 use ndarray::{Array2, Array3, ArrayViewMut2};
@@ -225,97 +223,37 @@ impl SoapDescriptor {
         counts
     }
 
-    /// Compute per-atom spherical expansion `c[atom][chan * n_lm + lm]` and optional
-    /// per-pair derivatives `dc[pair_idx][n_idx * n_lm + lm][xyz]` (where `dc` is wrt `vec_ij = r_j - r_i + shift`).
-    fn compute_expansion(
-        &self,
-        sys: &SystemView<'_>,
-        nl: &NeighborList,
-        need_deriv: bool,
-    ) -> Result<SphericalExpansionData, DescError> {
-        let n_atoms = sys.n_atoms();
-        let n_r = self.config.max_radial;
-        let l_max = self.config.max_angular;
-        let n_l_all = l_max + 1;
-        let nlm = n_lm(l_max);
-        let n_chan = self.n_species * n_r;
-        let atom_species = self.resolve_atom_species(sys)?;
-
-        let mut center_radial = vec![0.0; n_r];
-        if self.config.center_atom_weight != 0.0 {
-            self.basis.eval_center_contribution(&mut center_radial);
-        }
-        let y00 = 1.0 / (4.0 * PI).sqrt();
-
-        let mut coeffs = vec![vec![0.0f64; n_chan * nlm]; n_atoms];
-        let mut pair_dcoeffs: Vec<Vec<[f64; 3]>> = if need_deriv {
-            vec![vec![[0.0; 3]; n_r * nlm]; nl.pairs.len()]
-        } else {
-            Vec::new()
+    /// Expansion of the neighbours in `nl` with the radial functions of this plan.
+    fn list_expansion<'a>(
+        &'a self,
+        nl: &'a NeighborList,
+        atom_species: &'a [usize],
+    ) -> ListExpansion<'a, SmoothedBasis<'a>> {
+        let radial = SmoothedBasis {
+            basis: &self.basis,
+            smoothing: self.config.smoothing,
         };
+        ListExpansion::new(radial, nl, atom_species)
+    }
 
-        let mut g = vec![0.0; n_r * n_l_all];
-        let mut dg = vec![0.0; n_r * n_l_all];
-        let mut ylm = vec![0.0; nlm];
-        let mut dylm = vec![[0.0; 3]; nlm];
-
-        for i in 0..n_atoms {
-            if self.config.center_atom_weight != 0.0 {
-                let sp_i = atom_species[i];
-                for n in 0..n_r {
-                    let chan = sp_i * n_r + n;
-                    coeffs[i][chan * nlm] +=
-                        self.config.center_atom_weight * center_radial[n] * y00;
-                }
-            }
-            let start = nl.offsets[i];
-            let end = nl.offsets[i + 1];
-            for p_idx in start..end {
-                let p = nl.pairs[p_idx];
-                let r = p.dist;
-                let (fc, dfc) = self.config.smoothing.eval_and_deriv(r, self.config.cutoff);
-                if fc == 0.0 && dfc == 0.0 {
-                    continue;
-                }
-                self.basis.eval_and_deriv(r, &mut g, &mut dg);
-                real_spherical_harmonics_and_grad(p.vec, l_max, &mut ylm, &mut dylm);
-
-                let sp_j = atom_species[p.j];
-                let inv_r = 1.0 / r;
-                let ur = [p.vec[0] * inv_r, p.vec[1] * inv_r, p.vec[2] * inv_r];
-
-                for n in 0..n_r {
-                    let chan = sp_j * n_r + n;
-                    let c_base = chan * nlm;
-                    let dc_base = n * nlm;
-                    for l in 0..=l_max {
-                        let g_nl = g[n * n_l_all + l];
-                        let dg_nl = dg[n * n_l_all + l];
-                        let rad = fc * g_nl;
-                        let drad = dfc * g_nl + fc * dg_nl;
-                        for m in -(l as isize)..=(l as isize) {
-                            let lm = lm_index(l, m);
-                            let y = ylm[lm];
-                            coeffs[i][c_base + lm] += rad * y;
-                            if need_deriv {
-                                let dy = dylm[lm];
-                                pair_dcoeffs[p_idx][dc_base + lm] = [
-                                    drad * ur[0] * y + rad * dy[0],
-                                    drad * ur[1] * y + rad * dy[1],
-                                    drad * ur[2] * y + rad * dy[2],
-                                ];
-                            }
-                        }
-                    }
+    /// Coefficients `c[atom][chan * n_lm + lm]` without neighbours: the density of the
+    /// centre itself, in the channels of its species.
+    fn center_coefficients(&self, atom_species: &[usize]) -> Vec<Vec<f64>> {
+        let n_r = self.config.max_radial;
+        let nlm = n_lm(self.config.max_angular);
+        let mut coeffs = vec![vec![0.0; self.n_species * n_r * nlm]; atom_species.len()];
+        if self.config.center_atom_weight != 0.0 {
+            let mut center_radial = vec![0.0; n_r];
+            self.basis.eval_center_contribution(&mut center_radial);
+            let y00 = 1.0 / (4.0 * PI).sqrt();
+            for (coeffs, &species) in coeffs.iter_mut().zip(atom_species) {
+                for (n, radial) in center_radial.iter().enumerate() {
+                    coeffs[(species * n_r + n) * nlm] =
+                        self.config.center_atom_weight * radial * y00;
                 }
             }
         }
-
-        Ok(SphericalExpansionData {
-            atom_species,
-            coeffs,
-            pair_dcoeffs,
-        })
+        coeffs
     }
 
     /// Evaluate per-atom SOAP power spectra `P[atom, feat]` and optional pre-normalized rows.
@@ -329,11 +267,13 @@ impl SoapDescriptor {
         let l_max = self.config.max_angular;
         let nlm = n_lm(l_max);
         let n_chan = self.n_species * n_r;
-        let exp = self.compute_expansion(sys, nl, false)?;
+        let atom_species = self.resolve_atom_species(sys)?;
+        let mut c = self.center_coefficients(&atom_species);
+        self.list_expansion(nl, &atom_species).add(&mut c);
 
         let mut out = Array2::<f64>::zeros((n_atoms, self.d_atom));
         for i in 0..n_atoms {
-            let ci = &exp.coeffs[i];
+            let ci = &c[i];
             let mut feat = 0usize;
             for c1 in 0..n_chan {
                 let b1 = c1 * nlm;
@@ -377,7 +317,11 @@ impl SoapDescriptor {
             return scaled.eval_sparse_environments(sys);
         }
         let nl = build_neighbor_list(sys, self.config.cutoff)?;
-        let exp = self.compute_expansion(sys, &nl, true)?;
+        let atom_species = self.resolve_atom_species(sys)?;
+        let mut c = self.center_coefficients(&atom_species);
+        let pair_dcoeffs = self
+            .list_expansion(&nl, &atom_species)
+            .add_with_gradients(&mut c);
 
         let n_atoms = sys.n_atoms();
         let n_r = self.config.max_radial;
@@ -385,16 +329,7 @@ impl SoapDescriptor {
         let nlm = n_lm(l_max);
         let n_chan = self.n_species * n_r;
 
-        // Map global atom index -> moving-atom slot (None if frozen)
-        let mut atom_to_mov: Vec<Option<usize>> = vec![None; n_atoms];
-        let mut mov_count = 0usize;
-        for i in 0..n_atoms {
-            let is_mov = sys.moving_mask.is_none_or(|m| m[i]);
-            if is_mov {
-                atom_to_mov[i] = Some(mov_count);
-                mov_count += 1;
-            }
-        }
+        let atom_to_mov = sys.moving_slots();
 
         let mut features = Array2::<f64>::zeros((n_atoms, self.d_atom));
         let mut center_indices = Vec::with_capacity(n_atoms);
@@ -420,7 +355,7 @@ impl SoapDescriptor {
             sup.dedup();
 
             let mut block = Array3::<f64>::zeros((sup.len(), 3, self.d_atom));
-            let ci = &exp.coeffs[i];
+            let ci = &c[i];
 
             // Compute raw power spectrum and raw derivative wrt every moving atom in support
             let mut raw_p = vec![0.0; self.d_atom];
@@ -458,8 +393,8 @@ impl SoapDescriptor {
                 if slot_i.is_none() && slot_j.is_none() {
                     continue;
                 }
-                let sp_j = exp.atom_species[p.j];
-                let dcp = &exp.pair_dcoeffs[p_idx];
+                let sp_j = atom_species[p.j];
+                let dcp = &pair_dcoeffs[p_idx];
 
                 let mut feat = 0usize;
                 for c1 in 0..n_chan {
@@ -564,12 +499,6 @@ impl SoapDescriptor {
             jacobian_blocks,
         })
     }
-}
-
-struct SphericalExpansionData {
-    atom_species: Vec<usize>,
-    coeffs: Vec<Vec<f64>>,
-    pair_dcoeffs: Vec<Vec<[f64; 3]>>,
 }
 
 /// Apply normalization in place to a vector.
@@ -1007,120 +936,22 @@ impl Descriptor for SoapDescriptor {
         let atom_species = self.resolve_atom_species(sys)?;
         let nl = build_neighbor_list(sys, self.config.cutoff)?;
 
-        let mut u_atom = vec![[0.0f64; 3]; n_atoms];
-        let mut v_atom = vec![[0.0f64; 3]; n_atoms];
-        let mut mc = 0usize;
-        for i in 0..n_atoms {
-            if sys.moving_mask.is_none_or(|m| m[i]) {
-                u_atom[i] = [u[3 * mc], u[3 * mc + 1], u[3 * mc + 2]];
-                v_atom[i] = [v[3 * mc], v[3 * mc + 1], v[3 * mc + 2]];
-                mc += 1;
-            }
-        }
-
-        let n_r = self.config.max_radial;
         let l_max = self.config.max_angular;
-        let n_l_all = l_max + 1;
         let nlm = n_lm(l_max);
-        let n_chan = self.n_species * n_r;
+        let n_chan = self.n_species * self.config.max_radial;
 
-        let mut center_radial = vec![0.0; n_r];
-        if self.config.center_atom_weight != 0.0 {
-            self.basis.eval_center_contribution(&mut center_radial);
-        }
-        let y00 = 1.0 / (4.0 * PI).sqrt();
-
-        let mut c = vec![vec![0.0f64; n_chan * nlm]; n_atoms];
-        let mut dc_u = vec![vec![0.0f64; n_chan * nlm]; n_atoms];
-        let mut dc_v = vec![vec![0.0f64; n_chan * nlm]; n_atoms];
-        let mut d2c_uv = vec![vec![0.0f64; n_chan * nlm]; n_atoms];
-
-        let mut g = vec![0.0; n_r * n_l_all];
-        let mut dg = vec![0.0; n_r * n_l_all];
-        let mut d2g = vec![0.0; n_r * n_l_all];
-        let mut ylm = vec![0.0; nlm];
-        let mut dylm = vec![[0.0; 3]; nlm];
-        let mut dy_v = vec![0.0; nlm];
-        let mut ddy_v = vec![[0.0; 3]; nlm];
-
-        for i in 0..n_atoms {
-            if self.config.center_atom_weight != 0.0 {
-                let sp_i = atom_species[i];
-                for n in 0..n_r {
-                    let chan = sp_i * n_r + n;
-                    c[i][chan * nlm] += self.config.center_atom_weight * center_radial[n] * y00;
-                }
-            }
-            for p in nl.neighbors_of(i) {
-                let r = p.dist;
-                let (fc, dfc, d2fc) = self
-                    .config
-                    .smoothing
-                    .eval_deriv_and_second(r, self.config.cutoff);
-                if fc == 0.0 && dfc == 0.0 && d2fc == 0.0 {
-                    continue;
-                }
-                let du = [
-                    u_atom[p.j][0] - u_atom[i][0],
-                    u_atom[p.j][1] - u_atom[i][1],
-                    u_atom[p.j][2] - u_atom[i][2],
-                ];
-                let dv_v = [
-                    v_atom[p.j][0] - v_atom[i][0],
-                    v_atom[p.j][1] - v_atom[i][1],
-                    v_atom[p.j][2] - v_atom[i][2],
-                ];
-                self.basis
-                    .eval_deriv_and_second(r, &mut g, &mut dg, &mut d2g);
-                real_spherical_harmonics_and_grad_jet(
-                    p.vec, dv_v, l_max, &mut ylm, &mut dylm, &mut dy_v, &mut ddy_v,
-                );
-
-                let sp_j = atom_species[p.j];
-                let inv_r = 1.0 / r;
-                let ur = [p.vec[0] * inv_r, p.vec[1] * inv_r, p.vec[2] * inv_r];
-                let dr_u = ur[0] * du[0] + ur[1] * du[1] + ur[2] * du[2];
-                let dr_v = ur[0] * dv_v[0] + ur[1] * dv_v[1] + ur[2] * dv_v[2];
-                let dur_v = [
-                    (dv_v[0] - dr_v * ur[0]) * inv_r,
-                    (dv_v[1] - dr_v * ur[1]) * inv_r,
-                    (dv_v[2] - dr_v * ur[2]) * inv_r,
-                ];
-                let dur_v_dot_du = dur_v[0] * du[0] + dur_v[1] * du[1] + dur_v[2] * du[2];
-
-                for n in 0..n_r {
-                    let chan = sp_j * n_r + n;
-                    let c_base = chan * nlm;
-                    for l in 0..=l_max {
-                        let g_nl = g[n * n_l_all + l];
-                        let dg_nl = dg[n * n_l_all + l];
-                        let d2g_nl = d2g[n * n_l_all + l];
-                        let rad = fc * g_nl;
-                        let drad = dfc * g_nl + fc * dg_nl;
-                        let d2rad = d2fc * g_nl + 2.0 * dfc * dg_nl + fc * d2g_nl;
-                        let m_start = l * l;
-                        let m_end = m_start + 2 * l + 1;
-                        for lm in m_start..m_end {
-                            let y = ylm[lm];
-                            let dy = dylm[lm];
-                            let dy_v_lm = dy_v[lm];
-                            let ddy_v_lm = ddy_v[lm];
-                            let dy_u_lm = dy[0] * du[0] + dy[1] * du[1] + dy[2] * du[2];
-                            let ddy_uv =
-                                ddy_v_lm[0] * du[0] + ddy_v_lm[1] * du[1] + ddy_v_lm[2] * du[2];
-
-                            c[i][c_base + lm] += rad * y;
-                            dc_u[i][c_base + lm] += drad * dr_u * y + rad * dy_u_lm;
-                            dc_v[i][c_base + lm] += drad * dr_v * y + rad * dy_v_lm;
-                            d2c_uv[i][c_base + lm] += (d2rad * dr_v * y + drad * dy_v_lm) * dr_u
-                                + drad * y * dur_v_dot_du
-                                + drad * dr_v * dy_u_lm
-                                + rad * ddy_uv;
-                        }
-                    }
-                }
-            }
-        }
+        let mut c = self.center_coefficients(&atom_species);
+        let SecondOrderCoefficients {
+            along_u: dc_u,
+            along_v: dc_v,
+            along_uv: d2c_uv,
+        } = self
+            .list_expansion(&nl, &atom_species)
+            .add_with_second_order(
+                &mut c,
+                &sys.atom_displacements(u),
+                &sys.atom_displacements(v),
+            );
 
         // Per-atom raw power spectrum 2nd-order jets
         let mut p_raw = vec![vec![0.0f64; self.d_atom]; n_atoms];
@@ -1327,153 +1158,23 @@ impl Descriptor for SoapDescriptor {
         }
         let nl = build_neighbor_list(sys, self.config.cutoff)?;
 
-        let mut atom_to_mov: Vec<Option<usize>> = vec![None; n_atoms];
-        let mut v_atom = vec![[0.0f64; 3]; n_atoms];
-        let mut mc = 0usize;
-        for i in 0..n_atoms {
-            if sys.moving_mask.is_none_or(|m| m[i]) {
-                atom_to_mov[i] = Some(mc);
-                v_atom[i] = [v[3 * mc], v[3 * mc + 1], v[3 * mc + 2]];
-                mc += 1;
-            }
-        }
-
+        let atom_to_mov = sys.moving_slots();
         let n_r = self.config.max_radial;
         let l_max = self.config.max_angular;
-        let n_l_all = l_max + 1;
         let nlm = n_lm(l_max);
         let n_chan = self.n_species * n_r;
 
-        let mut center_radial = vec![0.0; n_r];
-        if self.config.center_atom_weight != 0.0 {
-            self.basis.eval_center_contribution(&mut center_radial);
-        }
-        let y00 = 1.0 / (4.0 * PI).sqrt();
-
         // Step 1: Forward 1-jet (c, dc_v) + per-pair (grad_h, hess_h_v) for active pairs
-        let mut c = vec![vec![0.0f64; n_chan * nlm]; n_atoms];
-        let mut dc_v = vec![vec![0.0f64; n_chan * nlm]; n_atoms];
-        let mut pair_grad: Vec<Vec<[f64; 3]>> = vec![Vec::new(); nl.pairs.len()];
-        let mut pair_hess_v: Vec<Vec<[f64; 3]>> = vec![Vec::new(); nl.pairs.len()];
-
-        let mut g = vec![0.0; n_r * n_l_all];
-        let mut dg = vec![0.0; n_r * n_l_all];
-        let mut d2g = vec![0.0; n_r * n_l_all];
-        let mut ylm = vec![0.0; nlm];
-        let mut dylm = vec![[0.0; 3]; nlm];
-        let mut dy_v = vec![0.0; nlm];
-        let mut ddy_v = vec![[0.0; 3]; nlm];
-
-        for i in 0..n_atoms {
-            if self.config.center_atom_weight != 0.0 {
-                let sp_i = atom_species[i];
-                for n in 0..n_r {
-                    let chan = sp_i * n_r + n;
-                    c[i][chan * nlm] += self.config.center_atom_weight * center_radial[n] * y00;
-                }
-            }
-            let start = nl.offsets[i];
-            let end = nl.offsets[i + 1];
-            for p_idx in start..end {
-                let p = nl.pairs[p_idx];
-                let r = p.dist;
-                let active =
-                    p.i != p.j && (atom_to_mov[p.i].is_some() || atom_to_mov[p.j].is_some());
-                let sp_j = atom_species[p.j];
-
-                if !active {
-                    let (fc, _) = self.config.smoothing.eval_and_deriv(r, self.config.cutoff);
-                    if fc == 0.0 {
-                        continue;
-                    }
-                    self.basis.eval_and_deriv(r, &mut g, &mut dg);
-                    real_spherical_harmonics_and_grad(p.vec, l_max, &mut ylm, &mut dylm);
-                    for n in 0..n_r {
-                        let chan = sp_j * n_r + n;
-                        let c_base = chan * nlm;
-                        for l in 0..=l_max {
-                            let rad = fc * g[n * n_l_all + l];
-                            let m_start = l * l;
-                            let m_end = m_start + 2 * l + 1;
-                            for lm in m_start..m_end {
-                                c[i][c_base + lm] += rad * ylm[lm];
-                            }
-                        }
-                    }
-                    continue;
-                }
-
-                let (fc, dfc, d2fc) = self
-                    .config
-                    .smoothing
-                    .eval_deriv_and_second(r, self.config.cutoff);
-                if fc == 0.0 && dfc == 0.0 && d2fc == 0.0 {
-                    continue;
-                }
-                let dv_v = [
-                    v_atom[p.j][0] - v_atom[i][0],
-                    v_atom[p.j][1] - v_atom[i][1],
-                    v_atom[p.j][2] - v_atom[i][2],
-                ];
-                self.basis
-                    .eval_deriv_and_second(r, &mut g, &mut dg, &mut d2g);
-                real_spherical_harmonics_and_grad_jet(
-                    p.vec, dv_v, l_max, &mut ylm, &mut dylm, &mut dy_v, &mut ddy_v,
-                );
-
-                let inv_r = 1.0 / r;
-                let ur = [p.vec[0] * inv_r, p.vec[1] * inv_r, p.vec[2] * inv_r];
-                let dr_v = ur[0] * dv_v[0] + ur[1] * dv_v[1] + ur[2] * dv_v[2];
-                let dur_v = [
-                    (dv_v[0] - dr_v * ur[0]) * inv_r,
-                    (dv_v[1] - dr_v * ur[1]) * inv_r,
-                    (dv_v[2] - dr_v * ur[2]) * inv_r,
-                ];
-
-                let mut grad_buf = vec![[0.0f64; 3]; n_r * nlm];
-                let mut hess_buf = vec![[0.0f64; 3]; n_r * nlm];
-                for n in 0..n_r {
-                    let chan = sp_j * n_r + n;
-                    let c_base = chan * nlm;
-                    let p_base = n * nlm;
-                    for l in 0..=l_max {
-                        let g_nl = g[n * n_l_all + l];
-                        let dg_nl = dg[n * n_l_all + l];
-                        let d2g_nl = d2g[n * n_l_all + l];
-                        let rad = fc * g_nl;
-                        let drad = dfc * g_nl + fc * dg_nl;
-                        let d2rad = d2fc * g_nl + 2.0 * dfc * dg_nl + fc * d2g_nl;
-                        let m_start = l * l;
-                        let m_end = m_start + 2 * l + 1;
-                        for lm in m_start..m_end {
-                            let y = ylm[lm];
-                            let dy = dylm[lm];
-                            let dy_v_lm = dy_v[lm];
-                            let ddy_v_lm = ddy_v[lm];
-
-                            c[i][c_base + lm] += rad * y;
-                            dc_v[i][c_base + lm] += drad * dr_v * y + rad * dy_v_lm;
-
-                            grad_buf[p_base + lm] = [
-                                drad * ur[0] * y + rad * dy[0],
-                                drad * ur[1] * y + rad * dy[1],
-                                drad * ur[2] * y + rad * dy[2],
-                            ];
-                            let c_ur = d2rad * dr_v * y + drad * dy_v_lm;
-                            let c_dur = drad * y;
-                            let c_dy = drad * dr_v;
-                            hess_buf[p_base + lm] = [
-                                c_ur * ur[0] + c_dur * dur_v[0] + c_dy * dy[0] + rad * ddy_v_lm[0],
-                                c_ur * ur[1] + c_dur * dur_v[1] + c_dy * dy[1] + rad * ddy_v_lm[1],
-                                c_ur * ur[2] + c_dur * dur_v[2] + c_dy * dy[2] + rad * ddy_v_lm[2],
-                            ];
-                        }
-                    }
-                }
-                pair_grad[p_idx] = grad_buf;
-                pair_hess_v[p_idx] = hess_buf;
-            }
-        }
+        let mut c = self.center_coefficients(&atom_species);
+        let PairJets {
+            along: dc_v,
+            gradients: pair_grad,
+            gradients_along: pair_hess_v,
+        } = self.list_expansion(&nl, &atom_species).add_with_jets(
+            &mut c,
+            &sys.atom_displacements(v),
+            |atom| atom_to_mov[atom].is_some(),
+        );
 
         // Step 2: Forward 1-jet of raw per-atom power spectrum (p_raw, dp_v_raw)
         let mut p_raw = vec![vec![0.0f64; self.d_atom]; n_atoms];
