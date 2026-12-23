@@ -235,6 +235,53 @@ fn riemannian_step_and_diagnostics(
 }
 #+end_src
 
+Both functions on three images of HCN, in which the hydrogen atom leaves the axis.
+A harmonic energy \(E = \tfrac{1}{2} \|\mathbf{x} - \mathbf{x}_0\|^2\) with the first
+image as \(\mathbf{x}_0\) stands for the potential, so its Hessian is the identity:
+
+#+begin_src rust
+use rgdesc_core::{
+    CellSpec, PullbackConfig, SoapConfig, SoapDescriptor, SystemView,
+};
+
+let species = [1u32, 6, 7];
+let images = [
+    [[0.00, 0.00, 0.00], [1.06, 0.00, 0.00], [2.22, 0.00, 0.00]],
+    [[0.06, 0.35, 0.00], [1.06, 0.00, 0.00], [2.22, 0.00, 0.00]],
+    [[0.24, 0.66, 0.00], [1.06, 0.00, 0.00], [2.22, 0.00, 0.00]],
+];
+let soap = SoapDescriptor::new(SoapConfig {
+    species_vocab: vec![1, 6, 7],
+    ..Default::default()
+})?;
+
+let (tangent, spring_step) = pullback_tangent_and_spring(
+    &soap,
+    &images[0],
+    &images[1],
+    &images[2],
+    &species,
+    CellSpec::Free,
+    1.0, // spring constant
+    PullbackConfig::oas(0.1, 1.0), // steps of at most 0.1 A
+)?;
+assert!((tangent.dot(&tangent) - 1.0).abs() < 1e-12);
+assert!(spring_step.dot(&spring_step).sqrt() <= 0.1 * (1.0 + 1e-12));
+
+let sys = SystemView::new(&images[1], Some(&species), CellSpec::Free, None)?;
+let gradient: Vec<f64> = images[1]
+    .as_flattened()
+    .iter()
+    .zip(images[0].as_flattened())
+    .map(|(x, x0)| x - x0)
+    .collect();
+let step: Vec<f64> = gradient.iter().map(|g| -0.1 * g).collect();
+let previous = spring_step.to_vec();
+riemannian_step_and_diagnostics(
+    &soap, &sys, &gradient, &step, &step, &previous, &tangent.to_vec(),
+)?;
+#+end_src
+
 See @@rst::doc:`../tutorials/riemannian_pullback_geometry`@@ for an end-to-end
 walkthrough covering ~PullbackMetric::from_descriptor_with_basis~ (caller-supplied
 horizontal bases with exact unit-trace shrinkage),

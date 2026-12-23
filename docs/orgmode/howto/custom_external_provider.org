@@ -96,7 +96,7 @@ let provider = ExternalProvider::new(
     1,
     1,
     r#"{"formula":"Rg^2","units":"angstrom^2"}"#,
-    eval_fn,
+    eval_fn.clone(),
     Some(eval_jac_fn),
 );
 
@@ -109,17 +109,23 @@ println!("digest={}, Rg^2={:.4}, jac={:?}", provider.schema().digest().to_hex(),
 * Value-only providers (no Jacobian)
 
 If an external model only provides descriptor values (for example, clustering
-or active-atom screening without pullback), pass ~None~ for ~eval_jac_fn~:
+or active-atom screening without pullback), pass ~None~ for ~eval_jac_fn~. Here
+the function of the example above stands for such a model:
 
 #+begin_src rust
-let provider = ExternalProvider::new(
-    "pet_mad_latent",
+use rgdesc_core::{DescError, Descriptor, ExternalProvider};
+
+let values_only = ExternalProvider::new(
+    "radius_of_gyration_sq",
     1,
-    256,
-    r#"{"checkpoint_sha256":"...","layer":"last_invariant"}"#,
+    1,
+    r#"{"formula":"Rg^2","units":"angstrom^2"}"#,
     eval_fn,
     None,
 );
+assert_eq!(values_only.compute(&sys)?, val);
+let refused = values_only.compute_with_jacobian(&sys);
+assert!(matches!(refused, Err(DescError::Unsupported(_))));
 #+end_src
 
 Calling ~eval~ or ~compute~ succeeds as usual, while calling
