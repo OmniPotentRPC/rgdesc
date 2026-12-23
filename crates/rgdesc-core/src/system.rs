@@ -88,6 +88,29 @@ impl<'a> SystemView<'a> {
         }
     }
 
+    /// Position of every atom among the moving atoms, `None` for a frozen one.
+    pub(crate) fn moving_slots(&self) -> Vec<Option<usize>> {
+        let mut slots = vec![None; self.n_atoms()];
+        for (slot, atom) in self.moving_indices().into_iter().enumerate() {
+            slots[atom] = Some(slot);
+        }
+        slots
+    }
+
+    /// Displacement of every atom for the displacements `moving` of the moving atoms,
+    /// three numbers each.
+    pub(crate) fn atom_displacements(&self, moving: &[f64]) -> Vec<[f64; 3]> {
+        let mut displacements = vec![[0.0; 3]; self.n_atoms()];
+        for (atom, d) in self
+            .moving_indices()
+            .into_iter()
+            .zip(moving.chunks_exact(3))
+        {
+            displacements[atom] = [d[0], d[1], d[2]];
+        }
+        displacements
+    }
+
     pub fn moving_indices(&self) -> Vec<usize> {
         match self.moving_mask {
             None => (0..self.positions.len()).collect(),
