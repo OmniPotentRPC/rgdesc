@@ -4,7 +4,7 @@
 #   doxygen Doxyfile
 
 PROJECT_NAME           = "rgdesc"
-PROJECT_NUMBER         = "0.3.1"
+PROJECT_NUMBER         = "0.4.0"
 PROJECT_BRIEF          = "Differentiable atomistic structural descriptors, exact 1st/2nd-order AD, and isometric-graph Levi-Civita Riemannian pullback geometry (C ABI v1.0 and C++20)"
 PROJECT_LOGO           = "source/_static/favicon-48x48.png"
 
