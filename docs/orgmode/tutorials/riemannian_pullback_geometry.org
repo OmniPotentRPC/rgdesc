@@ -575,9 +575,9 @@ int main() {
 
 ** Fortran 2008 (~fortran/src/rgdesc.f90~)
 
-The Fortran 2008 bindings expose ~rgdesc_plan~ and ~rgdesc_pullback_metric~
-with deterministic ~final~ cleanup and zero-copy ~(3, n_atoms)~ coordinate
-storage:
+~rgdesc_plan~ and ~rgdesc_pullback_metric~ take bare positions of the shape
+~(3, n_atoms)~ for atoms in free space, as here, or a ~rgdesc_system~ with a cell
+and frozen atoms:
 
 #+begin_src fortran
 program riemannian_soap_demo
@@ -634,7 +634,9 @@ program riemannian_soap_demo
   if (st /= RGDESC_OK) error stop "metric%sectional_curvature failed"
 
   print '(A,ES13.5,A,ES13.5)', "kappa_N = ", kappa_n, ", K(u,v) = ", k_sec
-  ! metric and plan finalize deterministically on scope exit
+  ! The variables of a main program are not finalized.
+  call metric%destroy()
+  call plan%destroy()
 end program riemannian_soap_demo
 #+end_src
 

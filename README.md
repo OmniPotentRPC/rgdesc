@@ -39,7 +39,7 @@ Pure-Rust differentiable atomistic structural descriptors, exact matrix-free ana
   - **Rust** (`rgdesc-core`, `rgdesc-conf`, `rgdesc-capi`, optional `rgdesc-metatensor`)
   - **C ABI** (`include/rgdesc.h`, with 2nd-order AD and `rgdesc_pullback_metric_t` Riemannian geometry, `cargo-c`, `pkg-config`, Meson, CMake)
   - **C++20** (`include/rgdesc.hpp`, header-only RAII `Plan` + `PullbackMetric` + `std::span` + optional Eigen)
-  - **Fortran 2008** (`fortran/src/rgdesc_ffi.f90` + `rgdesc.f90`, OOP `rgdesc_plan` + `rgdesc_pullback_metric` with 2nd-order AD and Levi-Civita Riemannian geometry parity, `fpm` and Meson)
+  - **Fortran 2008** (`fortran/src/rgdesc_ffi.f90` + `rgdesc.f90`: `rgdesc_system` with cells and frozen atoms, `rgdesc_plan` with dense, sparse and 2nd-order derivatives, `rgdesc_pullback_metric` with Levi-Civita Riemannian geometry, `fpm` and Meson)
   - **Python** (`PyO3`/`maturin` `abi3-py310`, NumPy, DLPack, ASE, optional `metatensor`)
 - **Single-source Cap'n Proto binary wire**: cross-language configuration exchange uses `rgconf` (`--features capnp-wire`, `rgconf::descriptor_capnp::rg_desc_config`) directly with no INI or JSON strings over FFI.
 

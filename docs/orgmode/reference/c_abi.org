@@ -275,20 +275,51 @@ Namespace ~rgdesc~ provides:
   before ~rgdesc.hpp~): ~as_eigen_vector~, ~as_eigen_jacobian~,
   ~as_eigen_step~, and ~system_from_eigen~.
 
-* Fortran 2008 OOP parity (~fortran/src/{rgdesc_ffi,rgdesc}.f90~)
+* Fortran 2008 modules (~fortran/src/{rgdesc_ffi,rgdesc}.f90~)
 
-Module ~rgdesc~ wraps ~rgdesc_ffi~ (~iso_c_binding~) with deterministic ~final~
-cleanup and zero-copy ~(3, n_atoms)~ coordinate storage:
+Module ~rgdesc_ffi~ declares every function and struct of ~rgdesc.h~ with
+~iso_c_binding~. Module ~rgdesc~ puts derived types with ~final~ cleanup around
+them. Coordinates have the shape ~(3, n_atoms)~ and a Jacobian has the shape
+~(3 * n_moving, D)~, the order in memory of the C library. All indices start at 1.
+
+- ~rgdesc_system~: atoms with their species, their cell and the choice of the
+  moving ones. It owns copies of its arrays.
+  - ~init(positions, status, atomic_numbers, cell_lengths, cell_vectors, periodic, moving)~:
+    all arguments after ~status~ are optional. ~cell_lengths~ are the sides of an
+    orthorhombic cell, and ~cell_vectors(:, k)~ is lattice vector ~k~ of a general
+    one; without either the atoms are in free space. A cell is periodic along
+    every vector unless ~periodic~ says otherwise. Derivatives are taken with
+    respect to the atoms whose ~moving~ is true, by default all.
+  - ~set_positions(positions, status)~ moves the atoms and keeps the rest.
+  - ~n_atoms()~, ~n_moving()~ and ~n_dof()~, which is ~3 * n_moving()~.
 - ~rgdesc_plan~: ~init_soap~, ~init_ace~, ~init_invdist~, ~init_morse~,
-  ~init_steinhardt~, ~dim~, ~eval~, ~eval_jacobian~, ~jvp~, ~vjp~,
-  ~supports_second_order~, ~directional_second_derivative~,
-  ~weighted_hessian_vec~, ~destroy~.
+  ~init_pair_angular_chiral~, ~init_steinhardt~, ~init_from_capnp~, ~dim~,
+  ~eval~, ~eval_jacobian~, ~eval_sparse~, ~jvp~, ~vjp~, ~supports_second_order~,
+  ~directional_second_derivative~, ~weighted_hessian_vec~, ~digest_hex~,
+  ~destroy~.
+- ~rgdesc_sparse_environments~: the result of ~eval_sparse~ with the fields of
+  ~rgdesc_sparse_t~ as allocatable arrays: ~features(d_atom, n_centers)~,
+  ~center_indices~, ~center_species~, ~support_offsets~, ~support~ and
+  ~blocks(d_atom, 3, n_blocks)~.
 - ~rgdesc_pullback_metric~: ~init~, ~destroy~, ~eff_damping~, ~oas_rho~,
   ~trace_gram~, ~free_dim~, ~n_dof~, ~inner~, ~norm~, ~riemannian_gradient~,
   ~christoffel~, ~geodesic_retract~, ~curvature_adaptive_retract~,
   ~parallel_transport~, ~riemannian_hvp~, ~normal_curvature~,
   ~sectional_curvature~, ~ricci_curvature~, ~scalar_curvature~.
+- Procedures of the module: ~rgdesc_solve_pullback~ (the step of
+  ~rgdesc_pullback~ from a Jacobian), ~rgdesc_find_active_atoms~,
+  ~rgdesc_soap_to_capnp~ and ~rgdesc_error_message~, the text of
+  ~rgdesc_last_error~.
 
-An array section with a stride, such as ~positions(:, 1:n:2)~, is packed into a
-copy for the duration of the call; contiguous arrays are read in place. Arrays
-whose sizes do not fit together are refused with ~RGDESC_ERR_DIM_MISMATCH~.
+Every method that depends on the atoms takes a ~rgdesc_system~, or bare
+~positions~ with optional ~atomic_numbers~ for atoms in free space. Array sections
+with a stride, such as ~positions(:, 1:n:2)~, are accepted everywhere.
+
+Arrays whose sizes do not fit together are refused with
+~RGDESC_ERR_DIM_MISMATCH~. Two cells at once, or periodic directions without a
+cell, are refused with ~RGDESC_ERR_INVALID_GEOMETRY~. A system whose ~init~ failed
+holds no atoms, and an evaluation with it returns the same status.
+
+A plan or metric that is a local variable of a procedure is released at the end
+of the procedure. Fortran does not finalize the variables of a main program, so
+call ~destroy~ there.

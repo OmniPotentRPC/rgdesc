@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "rgdesc"
-version = "0.4.0"
+version = "0.4.1"
 description = "Differentiable atomistic structural descriptors, exact 1st/2nd-order derivatives, and Riemannian pullback geometry (SOAP, ACE, pair, Steinhardt)."
 readme = "README.md"
 license = { text = "MIT" }

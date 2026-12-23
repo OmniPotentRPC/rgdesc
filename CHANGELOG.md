@@ -4,6 +4,17 @@ All notable changes to `rgdesc` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Fortran: `rgdesc_system` holds atoms with an orthorhombic or triclinic cell, its periodic directions and frozen atoms. Every method of `rgdesc_plan` and `rgdesc_pullback_metric` that depends on the atoms accepts it in place of the positions. Until now these methods evaluated atoms in free space only, and a cell or frozen atoms needed the C structures. Calls with positions work as before.
+- Fortran: `eval_sparse` with the result type `rgdesc_sparse_environments`, `init_pair_angular_chiral`, `init_from_capnp` and `digest_hex` of `rgdesc_plan`, and the procedures `rgdesc_find_active_atoms`, `rgdesc_soap_to_capnp` and `rgdesc_error_message`. `rgdesc_solve_pullback` accepts `weights`, `frozen_mask` and `remove_translation`. Module `rgdesc_ffi` declares every function of `rgdesc.h`.
+
+### Fixed
+
+- The Fortran example of the tutorial for C, C++ and Fortran used types and methods that the modules do not have. It now compiles and shows a molecule, a crystal with a frozen atom, and sparse derivatives. The `fpm` dependency on the page is the directory `fortran/` of a checkout; the `git` form it had before fails, because `fpm` looks for its manifest at the root of the repository.
+
+## [0.4.1] - 2026-12-23
+
 ### Fixed
 
 - **Values change:** the chiral moment, the last feature of `PairAngularChiralDescriptor` with `include_chiral`, sums over all neighbours of an atom. Up to 0.4.0 it stopped after the first eight of the neighbour list. The value and its derivatives change for every system in which an atom has more than eight neighbours within the cutoff; there the old value also depended on the order in which the atoms were listed. With at most eight neighbours per atom only the last bits can differ. The digest changes with the definition: the schema version is 2 for every plan with `include_chiral`, so stored digests of such plans do not match those of 0.4.0. Without `include_chiral` nothing changes. The cost of the moment grows linearly with the number of neighbours, no longer with its cube.
@@ -13,6 +24,10 @@ All notable changes to `rgdesc` are documented in this file.
 
 - `rgdesc_eval_sparse` and `rgdesc_sparse_free` in C, `Plan::eval_sparse` in C++, `Plan.eval_sparse` in Python and `eval_sparse_environments` in the trait `Descriptor` give the features of every atom with their derivatives as sparse blocks. Until now only the Rust type `SoapDescriptor` had them. SOAP plans implement them, the other families refuse. `SparseAtomEnvironments::into_packed` gives the blocks of all atoms in one array. ABI minor is 2.
 - `rgdesc_plan_create_pair_angular_chiral` in C and `Plan::pair_angular_chiral` in C++ create plans for the pair, angular and chiral features, which only Rust and Python could create.
+
+### Changed
+
+- `rgdesc-conf` accepts `rgconf` 0.6 and 0.7. Both have the same schema for a descriptor configuration, so messages and plans do not change. `rgdesc_conf::descriptor_capnp` is the module of the version that the lock file of a program has.
 
 ## [0.4.0] - 2026-12-23
 

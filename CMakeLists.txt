@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(
     rgdesc
-    VERSION 0.4.0
+    VERSION 0.4.1
     DESCRIPTION "Differentiable atomistic structural descriptors, exact 1st/2nd-order derivatives, and Riemannian pullback geometry"
     HOMEPAGE_URL "https://rgdesc.rgoswami.me"
     LANGUAGES C CXX
