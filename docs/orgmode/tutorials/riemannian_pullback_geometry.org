@@ -465,6 +465,8 @@ structures:
 #+begin_src toml
 [dependencies]
 rgdesc-core = { version = "0.4", features = ["eindir", "readcon"] }
+eindir-core = "0.6"
+readcon-core = "0.27"
 #+end_src
 
 #+begin_src rust

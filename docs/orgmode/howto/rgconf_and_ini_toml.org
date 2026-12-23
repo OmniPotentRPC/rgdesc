@@ -39,23 +39,39 @@ assert_eq!(plan.schema().family, "soap");
 
 * Binary Cap'n Proto across C, C++20, and Python
 
-In C / C++20 (using ~libcapnp~ against ~rgconf~'s ~descriptor.capnp~):
+In C++20, ~libcapnp~ writes the message with the classes that ~capnp~ generates from
+the schemas of ~rgconf~:
+
+#+begin_src console
+$ schemas=$(pkg-config --variable=schemadir rgconf)
+$ capnp compile -I"$schemas" --src-prefix="$schemas" -oc++:. "$schemas"/*.capnp
+$ c++ -std=c++20 -I. example.cpp *.capnp.c++ $(pkg-config --cflags --libs capnp) -lrgdesc -o example
+#+end_src
 
 #+begin_src cpp
+#include <capnp/message.h>
+#include <capnp/serialize.h>
+#include <iostream>
 #include <rgdesc.hpp>
 #include "descriptor.capnp.h"
-#include <capnp/serialize.h>
 
-capnp::MallocMessageBuilder msg;
-auto root = msg.initRoot<RgDescConfig>();
-auto soap = root.initDescriptor().initSoap();
-soap.setCutoffAngstrom(4.5);
-soap.setMaxRadial(6);
-soap.setMaxAngular(4);
-auto words = capnp::messageToFlatArray(msg);
-auto bytes = words.asBytes();
-auto plan = rgdesc::Plan::from_capnp({bytes.begin(), bytes.size()});
+int main() {
+    capnp::MallocMessageBuilder message;
+    auto soap = message.initRoot<RgDescConfig>().initDescriptor().initSoap();
+    soap.setCutoffAngstrom(4.5);
+    soap.setMaxRadial(6);
+    soap.setMaxAngular(4);
+
+    const auto words = capnp::messageToFlatArray(message);
+    const auto bytes = words.asBytes();
+    const auto plan = rgdesc::Plan::from_capnp({bytes.begin(), bytes.size()});
+    std::cout << plan.digest_hex() << '\n';
+}
 #+end_src
+
+A program in C or C++ that needs no ~libcapnp~ of its own fills a
+~rgdesc_soap_config_t~ and calls ~rgdesc_soap_config_to_capnp~ (in C++
+~rgdesc::Plan::soap_config_to_capnp~).
 
 In Python:
 

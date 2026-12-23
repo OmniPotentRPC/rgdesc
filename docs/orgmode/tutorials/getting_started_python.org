@@ -42,7 +42,7 @@ positions = np.array(
 )
 atomic_numbers = np.array([1, 6, 7], dtype=np.uint32)
 
-plan = rgdesc.PyPlan.soap(
+plan = rgdesc.Plan.soap(
     cutoff=4.0,
     n_max=6,
     l_max=4,
@@ -120,7 +120,7 @@ pbc = tuple(bool(x) for x in slab.pbc)  # (True, True, False)
 z_mid = np.median(slab_positions[:, 2])
 moving_mask = slab_positions[:, 2] >= z_mid
 
-slab_plan = rgdesc.PyPlan.soap(
+slab_plan = rgdesc.Plan.soap(
     cutoff=4.5,
     n_max=5,
     l_max=4,
@@ -189,7 +189,7 @@ step, residual, clipped = rgdesc.pullback(
 )
 
 # Detect structurally perturbed atoms from per-atom descriptor matrices (N, D_atom)
-per_atom_plan = rgdesc.PyPlan.soap(cutoff=4.0, n_max=4, l_max=3, pooling="per_atom")
+per_atom_plan = rgdesc.Plan.soap(cutoff=4.0, n_max=4, l_max=3, pooling="per_atom")
 d_atom = per_atom_plan.eval(positions, atomic_numbers=atomic_numbers).size // len(positions)
 p_a = per_atom_plan.eval(positions, atomic_numbers=atomic_numbers).reshape(len(positions), d_atom)
 mask, robust_z = rgdesc.active_atoms(p_a, k_sigma=2.0)
@@ -209,7 +209,7 @@ assert reloaded.digest_hex() == plan.digest_hex()
 
 * Next steps
 
-- See @@rst::doc:`../reference/descriptors`@@ for all Python ~PyPlan~ factories
+- See @@rst::doc:`../reference/descriptors`@@ for all factories of the Python class ~Plan~
   (~soap~, ~ace~, ~invdist~, ~morse~, ~steinhardt~, ~pair_angular_chiral~).
 - See @@rst::doc:`../howto/rgconf_and_ini_toml`@@ for the messages in Rust and C++
   and for the conversion of lengths.

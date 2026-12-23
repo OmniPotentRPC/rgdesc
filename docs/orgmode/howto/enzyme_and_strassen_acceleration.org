@@ -75,24 +75,22 @@ With ~--features enzyme~, ~rgdesc_core::enzyme::autodiff_kernels~ compiles
 ~d_pairwise_invdist_loss~) alongside their analytic reference implementations
 (~pairwise_invdist_loss_grad~):
 
-#+begin_src rust
-#[cfg(feature = "enzyme")]
-{
-    use rgdesc_core::enzyme::{
-        autodiff_kernels::d_pairwise_invdist_loss,
-        pairwise_invdist_loss_grad,
-    };
+#+begin_src rust :eval no
+// Requires --features enzyme and an Enzyme-enabled nightly toolchain
+use rgdesc_core::enzyme::{
+    autodiff_kernels::d_pairwise_invdist_loss,
+    pairwise_invdist_loss_grad,
+};
 
-    let pos = [0.0, 0.0, 0.0, 1.2, 0.3, -0.4, -0.7, 1.5, 0.8];
-    let ref_invd = [0.7, 0.5, 0.6];
-    let weights = [1.0, 2.5, 0.8];
-    let mut grad_analytic = [0.0; 9];
-    let mut grad_enzyme = [0.0; 9];
+let pos = [0.0, 0.0, 0.0, 1.2, 0.3, -0.4, -0.7, 1.5, 0.8];
+let ref_invd = [0.7, 0.5, 0.6];
+let weights = [1.0, 2.5, 0.8];
+let mut grad_analytic = [0.0; 9];
+let mut grad_enzyme = [0.0; 9];
 
-    let l_ref = pairwise_invdist_loss_grad(&pos, &ref_invd, &weights, &mut grad_analytic);
-    let l_ad = d_pairwise_invdist_loss(&pos, &mut grad_enzyme, &ref_invd, &weights, 1.0);
-    assert!((l_ref - l_ad).abs() < 1e-12);
-}
+let l_ref = pairwise_invdist_loss_grad(&pos, &ref_invd, &weights, &mut grad_analytic);
+let l_ad = d_pairwise_invdist_loss(&pos, &mut grad_enzyme, &ref_invd, &weights, 1.0);
+assert!((l_ref - l_ad).abs() < 1e-12);
 #+end_src
 
 Check availability at runtime in Python via ~rgdesc.is_enzyme_enabled()~.
