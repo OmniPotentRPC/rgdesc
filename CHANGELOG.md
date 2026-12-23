@@ -14,6 +14,10 @@ All notable changes to `rgdesc` are documented in this file.
 - `rgdesc_eval_sparse` and `rgdesc_sparse_free` in C, `Plan::eval_sparse` in C++, `Plan.eval_sparse` in Python and `eval_sparse_environments` in the trait `Descriptor` give the features of every atom with their derivatives as sparse blocks. Until now only the Rust type `SoapDescriptor` had them. SOAP plans implement them, the other families refuse. `SparseAtomEnvironments::into_packed` gives the blocks of all atoms in one array. ABI minor is 2.
 - `rgdesc_plan_create_pair_angular_chiral` in C and `Plan::pair_angular_chiral` in C++ create plans for the pair, angular and chiral features, which only Rust and Python could create.
 
+### Changed
+
+- `rgdesc-conf` accepts `rgconf` 0.6 and 0.7. Both have the same schema for a descriptor configuration, so messages and plans do not change. `rgdesc_conf::descriptor_capnp` is the module of the version that the lock file of a program has.
+
 ## [0.4.0] - 2026-12-23
 
 ### Added
