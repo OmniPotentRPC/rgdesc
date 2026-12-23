@@ -2,6 +2,12 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- `rgdesc-metatensor` compiles with the feature `metatensor-export`. `to_tensor_map` was written against another release of `metatensor` than the pinned 0.2.3, so no build with the feature succeeded. A size that overflows, or that does not fit into the 32-bit labels of `metatensor`, is now an error.
+
 ## [0.3.1] - 2026-12-22
 
 ### Changed
