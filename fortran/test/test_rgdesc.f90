@@ -576,7 +576,6 @@ contains
         error stop "large adaptive step formula mismatch"
       end if
     end do
-    end if
 
     call adap_metric%curvature_adaptive_retract(tplan, tpos, v_zero, step_adap, &
         step_scale, adap_clipped, kappa_adap, radius_adap, st, tz)

@@ -828,7 +828,7 @@ static void verify_second_order_and_metric(
 
   require_cond(rate > eps, "curvature rate > eps", label);
   const double s_small = 0.25 / (1.0 + rate);
-  const double s_large = rate > eps ? 4.0 / rate : 0.0;
+  const double s_large = 4.0 / rate;
   for (size_t i = 0u; i < n_dof; ++i) {
     v_small[i] = s_small * v[i];
     v_large[i] = s_large * v[i];
@@ -893,7 +893,6 @@ static void verify_second_order_and_metric(
         fabs(step_adap[i] - step_adap_null[i]) <= tol_dual * (1.0 + fabs(step_adap[i])),
         "adaptive NULL opts parity",
         label);
-  }
   }
 
   check_ok(

@@ -547,7 +547,7 @@ void verify_second_order_and_metric(
 
   require_cond(rate > eps, "curvature rate > eps", label);
   const double s_small = 0.25 / (1.0 + rate);
-  const double s_large = rate > eps ? 4.0 / rate : 0.0;
+  const double s_large = 4.0 / rate;
   std::vector<double> v_small(n_dof, 0.0);
   std::vector<double> v_large(n_dof, 0.0);
   for (size_t i = 0u; i < n_dof; ++i) {
@@ -603,7 +603,6 @@ void verify_second_order_and_metric(
             tol_solve * (1.0 + std::abs(lin) + std::abs(quad)),
         "adap_large step formula",
         label);
-  }
   }
 
   const auto adap_zero = adap_metric->curvature_adaptive_retract(plan, sys, v_zero);
