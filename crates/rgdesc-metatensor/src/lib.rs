@@ -59,7 +59,16 @@ pub fn verify_soap_self_consistency(
     Ok(vals)
 }
 
-/// Export an `rgdesc` per-atom or system descriptor matrix into a `metatensor::TensorMap`.
+/// Export a row-major `n_samples x n_properties` descriptor matrix as a `metatensor::TensorMap`.
+///
+/// The map holds one block under the key `_ = 0`. Its samples are `(system, atom)`, with
+/// `system_id` and the row number, its properties are `feature = 0..n_properties`, and it has no
+/// components.
+///
+/// # Errors
+///
+/// `DescError::DimensionMismatch` when `values` does not hold `n_samples * n_properties` entries.
+/// `MetatensorError::Backend` when a count does not fit into the 32-bit labels of metatensor.
 #[cfg(feature = "metatensor-export")]
 pub fn to_tensor_map(
     values: &[f64],
@@ -68,28 +77,36 @@ pub fn to_tensor_map(
     system_id: i32,
 ) -> Result<metatensor::TensorMap, MetatensorError> {
     use metatensor::{Labels, TensorBlock, TensorMap};
-    use ndarray::Array2;
 
-    if values.len() != n_samples * n_properties {
+    // A product that saturates is never the length of a slice.
+    let expected = n_samples.saturating_mul(n_properties);
+    if values.len() != expected {
         return Err(MetatensorError::Core(DescError::DimensionMismatch {
-            expected: n_samples * n_properties,
+            expected,
             got: values.len(),
         }));
     }
-    let arr = Array2::from_shape_vec((n_samples, n_properties), values.to_vec())
+    let samples: Vec<[i32; 2]> = label_range(n_samples)?.map(|i| [system_id, i]).collect();
+    let properties: Vec<[i32; 1]> = label_range(n_properties)?.map(|p| [p]).collect();
+    let array = ndarray::ArrayD::from_shape_vec(vec![n_samples, n_properties], values.to_vec())
         .map_err(|e| MetatensorError::Backend(e.to_string()))?;
+    let block = TensorBlock::new(
+        array,
+        &Labels::new(["system", "atom"], &samples),
+        &[],
+        &Labels::new(["feature"], &properties),
+    )
+    .map_err(|e| MetatensorError::Backend(e.to_string()))?;
+    TensorMap::new(Labels::single(), vec![block])
+        .map_err(|e| MetatensorError::Backend(e.to_string()))
+}
 
-    let sample_rows: Vec<[i32; 2]> = (0..n_samples as i32).map(|i| [system_id, i]).collect();
-    let samples = Labels::new(["system", "atom"], &sample_rows)
-        .map_err(|e| MetatensorError::Backend(e.to_string()))?;
-    let prop_rows: Vec<[i32; 1]> = (0..n_properties as i32).map(|p| [p]).collect();
-    let properties = Labels::new(["feature"], &prop_rows)
-        .map_err(|e| MetatensorError::Backend(e.to_string()))?;
-    let block = TensorBlock::new(arr.into_dyn(), &samples, &[], &properties)
-        .map_err(|e| MetatensorError::Backend(e.to_string()))?;
-    let keys =
-        Labels::new(["_"], &[[0i32]]).map_err(|e| MetatensorError::Backend(e.to_string()))?;
-    TensorMap::new(keys, vec![block]).map_err(|e| MetatensorError::Backend(e.to_string()))
+/// `0..count` as label values.
+#[cfg(feature = "metatensor-export")]
+fn label_range(count: usize) -> Result<std::ops::Range<i32>, MetatensorError> {
+    i32::try_from(count)
+        .map(|end| 0..end)
+        .map_err(|_| MetatensorError::Backend(format!("{count} labels do not fit into 32 bits")))
 }
 
 #[cfg(test)]
