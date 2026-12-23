@@ -11,8 +11,8 @@ as framed binary Cap'n Proto messages -- never ad-hoc INI or JSON strings.
 
 #+begin_src toml
 [dependencies]
-rgdesc-core = "0.1"
-rgdesc-conf = "0.1"
+rgdesc-core = "0.3"
+rgdesc-conf = "0.3"
 #+end_src
 
 * Encoding and decoding ~RgDescConfig~ in Rust

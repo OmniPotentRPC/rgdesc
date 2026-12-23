@@ -14,7 +14,7 @@ surrogates, and computing a constrained Tikhonov geometry pullback.
 
 #+begin_src toml
 [dependencies]
-rgdesc-core = "0.1"
+rgdesc-core = "0.3"
 ndarray = "0.17"
 #+end_src
 

@@ -27,7 +27,7 @@ Add ~rgdesc-core~, ~rgsafemath-core~, and ~ndarray~ to ~Cargo.toml~:
 
 #+begin_src toml
 [dependencies]
-rgdesc-core = "0.2"
+rgdesc-core = "0.3"
 rgsafemath-core = "0.10"
 ndarray = "0.17"
 #+end_src
@@ -464,7 +464,7 @@ structures:
 
 #+begin_src toml
 [dependencies]
-rgdesc-core = { version = "0.2", features = ["eindir", "readcon"] }
+rgdesc-core = { version = "0.3", features = ["eindir", "readcon"] }
 #+end_src
 
 #+begin_src rust
