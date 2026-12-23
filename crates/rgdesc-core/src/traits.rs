@@ -26,6 +26,57 @@ pub struct SparseAtomEnvironments {
     pub jacobian_blocks: Vec<Array3<f64>>,
 }
 
+impl SparseAtomEnvironments {
+    /// The same values in contiguous arrays, for bindings and for consumers that read a buffer.
+    pub fn into_packed(self) -> PackedAtomEnvironments {
+        let d_atom = self.features.ncols();
+        let mut support_offsets = Vec::with_capacity(self.support.len() + 1);
+        support_offsets.push(0);
+        let mut support = Vec::new();
+        for atoms in self.support {
+            support.extend(atoms);
+            support_offsets.push(support.len());
+        }
+        let mut blocks = Vec::with_capacity(support.len() * 3 * d_atom);
+        for block in self.jacobian_blocks {
+            blocks.extend(block);
+        }
+        PackedAtomEnvironments {
+            d_atom,
+            features: self.features.into_iter().collect(),
+            center_indices: self.center_indices,
+            center_species: self.center_species,
+            support_offsets,
+            support,
+            blocks,
+        }
+    }
+}
+
+/// The arrays of [`SparseAtomEnvironments`], each contiguous and row-major.
+///
+/// Centre `c` has the blocks `support_offsets[c]` to `support_offsets[c + 1] - 1`, and
+/// `blocks[(3 * b + xyz) * d_atom + f]` is the derivative of its feature `f` with respect to
+/// coordinate `xyz` of the moving atom `support[b]`.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct PackedAtomEnvironments {
+    /// Number of features of one centre.
+    pub d_atom: usize,
+    /// Features, shape `[n_centers, d_atom]`.
+    pub features: Vec<f64>,
+    /// Atom at each centre, shape `[n_centers]`.
+    pub center_indices: Vec<usize>,
+    /// Atomic number of each centre, shape `[n_centers]`.
+    pub center_species: Vec<u32>,
+    /// First block of each centre, and the number of all blocks at the end.
+    pub support_offsets: Vec<usize>,
+    /// Moving atom of each block, shape `[n_blocks]`, ascending within a centre.
+    pub support: Vec<usize>,
+    /// Derivative blocks, shape `[n_blocks, 3, d_atom]`.
+    pub blocks: Vec<f64>,
+}
+
 /// Core trait implemented by all differentiable descriptors in `rgdesc`.
 pub trait Descriptor: Send + Sync {
     /// Canonical versioned schema (and SHA-256 identity digest).

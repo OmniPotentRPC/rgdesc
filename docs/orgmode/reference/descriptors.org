@@ -148,8 +148,9 @@ Special methods on ~SoapDescriptor~:
   (returns per-center feature rows, sorted moving-atom support indices, and
   per-center derivative blocks ~[support.len(), 3, d_atom]~ for GP surrogates
   such as ~gpridge~). ~Descriptor~ has the same method, and the other families
-  return ~DescError::Unsupported~. In C it is ~rgdesc_eval_sparse~, in C++
-  ~rgdesc::Plan::eval_sparse~.
+  return ~DescError::Unsupported~. ~SparseAtomEnvironments::into_packed~ gives the
+  same values in contiguous arrays, which is the layout of ~rgdesc_eval_sparse~ in
+  C, ~rgdesc::Plan::eval_sparse~ in C++ and ~rgdesc.Plan.eval_sparse~ in Python.
 
 Exact second-order derivatives: ~directional_second_derivative~ propagates
 \((c, D_u c, D_v c, D^2_{uv} c)\) in a single forward pass using

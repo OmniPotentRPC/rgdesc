@@ -59,4 +59,4 @@ pub use spherical::{
     real_spherical_harmonics_and_grad,
 };
 pub use system::{CellSpec, SystemView};
-pub use traits::{Descriptor, SparseAtomEnvironments};
+pub use traits::{Descriptor, PackedAtomEnvironments, SparseAtomEnvironments};
