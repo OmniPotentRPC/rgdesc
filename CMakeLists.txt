@@ -206,4 +206,21 @@ if(RGDESC_BUILD_TESTS AND BUILD_TESTING)
         target_compile_options(cpp_api_test PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME cpp_api_test COMMAND cpp_api_test)
+
+    find_package(Eigen3 CONFIG QUIET)
+    if(TARGET Eigen3::Eigen)
+        add_executable(eigen_test tests/eigen_test.cpp)
+        set_target_properties(
+            eigen_test
+            PROPERTIES
+                CXX_STANDARD 20
+                CXX_STANDARD_REQUIRED ON
+                CXX_EXTENSIONS OFF
+        )
+        target_link_libraries(eigen_test PRIVATE rgdesc::rgdesc Eigen3::Eigen)
+        if(NOT MSVC)
+            target_compile_options(eigen_test PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
+        add_test(NAME eigen_test COMMAND eigen_test)
+    endif()
 endif()
