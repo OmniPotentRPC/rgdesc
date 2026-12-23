@@ -111,14 +111,14 @@ from ase.build import fcc111
 import rgdesc
 
 slab = fcc111("Cu", size=(2, 2, 4), vacuum=10.0)
-positions = np.ascontiguousarray(slab.get_positions(), dtype=np.float64)
-numbers = np.ascontiguousarray(slab.get_atomic_numbers(), dtype=np.uint32)
+slab_positions = np.ascontiguousarray(slab.get_positions(), dtype=np.float64)
+slab_numbers = np.ascontiguousarray(slab.get_atomic_numbers(), dtype=np.uint32)
 cell = np.ascontiguousarray(slab.cell.array, dtype=np.float64)
 pbc = tuple(bool(x) for x in slab.pbc)  # (True, True, False)
 
 # Freeze the bottom two layers (z < median)
-z_mid = np.median(positions[:, 2])
-moving_mask = positions[:, 2] >= z_mid
+z_mid = np.median(slab_positions[:, 2])
+moving_mask = slab_positions[:, 2] >= z_mid
 
 slab_plan = rgdesc.PyPlan.soap(
     cutoff=4.5,
@@ -128,15 +128,15 @@ slab_plan = rgdesc.PyPlan.soap(
     pooling="per_atom",
 )
 
-val, jac = slab_plan.eval_jacobian(
-    positions,
-    atomic_numbers=numbers,
+slab_values, slab_jac = slab_plan.eval_jacobian(
+    slab_positions,
+    atomic_numbers=slab_numbers,
     cell=cell,
     pbc=pbc,
     moving_mask=moving_mask,
 )
 n_mov = int(moving_mask.sum())
-assert jac.shape == (val.shape[0], 3 * n_mov)
+assert slab_jac.shape == (slab_values.shape[0], 3 * n_mov)
 #+end_src
 
 * Step 4: Constrained pullback and active-atom outlier detection
