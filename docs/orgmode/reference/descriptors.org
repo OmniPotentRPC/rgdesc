@@ -261,6 +261,15 @@ It takes the same value for every constant \(\bar{r}\), and its cost is linear i
 the number of neighbours. Schema version 2 marks this definition; version 1
 (up to release 0.4.0) stopped after eight neighbours.
 
+A sum of pseudoscalars over sets of points is the kind of chirality index that
+[[https://doi.org/10.1080/00268979500100831][Osipov, Pickup and Dunmur (1995)]] introduced and that
+[[https://doi.org/10.1103/RevModPhys.71.1745][Harris, Kamien and Lubensky (1999)]] review. The formula above is not taken
+from them: the centre is a point of every term, and the product of the
+differences is the weight. A value of zero does not prove that a neighbourhood
+equals its mirror image. A term is zero when two of its distances are equal, so
+neighbours at no more than two different distances give zero whatever their
+directions are, and the moment does not see the elements of the neighbours.
+
 Implements exact matrix-free second-order ~directional_second_derivative~ and
 ~weighted_hessian_vec~ via the exact radial Hessian-vector operator for radial
 bins and forward-over-reverse dual 1-jets of the gradients of the 3-body angular

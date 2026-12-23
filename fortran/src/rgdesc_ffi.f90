@@ -106,6 +106,18 @@ module rgdesc_ffi
     integer(c_int8_t) :: pad0(7) = 0_c_int8_t
   end type rgdesc_pair_config_t
 
+  type, bind(c) :: rgdesc_pair_angular_chiral_config_t
+    type(rgdesc_version_t) :: version = rgdesc_version_t(RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR)
+    integer(c_int64_t) :: flags = 0_c_int64_t
+    real(c_double) :: cutoff = 4.5_c_double
+    integer(c_int32_t) :: smoothing_kind = RGDESC_SMOOTHING_SHIFTED_COSINE
+    integer(c_int32_t) :: n_radial_bins = 12_c_int32_t
+    real(c_double) :: smoothing_width = 0.5_c_double
+    integer(c_int32_t) :: n_angular_bins = 8_c_int32_t
+    integer(c_int8_t) :: include_chiral = 1_c_int8_t
+    integer(c_int8_t) :: pad0(3) = 0_c_int8_t
+  end type rgdesc_pair_angular_chiral_config_t
+
   type, bind(c) :: rgdesc_steinhardt_config_t
     type(rgdesc_version_t) :: version = rgdesc_version_t(RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR)
     integer(c_int64_t) :: flags = 0_c_int64_t
@@ -128,6 +140,21 @@ module rgdesc_ffi
     real(c_double) :: trust_radius = 0.05_c_double
     real(c_double) :: length_scale = 1.0_c_double
   end type rgdesc_pullback_config_t
+
+  !> Result of `rgdesc_eval_sparse`. The library owns it with its arrays, whose indices start at 0.
+  type, bind(c) :: rgdesc_sparse_t
+    type(rgdesc_version_t) :: version = rgdesc_version_t(RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR)
+    integer(c_int64_t) :: flags = 0_c_int64_t
+    integer(c_size_t) :: n_centers = 0_c_size_t
+    integer(c_size_t) :: d_atom = 0_c_size_t
+    integer(c_size_t) :: n_blocks = 0_c_size_t
+    type(c_ptr) :: features = c_null_ptr
+    type(c_ptr) :: center_indices = c_null_ptr
+    type(c_ptr) :: center_species = c_null_ptr
+    type(c_ptr) :: support_offsets = c_null_ptr
+    type(c_ptr) :: support = c_null_ptr
+    type(c_ptr) :: blocks = c_null_ptr
+  end type rgdesc_sparse_t
 
   interface
     function rgdesc_abi_version() bind(c, name="rgdesc_abi_version")
@@ -169,6 +196,14 @@ module rgdesc_ffi
       integer(c_int) :: rgdesc_plan_create_morse
     end function rgdesc_plan_create_morse
 
+    function rgdesc_plan_create_pair_angular_chiral(cfg, out_plan) &
+        bind(c, name="rgdesc_plan_create_pair_angular_chiral")
+      import :: c_int, c_ptr, rgdesc_pair_angular_chiral_config_t
+      type(rgdesc_pair_angular_chiral_config_t), intent(in) :: cfg
+      type(c_ptr), intent(out) :: out_plan
+      integer(c_int) :: rgdesc_plan_create_pair_angular_chiral
+    end function rgdesc_plan_create_pair_angular_chiral
+
     function rgdesc_plan_create_steinhardt(cfg, out_plan) &
         bind(c, name="rgdesc_plan_create_steinhardt")
       import :: c_int, c_ptr, rgdesc_steinhardt_config_t
@@ -185,10 +220,29 @@ module rgdesc_ffi
       integer(c_int) :: rgdesc_plan_from_capnp
     end function rgdesc_plan_from_capnp
 
+    !> Without a buffer (`out_bytes` null) only the length of the message is given.
+    function rgdesc_soap_config_to_capnp(cfg, out_bytes, out_cap, out_len) &
+        bind(c, name="rgdesc_soap_config_to_capnp")
+      import :: c_int, c_ptr, c_size_t, rgdesc_soap_config_t
+      type(rgdesc_soap_config_t), intent(in) :: cfg
+      type(c_ptr), value :: out_bytes
+      integer(c_size_t), value :: out_cap
+      integer(c_size_t), intent(out) :: out_len
+      integer(c_int) :: rgdesc_soap_config_to_capnp
+    end function rgdesc_soap_config_to_capnp
+
     subroutine rgdesc_plan_destroy(plan) bind(c, name="rgdesc_plan_destroy")
       import :: c_ptr
       type(c_ptr), value :: plan
     end subroutine rgdesc_plan_destroy
+
+    !> 64 hexadecimal digits and the terminating null character.
+    function rgdesc_plan_digest_hex(plan, out_hex) bind(c, name="rgdesc_plan_digest_hex")
+      import :: c_int, c_ptr, c_char
+      type(c_ptr), value :: plan
+      character(kind=c_char), intent(out) :: out_hex(65)
+      integer(c_int) :: rgdesc_plan_digest_hex
+    end function rgdesc_plan_digest_hex
 
     function rgdesc_plan_dim(plan, sys, out_dim) bind(c, name="rgdesc_plan_dim")
       import :: c_int, c_ptr, c_size_t, rgdesc_system_t
@@ -218,6 +272,29 @@ module rgdesc_ffi
       integer(c_size_t), value :: jac_len
       integer(c_int) :: rgdesc_eval_jacobian
     end function rgdesc_eval_jacobian
+
+    !> Address of a `rgdesc_sparse_t`, to be released with `rgdesc_sparse_free`.
+    function rgdesc_eval_sparse(plan, sys, out_sparse) bind(c, name="rgdesc_eval_sparse")
+      import :: c_int, c_ptr, rgdesc_system_t
+      type(c_ptr), value :: plan
+      type(rgdesc_system_t), intent(in) :: sys
+      type(c_ptr), intent(out) :: out_sparse
+      integer(c_int) :: rgdesc_eval_sparse
+    end function rgdesc_eval_sparse
+
+    subroutine rgdesc_sparse_free(sparse) bind(c, name="rgdesc_sparse_free")
+      import :: c_ptr
+      type(c_ptr), value :: sparse
+    end subroutine rgdesc_sparse_free
+
+    !> Address of a `DLManagedTensor`. Its receiver owns it and calls its deleter.
+    function rgdesc_eval_dlpack(plan, sys, out_tensor) bind(c, name="rgdesc_eval_dlpack")
+      import :: c_int, c_ptr, rgdesc_system_t
+      type(c_ptr), value :: plan
+      type(rgdesc_system_t), intent(in) :: sys
+      type(c_ptr), intent(out) :: out_tensor
+      integer(c_int) :: rgdesc_eval_dlpack
+    end function rgdesc_eval_dlpack
 
     function rgdesc_jvp(plan, sys, v_cart, v_len, out_jvp, out_len) bind(c, name="rgdesc_jvp")
       import :: c_int, c_ptr, c_double, c_size_t, rgdesc_system_t
@@ -258,6 +335,19 @@ module rgdesc_ffi
       integer(c_int8_t), intent(out) :: out_clipped
       integer(c_int) :: rgdesc_pullback
     end function rgdesc_pullback
+
+    function rgdesc_active_atoms(per_atom_a, per_atom_b, n_atoms, d_atom, k_sigma, &
+        out_mask, out_scores) bind(c, name="rgdesc_active_atoms")
+      import :: c_int, c_int8_t, c_ptr, c_double, c_size_t
+      real(c_double), intent(in) :: per_atom_a(*)
+      type(c_ptr), value :: per_atom_b
+      integer(c_size_t), value :: n_atoms
+      integer(c_size_t), value :: d_atom
+      real(c_double), value :: k_sigma
+      integer(c_int8_t), intent(out) :: out_mask(*)
+      type(c_ptr), value :: out_scores
+      integer(c_int) :: rgdesc_active_atoms
+    end function rgdesc_active_atoms
 
     ! Exact Second-Order Differentiation & Levi-Civita Pullback Geometry
 
@@ -330,6 +420,16 @@ module rgdesc_ffi
       type(c_ptr), value :: metric
       real(c_double) :: rgdesc_pullback_metric_oas_rho
     end function rgdesc_pullback_metric_oas_rho
+
+    function rgdesc_oas_sample_count(active_rows, n_atoms, n_frozen, periodic) &
+        bind(c, name="rgdesc_oas_sample_count")
+      import :: c_int8_t, c_size_t
+      integer(c_size_t), value :: active_rows
+      integer(c_size_t), value :: n_atoms
+      integer(c_size_t), value :: n_frozen
+      integer(c_int8_t), value :: periodic
+      integer(c_size_t) :: rgdesc_oas_sample_count
+    end function rgdesc_oas_sample_count
 
     function rgdesc_pullback_metric_trace_gram(metric) &
         bind(c, name="rgdesc_pullback_metric_trace_gram")

@@ -106,7 +106,11 @@ All wire structs start with `rgdesc_version_t version; uint64_t flags;`. `includ
 - Certified Ozaki Scheme II Gram (`certified_weighted_gram`, `GramPrecision::OzakiCertified`) is exposed in `rgdesc-core`.
 
 ## Fortran 2008 (`fortran/src/{rgdesc_ffi,rgdesc}.f90`)
-`rgdesc_plan` and `rgdesc_pullback_metric` OOP handles with deterministic `final` destructors, zero-copy `(3, n_atoms)` position layout and `(3*n_atoms, D)` Jacobian layout, exact 2nd-order AD (`directional_second_derivative`, `weighted_hessian_vec`), and full Levi-Civita pullback geometry parity (`geodesic_retract`, `parallel_transport`, `riemannian_hvp`, `normal_curvature`, `sectional_curvature`).
+`rgdesc_ffi` declares every C function. `rgdesc` has types with `final` cleanup; positions are `(3, n_atoms)`, a Jacobian is `(3*n_moving, D)`, indices start at 1.
+- `rgdesc_system`: `init(positions, status, atomic_numbers, cell_lengths, cell_vectors, periodic, moving)` (`cell_vectors(:, k)` is lattice vector `k`; without a cell free space), `set_positions`, `n_atoms`, `n_moving`, `n_dof`. Every method below takes a system, or bare positions with optional `atomic_numbers`.
+- `rgdesc_plan`: `init_{soap,ace,invdist,morse,pair_angular_chiral,steinhardt,from_capnp}`, `dim`, `eval`, `eval_jacobian`, `eval_sparse` -> `rgdesc_sparse_environments`, `jvp`, `vjp`, `directional_second_derivative`, `weighted_hessian_vec`, `digest_hex`.
+- `rgdesc_pullback_metric`: `init`, `inner`, `norm`, `riemannian_gradient`, `christoffel`, `geodesic_retract`, `curvature_adaptive_retract`, `parallel_transport`, `riemannian_hvp`, `normal_curvature`, `sectional_curvature`, `ricci_curvature`, `scalar_curvature`.
+- Procedures: `rgdesc_solve_pullback`, `rgdesc_find_active_atoms`, `rgdesc_soap_to_capnp`, `rgdesc_error_message`.
 
 ## Python (`python/rgdesc/__init__.py`)
 `Plan.soap(...)`, `Plan.ace(...)`, `Plan.invdist(...)`, `Plan.morse(...)`, `Plan.steinhardt(...)`, `Plan.pair_angular_chiral(...)`, `Plan.from_capnp(bytes)` / `plan.to_capnp()`, `eval`, `eval_jacobian`, `eval_sparse` -> `SparseEnvironments` (SOAP only), `jvp`, `vjp`, `supports_second_order`, `directional_second_derivative`, `weighted_hessian_vec`, `Plan.pullback_metric(...)` / `PullbackMetric` (`geodesic_retraction`, `parallel_transport`, `riemannian_gradient`, `riemannian_hvp`, `normal_curvature`, `sectional_curvature`), `certified_weighted_gram`, `pullback`, `active_atoms`, `fast_matmul`, `from_ase`, `eval_atoms`.

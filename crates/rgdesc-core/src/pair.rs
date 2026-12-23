@@ -189,6 +189,14 @@ impl PairJet {
 ///
 /// The differences do not contain `c`, so the determinant has the same value for every `c` and no
 /// derivative with respect to it. The weighted mean distance keeps the powers small.
+///
+/// A sum of pseudoscalars over sets of points is the kind of chirality index that Osipov, Pickup
+/// and Dunmur introduced in Mol. Phys. 84, 1193 (1995), doi:10.1080/00268979500100831, and that
+/// Harris, Kamien and Lubensky review in Rev. Mod. Phys. 71, 1745 (1999),
+/// doi:10.1103/RevModPhys.71.1745. The formula above is not taken from them: the centre is a
+/// point of every term, and the product of the differences is the weight. A term is zero when two
+/// of its distances are equal, so neighbours at no more than two different distances give zero
+/// whatever their directions are.
 #[derive(Debug, Clone, Copy)]
 struct ChiralMoment {
     value: Dual,

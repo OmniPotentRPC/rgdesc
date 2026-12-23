@@ -93,9 +93,8 @@ program test_rgdesc
   if (abs(empty_metric%trace_gram()) > 0.0_c_double) then
     error stop "uninitialized metric trace_gram must be 0"
   end if
-  if (empty_metric%free_dim() /= 0 .or. empty_metric%n_dof() /= 0) then
-    error stop "uninitialized metric dims must be 0"
-  end if
+  if (empty_metric%free_dim() /= 0) error stop "uninitialized metric free_dim must be 0"
+  if (empty_metric%n_dof() /= 0) error stop "uninitialized metric n_dof must be 0"
 
   ! 1. SOAP 2nd-order AD & PullbackMetric
   soap_cfg = rgdesc_soap_config_t()
@@ -157,6 +156,8 @@ program test_rgdesc
 
   print *, "rgdesc Fortran parity tests PASSED (dim =", size(desc), &
       ", |<Jv,u>-<v,JTu>| =", abs(lhs - rhs), ")"
+  ! The arrays of a main program live until its end, where a leak checker counts them.
+  deallocate(desc, jac_t, jvp, vjp, step)
 
 contains
 
