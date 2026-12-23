@@ -139,7 +139,41 @@ n_mov = int(moving_mask.sum())
 assert slab_jac.shape == (slab_values.shape[0], 3 * n_mov)
 #+end_src
 
-* Step 4: Constrained pullback and active-atom outlier detection
+* Step 4: Sparse derivatives of every atom
+
+The features of an atom depend only on the atoms within its cutoff, so most
+entries of a ~per_atom~ Jacobian are zero. ~eval_sparse~ of a SOAP plan returns
+the features of every atom and only the derivative blocks of the moving atoms in
+its range:
+
+#+begin_src python
+soap = rgdesc.Plan.soap(cutoff=4.5, n_max=5, l_max=4, species=[29])
+env = soap.eval_sparse(
+    slab_positions,
+    atomic_numbers=slab_numbers,
+    cell=cell,
+    pbc=pbc,
+    moving_mask=moving_mask,
+)
+n_centers, d_atom = env.features.shape
+
+# Derivatives of the features of atom 5
+first, last = env.support_offsets[5:7]
+atoms = env.support[first:last]    # counted among the moving atoms
+blocks = env.blocks[first:last]    # shape (len(atoms), 3, d_atom)
+#+end_src
+
+An energy that is a sum over atoms gives its forces from these blocks. ~dE_dp~
+holds the derivatives of the energy with respect to the features of every atom:
+
+#+begin_src python
+dE_dp = np.cos(env.features)
+centers = np.repeat(np.arange(n_centers), np.diff(env.support_offsets))
+forces = np.zeros((n_mov, 3))
+np.add.at(forces, env.support, -np.einsum("bxf,bf->bx", env.blocks, dE_dp[centers]))
+#+end_src
+
+* Step 5: Constrained pullback and active-atom outlier detection
 
 The Python module also exposes ~pullback~, ~active_atoms~, and ~fast_matmul~:
 

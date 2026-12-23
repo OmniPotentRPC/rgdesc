@@ -1,7 +1,7 @@
 //! Python bindings (`rgdesc._rgdesc`) built with PyO3 0.24 and rust-numpy 0.24.
 
 use ndarray::{Array1, Array2, ArrayView1};
-use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
+use numpy::{PyArray1, PyArray2, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
@@ -303,6 +303,23 @@ fn flat_square_to_py(py: Python<'_>, k: usize, data: Vec<f64>) -> PyResult<Py<Py
     let np_arr = numpy::ndarray::Array2::from_shape_vec((k, k), data)
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     Ok(PyArray2::from_owned_array(py, np_arr).unbind())
+}
+
+/// Arrays of `PyPlan.eval_sparse` in the order of the fields of `rgdesc.SparseEnvironments`.
+type SparseArrays = (
+    Py<PyArray2<f64>>,
+    Py<PyArray1<isize>>,
+    Py<PyArray1<u32>>,
+    Py<PyArray1<isize>>,
+    Py<PyArray1<isize>>,
+    Py<PyArray3<f64>>,
+);
+
+/// Indices as `numpy.intp`, the type that NumPy itself uses for them. NumPy turns the sum of
+/// unsigned and signed indices into floating-point numbers.
+fn indices_to_py(py: Python<'_>, indices: Vec<usize>) -> Py<PyArray1<isize>> {
+    // The length of an allocation, and so every index into it, is at most `isize::MAX`.
+    PyArray1::from_iter(py, indices.into_iter().map(|k| k as isize)).unbind()
 }
 
 fn expand_frozen_mask(
@@ -691,6 +708,41 @@ impl PyPlan {
         let py_val = PyArray1::from_vec(py, val).unbind();
         let py_jac = core_array2_to_py(py, jac)?;
         Ok((py_val, py_jac))
+    }
+
+    /// Evaluate the features of every atom and their derivatives as sparse blocks (SOAP only).
+    #[pyo3(signature = (positions, atomic_numbers = None, cell = None, pbc = None, moving_mask = None))]
+    fn eval_sparse(
+        &self,
+        py: Python<'_>,
+        positions: PyReadonlyArray2<'_, f64>,
+        atomic_numbers: Option<PyReadonlyArray1<'_, u32>>,
+        cell: Option<PyReadonlyArray2<'_, f64>>,
+        pbc: Option<[bool; 3]>,
+        moving_mask: Option<PyReadonlyArray1<'_, bool>>,
+    ) -> PyResult<SparseArrays> {
+        let owned = extract_system(positions, atomic_numbers, cell, pbc, moving_mask)?;
+        let packed = py
+            .allow_threads(|| {
+                let sys = owned.as_view()?;
+                let env = self.inner.as_descriptor().eval_sparse_environments(&sys)?;
+                Ok(env.into_packed())
+            })
+            .map_err(desc_err_to_py)?;
+        let (n_centers, n_blocks) = (packed.center_indices.len(), packed.support.len());
+        let d = packed.d_atom;
+        Ok((
+            PyArray1::from_vec(py, packed.features)
+                .reshape([n_centers, d])?
+                .unbind(),
+            indices_to_py(py, packed.center_indices),
+            PyArray1::from_vec(py, packed.center_species).unbind(),
+            indices_to_py(py, packed.support_offsets),
+            indices_to_py(py, packed.support),
+            PyArray1::from_vec(py, packed.blocks)
+                .reshape([n_blocks, 3, d])?
+                .unbind(),
+        ))
     }
 
     /// Compute the Jacobian-vector product `J @ v` where `v` has length `3 * n_moving`.

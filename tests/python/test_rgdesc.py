@@ -178,6 +178,57 @@ def test_soap_periodic_triclinic_moving_mask_and_auto_scale() -> None:
     np.testing.assert_allclose(v1, v2, atol=1e-11)
 
 
+@pytest.mark.parametrize("normalize", ["none", "l2", "contractive_l2"])
+@pytest.mark.parametrize("periodic", [False, True])
+def test_eval_sparse_fills_the_dense_jacobian(normalize: str, periodic: bool) -> None:
+    # The second atom is frozen, and the last one is out of range of all others.
+    pos = np.array(
+        [[0.0, 0.0, 0.0], [1.15, 0.05, -0.02], [-1.06, 0.12, 0.08], [0.0, 9.0, 0.0]],
+        dtype=np.float64,
+    )
+    species = np.array([6, 7, 1, 8], dtype=np.uint32)
+    mask = np.array([True, False, True, True])
+    system = {
+        "atomic_numbers": species,
+        "cell": np.diag([3.0, 18.0, 18.0]) if periodic else None,
+        "pbc": (True, False, False) if periodic else None,
+        "moving_mask": mask,
+    }
+
+    def soap(pooling: str) -> Plan:
+        return Plan.soap(
+            cutoff=3.5, n_max=3, l_max=2, species=[1, 6, 7, 8], pooling=pooling, normalize=normalize
+        )
+
+    sparse = soap("system_mean").eval_sparse(pos, **system)
+    values, jac = soap("per_atom").eval_jacobian(pos, **system)
+
+    n, d = sparse.features.shape
+    assert (n, d * n) == (len(pos), len(values))
+    np.testing.assert_array_equal(sparse.features.ravel(), values)
+    np.testing.assert_array_equal(sparse.center_indices, np.arange(n))
+    np.testing.assert_array_equal(sparse.center_species, species)
+    np.testing.assert_array_equal(sparse.support_offsets, [0, 2, 4, 6, 7])
+    np.testing.assert_array_equal(sparse.support, [0, 1, 0, 1, 0, 1, 2])
+    for index in (sparse.center_indices, sparse.support_offsets, sparse.support):
+        assert index.dtype == np.intp
+
+    dense = np.zeros((n, d, int(mask.sum()), 3))
+    centers = np.repeat(np.arange(n), np.diff(sparse.support_offsets))
+    dense[centers, :, sparse.support] = sparse.blocks.transpose(0, 2, 1)
+    np.testing.assert_array_equal(dense.reshape(jac.shape), jac)
+
+
+def test_eval_sparse_without_atoms_and_for_other_families() -> None:
+    empty = Plan.soap(n_max=3, l_max=2).eval_sparse(np.zeros((0, 3)))
+    assert empty.features.shape[0] == 0
+    assert empty.blocks.shape == (0, 3, empty.features.shape[1])
+    np.testing.assert_array_equal(empty.support_offsets, [0])
+
+    with pytest.raises(ValueError, match="morse_pair.*sparse environments"):
+        Plan.morse().eval_sparse(np.eye(3))
+
+
 def test_ace_so3_and_fd_jacobian() -> None:
     pos = np.array(
         [

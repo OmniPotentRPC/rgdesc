@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Sequence
+from typing import Any, NamedTuple, Sequence
 
 import numpy as np
 
@@ -19,6 +19,7 @@ __all__ = [
     "PullbackMetric",
     "PyPlan",
     "PyPullbackMetric",
+    "SparseEnvironments",
     "active_atoms",
     "certified_weighted_gram",
     "eval_atoms",
@@ -96,6 +97,28 @@ def _as_f64_2d(arr: Any) -> np.ndarray:
     if out.ndim != 2:
         raise ValueError(f"expected 2D array, got shape {out.shape}")
     return out
+
+
+class SparseEnvironments(NamedTuple):
+    """Features of every atom and their derivatives as sparse blocks.
+
+    Centre ``c`` has the blocks ``support_offsets[c]`` to ``support_offsets[c + 1] - 1``.
+    ``blocks[b, xyz, f]`` is the derivative of its feature ``f`` with respect to coordinate
+    ``xyz`` of the moving atom ``support[b]``. A derivative without a block is zero.
+    """
+
+    features: np.ndarray
+    """Features, shape ``(n_centers, d_atom)``."""
+    center_indices: np.ndarray
+    """Index of the atom at each centre, shape ``(n_centers,)``."""
+    center_species: np.ndarray
+    """Atomic number of each centre, shape ``(n_centers,)``, 0 without atomic numbers."""
+    support_offsets: np.ndarray
+    """First block of each centre and the number of all blocks, shape ``(n_centers + 1,)``."""
+    support: np.ndarray
+    """Index of each block's atom among the moving atoms, shape ``(n_blocks,)``."""
+    blocks: np.ndarray
+    """Derivative blocks, shape ``(n_blocks, 3, d_atom)``."""
 
 
 class Plan:
@@ -295,6 +318,29 @@ class Plan:
             cell=_as_cell(cell),
             pbc=_as_pbc(pbc),
             moving_mask=_as_mask(moving_mask),
+        )
+
+    def eval_sparse(
+        self,
+        positions: Any,
+        atomic_numbers: Any | None = None,
+        cell: Any | None = None,
+        pbc: Sequence[bool] | bool | None = None,
+        moving_mask: Any | None = None,
+    ) -> SparseEnvironments:
+        """Evaluate the features of every atom and their derivatives as sparse blocks.
+
+        The features are those of a plan with ``pooling="per_atom"`` and the normalization of
+        this plan, whichever pooling this plan has. Only SOAP plans implement it.
+        """
+        return SparseEnvironments(
+            *self._plan.eval_sparse(
+                _as_positions(positions),
+                atomic_numbers=_as_atomic_numbers(atomic_numbers),
+                cell=_as_cell(cell),
+                pbc=_as_pbc(pbc),
+                moving_mask=_as_mask(moving_mask),
+            )
         )
 
     def jvp(
