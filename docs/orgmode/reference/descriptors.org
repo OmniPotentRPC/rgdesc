@@ -188,7 +188,7 @@ hex characters).
 * SOAP (\(\nu = 2\) power spectrum)
 
 - *Rust*: ~SoapConfig~, ~SoapDescriptor~ (~family = "soap"~, ~supports_second_order() == true~)
-- *Python*: ~rgdesc.PyPlan.soap(...)~
+- *Python*: ~rgdesc.Plan.soap(...)~
 - *C / C++*: ~rgdesc_soap_config_t~, ~rgdesc_plan_create_soap~ / ~rgdesc::Plan::soap~
 
 Expands the smooth local atomic neighbour density into real orthonormal
@@ -239,7 +239,7 @@ median nearest-neighbour distance \(r_{\mathrm{nn}}\)
 * ACE (\(\nu = 3\) scalar bispectrum)
 
 - *Rust*: ~AceConfig~, ~AceDescriptor~, ~ace_triples(l_max)~ (~family = "ace_nu3"~, ~supports_second_order() == true~)
-- *Python*: ~rgdesc.PyPlan.ace(...)~
+- *Python*: ~rgdesc.Plan.ace(...)~
 - *C / C++*: ~rgdesc_ace_config_t~, ~rgdesc_plan_create_ace~ / ~rgdesc::Plan::ace~
 
 Contracts three spherical expansion coefficients per channel using precomputed
@@ -263,7 +263,7 @@ aggregations and 3 normalizations.
 * Inverse interatomic distance (~InverseDistanceDescriptor~)
 
 - *Rust*: ~InverseDistanceConfig~, ~InverseDistanceDescriptor~, ~build_pair_scheme~ (~family = "inverse_distance"~, ~supports_second_order() == true~)
-- *Python*: ~rgdesc.PyPlan.invdist(eps=1e-18, include_moving_frozen=True)~
+- *Python*: ~rgdesc.Plan.invdist(eps=1e-18, include_moving_frozen=True)~
 - *C / C++*: ~rgdesc_pair_config_t~, ~rgdesc_plan_create_invdist~ / ~rgdesc::Plan::invdist~
 
 Computes \(q_{ij} = 1 / \sqrt{r_{ij}^2 + \epsilon}\) (Rust default
@@ -283,7 +283,7 @@ species-pair parameter map (~PairScheme~) for anisotropic pair GP kernels.
 * Morse pair coordinates (~MorsePairDescriptor~)
 
 - *Rust*: ~MorsePairConfig~, ~MorsePairDescriptor~ (~family = "morse_pair"~, ~supports_second_order() == true~)
-- *Python*: ~rgdesc.PyPlan.morse(alpha=1.7, r0=1.5, beta=0.01)~
+- *Python*: ~rgdesc.Plan.morse(alpha=1.7, r0=1.5, beta=0.01)~
 - *C / C++*: ~rgdesc_pair_config_t~, ~rgdesc_plan_create_morse~ / ~rgdesc::Plan::morse~
 
 Zhu-Thompson-Martinez Morse pair coordinate chart (matching ~rgsaddle::geodesic~):
@@ -300,7 +300,7 @@ and ~weighted_hessian_vec~.
 * Pair + 3-body angular + chiral (~PairAngularChiralDescriptor~)
 
 - *Rust*: ~PairAngularChiralConfig~, ~PairAngularChiralDescriptor~ (~family = "pair_angular_chiral"~, ~supports_second_order() == true~)
-- *Python*: ~rgdesc.PyPlan.pair_angular_chiral(...)~
+- *Python*: ~rgdesc.Plan.pair_angular_chiral(...)~
 - *C / C++*: ~rgdesc_pair_angular_chiral_config_t~, ~rgdesc_plan_create_pair_angular_chiral~ / ~rgdesc::Plan::pair_angular_chiral~
 
 Smooth permutation- and SO(3)-invariant descriptor concatenating:
@@ -348,7 +348,7 @@ bins and of the chiral determinant.
 * Steinhardt and tetrahedral order parameters
 
 - *Rust*: ~SteinhardtConfig~, ~SteinhardtDescriptor~, ~tetrahedral_order_parameter~ (~family = "steinhardt"~, ~supports_second_order() == true~)
-- *Python*: ~rgdesc.PyPlan.steinhardt(...)~
+- *Python*: ~rgdesc.Plan.steinhardt(...)~
 - *C / C++*: ~rgdesc_steinhardt_config_t~, ~rgdesc_plan_create_steinhardt~ / ~rgdesc::Plan::steinhardt~
 
 Computes smooth-weighted local Steinhardt \(q_l\) or Lechner-Dellago averaged
