@@ -104,9 +104,9 @@ impl<'a> SystemView<'a> {
         for (atom, d) in self
             .moving_indices()
             .into_iter()
-            .zip(moving.chunks_exact(3))
+            .zip(moving.as_chunks::<3>().0)
         {
-            displacements[atom] = [d[0], d[1], d[2]];
+            displacements[atom] = *d;
         }
         displacements
     }
