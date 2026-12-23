@@ -478,8 +478,9 @@ copies. Re-exported at the ~rgdesc_core~ crate root:
   ~cell: CellSpec~, and ~moving_mask: Option<Vec<bool>>~, borrowable as a
   zero-copy ~SystemView~ via ~OwnedSystem::as_view()~.
 - *~system_from_con_frame(frame: &ConFrame) -> Result<OwnedSystem, DescError>~*:
-  reads coordinates (preferring SoA ~frame.positions~ when populated), maps CON
-  element symbols via ~symbol_to_atomic_number~, converts CON header
+  reads coordinates from ~frame.positions~ (one row per ~atom_data~ record, any
+  other shape is ~DescError::InvalidGeometry~), maps CON element symbols via
+  ~symbol_to_atomic_number~, converts CON header
   ~lattice_vectors~ or ~boxl~ + ~angles~ with ~pbc_effective()~ into
   ~CellSpec::Triclinic~ (or ~CellSpec::Free~ for non-periodic / zero-box frames,
   rejecting non-positive lengths or angles outside \((0, 180)\) degrees), and

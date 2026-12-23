@@ -32,7 +32,7 @@ minimage = { version = "0.3.5", default-features = false }
 linkcell = { version = "0.8.7", default-features = false }
 dlpk = { version = "0.1.5", features = ["ndarray"] }
 eindir-core = { version = "0.6.0", default-features = false }
-readcon-core = { version = "=0.17.1", default-features = false }
+readcon-core = { version = "0.27.2", default-features = false }
 rayon = "1.12"
 thiserror = "2"
 sha2 = "0.10"
