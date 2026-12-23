@@ -98,7 +98,7 @@ println!("mic={dv:?}, total directed pairs={}", nl.pairs.len());
 When one or two axes are non-periodic (~periodic[ax] == false~),
 ~build_neighbor_list~ constructs a temporary padded cell whose open-axis vector
 is orthogonal to the periodic subspace (cross product of the two periodic lattice
-vectors for 2D slabs) with length \(\mathrm{span}_{\mathrm{ax}} + 3 r_c + 10.0\),
+vectors for 2D slabs) with length \(\mathrm{span}_{\mathrm{ax}} + 4 r_c\),
 delegates the multi-image stencil scan to ~linkcell::pairs_within~, and drops any
 pair carrying a non-zero integer shift along an open axis. This avoids \(O(N^2)\)
 scans while guaranteeing zero spurious wraps across vacuum gaps.
