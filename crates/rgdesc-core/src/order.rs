@@ -171,7 +171,6 @@ pub struct SteinhardtDescriptor {
     l_max: usize,
 }
 
-type OrderPerAtomEval = (Array2<f64>, Option<Vec<Array2<f64>>>);
 type QlmAtomDeriv = Vec<(usize, [f64; 3], Vec<f64>)>;
 
 impl SteinhardtDescriptor {
@@ -184,12 +183,11 @@ impl SteinhardtDescriptor {
         if !config.cutoff.is_finite() || config.cutoff <= 0.0 {
             return Err(DescError::InvalidConfig("cutoff must be positive".into()));
         }
-        if config.l_values.is_empty() {
+        let Some(&l_max) = config.l_values.iter().max() else {
             return Err(DescError::InvalidConfig(
                 "l_values must be non-empty".into(),
             ));
-        }
-        let l_max = *config.l_values.iter().max().unwrap();
+        };
         let params_json = serde_json::to_string(&config).unwrap_or_default();
         let schema = DescriptorSchema {
             family: "steinhardt".into(),
@@ -207,15 +205,19 @@ impl SteinhardtDescriptor {
         })
     }
 
-    fn eval_per_atom_and_grad(
+    /// Order parameters of every atom before the normalization, `[n_atoms, n_l]`.
+    ///
+    /// `jacs` holds one array `[n_l, 3 * n_moving]` for each atom. The derivatives are computed
+    /// only when it is there, and are added to it.
+    fn eval_per_atom(
         &self,
         sys: &SystemView<'_>,
-        need_grad: bool,
-    ) -> Result<OrderPerAtomEval, DescError> {
+        mut jacs: Option<&mut [Array2<f64>]>,
+    ) -> Result<Array2<f64>, DescError> {
+        let need_grad = jacs.is_some();
         let n = sys.n_atoms();
         let n_l_out = self.config.l_values.len();
         let nlm = n_lm(self.l_max);
-        let n_dof = 3 * sys.n_moving();
 
         let nl = build_neighbor_list(sys, self.config.cutoff)?;
         let mut atom_to_mov: Vec<Option<usize>> = vec![None; n];
@@ -307,11 +309,6 @@ impl SteinhardtDescriptor {
         };
 
         let mut features = Array2::<f64>::zeros((n, n_l_out));
-        let mut per_atom_jac = if need_grad {
-            Some(vec![Array2::<f64>::zeros((n_l_out, n_dof)); n])
-        } else {
-            None
-        };
 
         for i in 0..n {
             for (li, &l) in self.config.l_values.iter().enumerate() {
@@ -324,12 +321,11 @@ impl SteinhardtDescriptor {
                 let q_val = (pref * sum2_acc.value() + self.config.norm_eps).sqrt();
                 features[[i, li]] = q_val;
 
-                if need_grad
+                if let Some(jacs) = jacs.as_deref_mut()
                     && !self.config.averaged_qbar
                     && w_sum[i] > WEIGHT_SUM_TOL
                     && q_val > unit_roundoff()
                 {
-                    let jacs = per_atom_jac.as_mut().unwrap();
                     let inv_w = 1.0 / w_sum[i];
                     let dq_factor = pref / q_val;
                     let mi = atom_to_mov[i];
@@ -366,12 +362,12 @@ impl SteinhardtDescriptor {
             }
         }
 
-        // For averaged_qbar with gradients: exact 2-hop chain rule via finite-difference on local atoms
-        // or direct 2-hop assembly. Implement exact 2-hop analytic chain rule!
-        if need_grad && self.config.averaged_qbar {
-            let jacs = per_atom_jac.as_mut().unwrap();
-            // Compute dq_lm[k] / dR_mov for each atom k, then propagate through qbar[i]!
-            // Precompute sparse dq_lm for each atom k? Actually each atom k's q_lm[k] only depends on k and its neighbours.
+        // The averaged qbar_lm[i] depends on the atoms two bonds away: first d(q_lm[k])/dR of every
+        // atom k over the moving atoms among k and its neighbours, then the chain rule through the
+        // average.
+        if let Some(jacs) = jacs
+            && self.config.averaged_qbar
+        {
             let mut dq_lm_by_atom: Vec<QlmAtomDeriv> = Vec::with_capacity(n);
             for k in 0..n {
                 let mut contrib: QlmAtomDeriv = Vec::new();
@@ -469,7 +465,7 @@ impl SteinhardtDescriptor {
             }
         }
 
-        Ok((features, per_atom_jac))
+        Ok(features)
     }
 }
 
@@ -501,15 +497,7 @@ impl Descriptor for SteinhardtDescriptor {
             out.fill(0.0);
             return Ok(());
         }
-        let (mut per_atom, _) = self.eval_per_atom_and_grad(sys, false)?;
-        if matches!(self.config.aggregation, Aggregation::PerAtom) {
-            for i in 0..n {
-                apply_norm_inplace(
-                    per_atom.row_mut(i).as_slice_mut().unwrap(),
-                    self.config.normalization,
-                );
-            }
-        }
+        let per_atom = self.eval_per_atom(sys, None)?;
         aggregate_values(
             &per_atom,
             sys,
@@ -518,7 +506,15 @@ impl Descriptor for SteinhardtDescriptor {
             self.config.aggregation,
             self.config.normalization,
             out,
-        )
+        )?;
+        if matches!(self.config.aggregation, Aggregation::PerAtom) {
+            let d_atom = self.config.l_values.len();
+            for i in 0..n {
+                let row = i * d_atom..(i + 1) * d_atom;
+                apply_norm_inplace(&mut out[row], self.config.normalization);
+            }
+        }
+        Ok(())
     }
 
     fn eval_with_jacobian(
@@ -548,8 +544,8 @@ impl Descriptor for SteinhardtDescriptor {
             return Ok(());
         }
         let d_atom = self.config.l_values.len();
-        let (per_atom, per_atom_jac) = self.eval_per_atom_and_grad(sys, true)?;
-        let jacs = per_atom_jac.unwrap();
+        let mut jacs = vec![Array2::<f64>::zeros((d_atom, n_dof)); n];
+        let per_atom = self.eval_per_atom(sys, Some(&mut jacs))?;
 
         match self.config.aggregation {
             Aggregation::PerAtom => {

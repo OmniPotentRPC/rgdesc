@@ -8,7 +8,7 @@ use crate::schema::{Aggregation, DescriptorSchema, Normalization};
 use crate::spherical::{CutoffSmoothing, RadialBasis, RadialBasisKind, n_lm};
 use crate::system::SystemView;
 use crate::traits::{Descriptor, SparseAtomEnvironments};
-use ndarray::{Array2, Array3, ArrayViewMut2};
+use ndarray::{Array2, Array3, ArrayView1, ArrayViewMut2};
 use rgsafemath_core::{blue_norm2, unit_roundoff};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::{PI, SQRT_2};
@@ -272,6 +272,7 @@ impl SoapDescriptor {
         self.list_expansion(nl, &atom_species).add(&mut c);
 
         let mut out = Array2::<f64>::zeros((n_atoms, self.d_atom));
+        let mut row = vec![0.0; self.d_atom];
         for i in 0..n_atoms {
             let ci = &c[i];
             let mut feat = 0usize;
@@ -292,17 +293,15 @@ impl SoapDescriptor {
                         for lm in m_start..m_end {
                             dot += ci[b1 + lm] * ci[b2 + lm];
                         }
-                        out[[i, feat]] = sym_w * inv_sqrt_2l1 * dot;
+                        row[feat] = sym_w * inv_sqrt_2l1 * dot;
                         feat += 1;
                     }
                 }
             }
             if matches!(self.config.aggregation, Aggregation::PerAtom) {
-                apply_norm_inplace(
-                    out.row_mut(i).as_slice_mut().unwrap(),
-                    self.config.normalization,
-                );
+                apply_norm_inplace(&mut row, self.config.normalization);
             }
+            out.row_mut(i).assign(&ArrayView1::from(&row));
         }
         Ok(out)
     }

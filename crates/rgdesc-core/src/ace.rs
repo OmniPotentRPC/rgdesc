@@ -87,8 +87,6 @@ pub struct AceDescriptor {
     d_atom: usize,
 }
 
-type PerAtomEvalWithGrad = (Array2<f64>, Option<Vec<Array2<f64>>>);
-
 impl AceDescriptor {
     /// Return a reference to the underlying [`AceConfig`].
     pub fn config(&self) -> &AceConfig {
@@ -212,14 +210,29 @@ impl AceDescriptor {
         ListExpansion::new(radial, nl, atom_sp)
     }
 
-    fn eval_per_atom_and_grad(
+    /// Number and length of the pieces of an output of length `d` that are normalized each on
+    /// its own: the row of every atom for `PerAtom`, the whole vector otherwise.
+    fn norm_blocks(&self, n_atoms: usize, d: usize) -> (usize, usize) {
+        match self.config.aggregation {
+            Aggregation::PerAtom => (n_atoms, self.d_atom),
+            Aggregation::SystemMean
+            | Aggregation::SystemSum
+            | Aggregation::SpeciesMean
+            | Aggregation::SpeciesLeftover => (1, d),
+        }
+    }
+
+    /// Features of every atom before the normalization, `[n_atoms, d_atom]`.
+    ///
+    /// `jacs` holds one array `[d_atom, 3 * n_moving]` for each atom. The derivatives are
+    /// computed only when it is there, and are added to it.
+    fn eval_per_atom(
         &self,
         sys: &SystemView<'_>,
-        need_grad: bool,
-    ) -> Result<PerAtomEvalWithGrad, DescError> {
+        mut jacs: Option<&mut [Array2<f64>]>,
+    ) -> Result<Array2<f64>, DescError> {
+        let need_grad = jacs.is_some();
         let n_atoms = sys.n_atoms();
-        let n_mov = sys.n_moving();
-        let n_dof = 3 * n_mov;
         let n_r = self.config.max_radial;
         let l_max = self.config.max_angular;
         let n_l = l_max + 1;
@@ -240,11 +253,6 @@ impl AceDescriptor {
 
         // Convert real spherical expansion c_real[i] to complex C_{chan, l, m} and compute bispectrum + adjoint dB/dc_real!
         let mut features = Array2::<f64>::zeros((n_atoms, self.d_atom));
-        let mut per_atom_jac = if need_grad {
-            Some(vec![Array2::<f64>::zeros((self.d_atom, n_dof)); n_atoms])
-        } else {
-            None
-        };
 
         let n_triples = self.triples.len();
         for i in 0..n_atoms {
@@ -310,7 +318,7 @@ impl AceDescriptor {
                     }
                     features[[i, feat_idx]] = val;
 
-                    if let Some(ref mut jacs) = per_atom_jac {
+                    if let Some(jacs) = jacs.as_deref_mut() {
                         let start = nl.offsets[i];
                         let end = nl.offsets[i + 1];
                         let mi = atom_to_mov[i];
@@ -349,7 +357,7 @@ impl AceDescriptor {
             }
         }
 
-        Ok((features, per_atom_jac))
+        Ok(features)
     }
 }
 
@@ -726,15 +734,7 @@ impl Descriptor for AceDescriptor {
             out.fill(0.0);
             return Ok(());
         }
-        let (mut per_atom, _) = self.eval_per_atom_and_grad(sys, false)?;
-        if matches!(self.config.aggregation, Aggregation::PerAtom) {
-            for i in 0..n {
-                apply_norm_inplace(
-                    per_atom.row_mut(i).as_slice_mut().unwrap(),
-                    self.config.normalization,
-                );
-            }
-        }
+        let per_atom = self.eval_per_atom(sys, None)?;
         aggregate_values(
             &per_atom,
             sys,
@@ -743,7 +743,14 @@ impl Descriptor for AceDescriptor {
             self.config.aggregation,
             self.config.normalization,
             out,
-        )
+        )?;
+        if matches!(self.config.aggregation, Aggregation::PerAtom) {
+            for i in 0..n {
+                let row = i * self.d_atom..(i + 1) * self.d_atom;
+                apply_norm_inplace(&mut out[row], self.config.normalization);
+            }
+        }
+        Ok(())
     }
 
     fn eval_with_jacobian(
@@ -766,8 +773,8 @@ impl Descriptor for AceDescriptor {
             val_out.fill(0.0);
             return Ok(());
         }
-        let (per_atom, per_atom_jac) = self.eval_per_atom_and_grad(sys, true)?;
-        let jacs = per_atom_jac.unwrap();
+        let mut jacs = vec![Array2::<f64>::zeros((self.d_atom, n_dof)); n];
+        let per_atom = self.eval_per_atom(sys, Some(&mut jacs))?;
 
         match self.config.aggregation {
             Aggregation::PerAtom => {
@@ -1013,63 +1020,34 @@ impl Descriptor for AceDescriptor {
             }
         }
 
-        match self.config.aggregation {
-            Aggregation::PerAtom => {
-                for i in 0..n_atoms {
-                    let off = i * self.d_atom;
-                    apply_norm_second_deriv(
-                        per_b.row(i).as_slice().unwrap(),
-                        per_db_u.row(i).as_slice().unwrap(),
-                        per_db_v.row(i).as_slice().unwrap(),
-                        per_d2b_uv.row(i).as_slice().unwrap(),
-                        self.config.normalization,
-                        &mut out[off..off + self.d_atom],
-                    );
-                }
-            }
-            agg => {
-                let mut counts = vec![0usize; self.n_species];
-                for &s in &atom_sp {
-                    counts[s] += 1;
-                }
-                let mut raw = vec![0.0; d];
-                let mut raw_u = vec![0.0; d];
-                let mut raw_v = vec![0.0; d];
-                let mut raw_uv = vec![0.0; d];
-                aggregate_linear(&per_b, &atom_sp, &counts, self.n_species, agg, &mut raw);
-                aggregate_linear(
-                    &per_db_u,
-                    &atom_sp,
-                    &counts,
-                    self.n_species,
-                    agg,
-                    &mut raw_u,
-                );
-                aggregate_linear(
-                    &per_db_v,
-                    &atom_sp,
-                    &counts,
-                    self.n_species,
-                    agg,
-                    &mut raw_v,
-                );
-                aggregate_linear(
-                    &per_d2b_uv,
-                    &atom_sp,
-                    &counts,
-                    self.n_species,
-                    agg,
-                    &mut raw_uv,
-                );
-                apply_norm_second_deriv(
-                    &raw,
-                    &raw_u,
-                    &raw_v,
-                    &raw_uv,
-                    self.config.normalization,
-                    out,
-                );
-            }
+        let agg = self.config.aggregation;
+        let mut counts = vec![0usize; self.n_species];
+        for &s in &atom_sp {
+            counts[s] += 1;
+        }
+        let mut raw = vec![0.0; d];
+        let mut raw_u = vec![0.0; d];
+        let mut raw_v = vec![0.0; d];
+        let mut raw_uv = vec![0.0; d];
+        for (rows, total) in [
+            (&per_b, &mut raw),
+            (&per_db_u, &mut raw_u),
+            (&per_db_v, &mut raw_v),
+            (&per_d2b_uv, &mut raw_uv),
+        ] {
+            aggregate_linear(rows, &atom_sp, &counts, self.n_species, agg, total);
+        }
+        let (blocks, len) = self.norm_blocks(n_atoms, d);
+        for b in 0..blocks {
+            let k = b * len..(b + 1) * len;
+            apply_norm_second_deriv(
+                &raw[k.clone()],
+                &raw_u[k.clone()],
+                &raw_v[k.clone()],
+                &raw_uv[k.clone()],
+                self.config.normalization,
+                &mut out[k],
+            );
         }
         Ok(())
     }
@@ -1172,72 +1150,49 @@ impl Descriptor for AceDescriptor {
         }
 
         // Stage 3: Reverse + tangent-reverse through Aggregation & Normalization -> (b_bar, db_bar_v).
-        let (b_bar, db_bar_v) = match self.config.aggregation {
-            Aggregation::PerAtom => {
-                let mut bb = Array2::<f64>::zeros((n_atoms, self.d_atom));
-                let mut dbb = Array2::<f64>::zeros((n_atoms, self.d_atom));
-                for i in 0..n_atoms {
-                    let off = i * self.d_atom;
-                    apply_norm_adjoint_and_tangent(
-                        per_b.row(i).as_slice().unwrap(),
-                        per_db_v.row(i).as_slice().unwrap(),
-                        &w[off..off + self.d_atom],
-                        self.config.normalization,
-                        bb.row_mut(i).as_slice_mut().unwrap(),
-                        dbb.row_mut(i).as_slice_mut().unwrap(),
-                    );
-                }
-                (bb, dbb)
-            }
-            agg => {
-                let mut counts = vec![0usize; self.n_species];
-                for &s in &atom_sp {
-                    counts[s] += 1;
-                }
-                let mut raw = vec![0.0; d];
-                let mut raw_v = vec![0.0; d];
-                aggregate_linear(&per_b, &atom_sp, &counts, self.n_species, agg, &mut raw);
-                aggregate_linear(
-                    &per_db_v,
-                    &atom_sp,
-                    &counts,
-                    self.n_species,
-                    agg,
-                    &mut raw_v,
-                );
+        let agg = self.config.aggregation;
+        let mut counts = vec![0usize; self.n_species];
+        for &s in &atom_sp {
+            counts[s] += 1;
+        }
+        let mut raw = vec![0.0; d];
+        let mut raw_v = vec![0.0; d];
+        aggregate_linear(&per_b, &atom_sp, &counts, self.n_species, agg, &mut raw);
+        aggregate_linear(
+            &per_db_v,
+            &atom_sp,
+            &counts,
+            self.n_species,
+            agg,
+            &mut raw_v,
+        );
 
-                let mut raw_bar = vec![0.0; d];
-                let mut raw_bar_v = vec![0.0; d];
-                apply_norm_adjoint_and_tangent(
-                    &raw,
-                    &raw_v,
-                    w,
-                    self.config.normalization,
-                    &mut raw_bar,
-                    &mut raw_bar_v,
-                );
+        let mut raw_bar = vec![0.0; d];
+        let mut raw_bar_v = vec![0.0; d];
+        let (blocks, len) = self.norm_blocks(n_atoms, d);
+        for b in 0..blocks {
+            let k = b * len..(b + 1) * len;
+            apply_norm_adjoint_and_tangent(
+                &raw[k.clone()],
+                &raw_v[k.clone()],
+                &w[k.clone()],
+                self.config.normalization,
+                &mut raw_bar[k.clone()],
+                &mut raw_bar_v[k],
+            );
+        }
 
-                let bb = aggregate_linear_adjoint(
-                    &raw_bar,
-                    n_atoms,
-                    self.d_atom,
-                    &atom_sp,
-                    &counts,
-                    self.n_species,
-                    agg,
-                );
-                let dbb = aggregate_linear_adjoint(
-                    &raw_bar_v,
-                    n_atoms,
-                    self.d_atom,
-                    &atom_sp,
-                    &counts,
-                    self.n_species,
-                    agg,
-                );
-                (bb, dbb)
-            }
-        };
+        let [b_bar, db_bar_v] = [&raw_bar, &raw_bar_v].map(|adj| {
+            aggregate_linear_adjoint(
+                adj,
+                n_atoms,
+                self.d_atom,
+                &atom_sp,
+                &counts,
+                self.n_species,
+                agg,
+            )
+        });
 
         // Stage 4: Reverse + tangent-reverse through bispectrum and scatter over neighbor pairs.
         let mut c_bar_real = vec![0.0_f64; nlm];
