@@ -4,15 +4,15 @@ All notable changes to `rgdesc` are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Values change:** the chiral moment, the last feature of `PairAngularChiralDescriptor` with `include_chiral`, sums over all neighbours of an atom. Up to 0.4.0 it stopped after the first eight of the neighbour list. The value and its derivatives change for every system in which an atom has more than eight neighbours within the cutoff; there the old value also depended on the order in which the atoms were listed. With at most eight neighbours per atom only the last bits can differ. The digest changes with the definition: the schema version is 2 for every plan with `include_chiral`, so stored digests of such plans do not match those of 0.4.0. Without `include_chiral` nothing changes. The cost of the moment grows linearly with the number of neighbours, no longer with its cube.
+- The Fortran type-bound procedures accept array sections with a stride. In 0.4.0 the C library read a section of `positions` from a copy that was already freed, and a section of `atomic_numbers`, `weights` or `frozen_mask` as if it had no gaps, so the results were wrong without an error. Packed arrays gave right results. `positions` without three rows, `atomic_numbers` that do not match the number of atoms and `desired` of the wrong length are now refused with `RGDESC_ERR_DIM_MISMATCH`, and `dim` returns 0 on an error.
+
 ### Added
 
 - `rgdesc_eval_sparse` and `rgdesc_sparse_free` in C, `Plan::eval_sparse` in C++ and `eval_sparse_environments` in the trait `Descriptor` give the features of every atom with their derivatives as sparse blocks. Until now only the Rust type `SoapDescriptor` had them. SOAP plans implement them, the other families refuse. ABI minor is 2.
 - `rgdesc_plan_create_pair_angular_chiral` in C and `Plan::pair_angular_chiral` in C++ create plans for the pair, angular and chiral features, which only Rust and Python could create.
-
-### Fixed
-
-- The chiral moment of `PairAngularChiralDescriptor` sums over all neighbours of an atom. In 0.4.0 it stopped after eight, in the order of the neighbour list, so an atom with more neighbours got another value when the atoms were listed in another order. Values and derivatives of such systems change; with at most eight neighbours per atom only the last bits can differ. The schema version is 2 with `include_chiral`, so the digest differs from 0.4.0 as well. The cost of the moment grows linearly with the number of neighbours, no longer with its cube.
-- The Fortran type-bound procedures accept array sections with a stride. In 0.4.0 the C library read a section of `positions` from a copy that was already freed, and a section of `atomic_numbers`, `weights` or `frozen_mask` as if it had no gaps, so the results were wrong without an error. Packed arrays gave right results. `positions` without three rows, `atomic_numbers` that do not match the number of atoms and `desired` of the wrong length are now refused with `RGDESC_ERR_DIM_MISMATCH`, and `dim` returns 0 on an error.
 
 ## [0.4.0] - 2026-12-23
 
