@@ -149,6 +149,8 @@ pub struct NeighborExpansion<R> {
     ylm_grad: Vec<[f64; 3]>,
     ylm_along: Vec<f64>,
     ylm_grad_along: Vec<[f64; 3]>,
+    /// `ylm_grad` and `ylm_grad_along` along the first direction of `add_second_order`.
+    ylm_projected: [Vec<f64>; 2],
 }
 
 impl<R: RadialFunctions> NeighborExpansion<R> {
@@ -165,6 +167,7 @@ impl<R: RadialFunctions> NeighborExpansion<R> {
             ylm_grad: vec![[0.0; 3]; nlm],
             ylm_along: vec![0.0; nlm],
             ylm_grad_along: vec![[0.0; 3]; nlm],
+            ylm_projected: [vec![0.0; nlm], vec![0.0; nlm]],
         }
     }
 
@@ -285,26 +288,95 @@ impl<R: RadialFunctions> NeighborExpansion<R> {
                 let rad = weight * self.value[n * (l_max + 1) + l];
                 let drad = weight * self.slope[n * (l_max + 1) + l];
                 let d2rad = weight * self.curvature[n * (l_max + 1) + l];
-                for lm in l * l..(l + 1) * (l + 1) {
-                    let at = n * nlm + lm;
-                    let y = self.ylm[lm];
-                    let dy = self.ylm_grad[lm];
-                    let y_along = self.ylm_along[lm];
-                    let dy_along = self.ylm_grad_along[lm];
-                    jet.coefficients[at] += rad * y;
-                    jet.coefficients_along[at] += drad * dist_along * y + rad * y_along;
-                    jet.gradient[at] = product_gradient(rad, drad, unit, y, dy);
+                let (of_l, at) = (degree(0, l), degree(n * nlm, l));
+                let (y, dy) = (&self.ylm[of_l.clone()], &self.ylm_grad[of_l.clone()]);
+                let y_along = &self.ylm_along[of_l.clone()];
+                let dy_along = &self.ylm_grad_along[of_l];
+                let coefficients = &mut jet.coefficients[at.clone()];
+                let coefficients_along = &mut jet.coefficients_along[at.clone()];
+                let gradient = &mut jet.gradient[at.clone()];
+                let gradient_along = &mut jet.gradient_along[at];
+                for m in 0..=2 * l {
+                    coefficients[m] += rad * y[m];
+                    coefficients_along[m] += drad * dist_along * y[m] + rad * y_along[m];
+                    gradient[m] = product_gradient(rad, drad, unit, y[m], dy[m]);
                     // The gradient is drad * y * unit + rad * dy. These are the
                     // derivatives of its factors, sorted by the vector they multiply.
-                    let of_unit = d2rad * dist_along * y + drad * y_along;
-                    let of_unit_along = drad * y;
+                    let of_unit = d2rad * dist_along * y[m] + drad * y_along[m];
+                    let of_unit_along = drad * y[m];
                     let of_dy = drad * dist_along;
-                    jet.gradient_along[at] = [0, 1, 2].map(|a| {
+                    gradient_along[m] = [0, 1, 2].map(|a| {
                         of_unit * unit[a]
                             + of_unit_along * unit_along[a]
-                            + of_dy * dy[a]
-                            + rad * dy_along[a]
+                            + of_dy * dy[m][a]
+                            + rad * dy_along[m][a]
                     });
+                }
+            }
+        }
+        true
+    }
+
+    /// Add a neighbour to the coefficients and to their derivatives along `u`, along `v`
+    /// and along both, the order of `blocks`. `u` and `v` are changes of the displacement.
+    ///
+    /// The sums are those of [`add_with_jet`](Self::add_with_jet) after a projection on
+    /// `u`. Here the harmonics are projected once for all radial channels, and the product
+    /// rule for \(R(r)\,Y(\hat{\mathbf{r}})\) needs numbers instead of vectors.
+    fn add_second_order(
+        &mut self,
+        displacement: [f64; 3],
+        distance: f64,
+        [u, v]: [[f64; 3]; 2],
+        blocks: [&mut [f64]; 4],
+    ) -> bool {
+        debug_assert!(blocks.iter().all(|b| b.len() == self.block_len()));
+        if !self.radial.eval_with_curvature(
+            distance,
+            &mut self.value,
+            &mut self.slope,
+            &mut self.curvature,
+        ) {
+            return false;
+        }
+        let l_max = self.radial.max_angular();
+        real_spherical_harmonics_and_grad_jet(
+            displacement,
+            v,
+            l_max,
+            &mut self.ylm,
+            &mut self.ylm_grad,
+            &mut self.ylm_along,
+            &mut self.ylm_grad_along,
+        );
+        let [ylm_u, ylm_uv] = &mut self.ylm_projected;
+        for lm in 0..ylm_u.len() {
+            ylm_u[lm] = dot(self.ylm_grad[lm], u);
+            ylm_uv[lm] = dot(self.ylm_grad_along[lm], u);
+        }
+        // Derivatives of the distance.
+        let unit = unit_vector(displacement, distance);
+        let (r_u, r_v) = (dot(unit, u), dot(unit, v));
+        let r_uv = (dot(u, v) - r_u * r_v) / distance;
+        let nlm = self.ylm.len();
+        let [c, c_u, c_v, c_uv] = blocks;
+        for n in 0..self.radial.max_radial() {
+            for l in 0..=l_max {
+                let rad = self.value[n * (l_max + 1) + l];
+                let drad = self.slope[n * (l_max + 1) + l];
+                let d2rad = self.curvature[n * (l_max + 1) + l];
+                let (rad_u, rad_v) = (drad * r_u, drad * r_v);
+                let rad_uv = d2rad * r_u * r_v + drad * r_uv;
+                let (of_l, at) = (degree(0, l), degree(n * nlm, l));
+                let (y, y_u) = (&self.ylm[of_l.clone()], &ylm_u[of_l.clone()]);
+                let (y_v, y_uv) = (&self.ylm_along[of_l.clone()], &ylm_uv[of_l]);
+                let (c, c_u) = (&mut c[at.clone()], &mut c_u[at.clone()]);
+                let (c_v, c_uv) = (&mut c_v[at.clone()], &mut c_uv[at]);
+                for m in 0..=2 * l {
+                    c[m] += rad * y[m];
+                    c_u[m] += rad_u * y[m] + rad * y_u[m];
+                    c_v[m] += rad_v * y[m] + rad * y_v[m];
+                    c_uv[m] += rad_uv * y[m] + rad_u * y_v[m] + rad_v * y_u[m] + rad * y_uv[m];
                 }
             }
         }
@@ -404,27 +476,20 @@ impl<'a, R: RadialFunctions> ListExpansion<'a, R> {
             along_v: zeros(),
             along_uv: zeros(),
         };
-        let len = self.expansion.block_len();
-        let mut gradient = vec![[0.0; 3]; len];
-        let mut gradient_along = vec![[0.0; 3]; len];
         for (i, coefficients) in coefficients.iter_mut().enumerate() {
             for p in self.list.neighbors_of(i) {
                 let block = self.block(p.j);
-                let jet = ExpansionJet {
-                    coefficients: &mut coefficients[block.clone()],
-                    coefficients_along: &mut out.along_v[i][block.clone()],
-                    gradient: &mut gradient,
-                    gradient_along: &mut gradient_along,
-                };
-                let direction = difference(v[p.j], v[i]);
-                if self
-                    .expansion
-                    .add_with_jet(p.vec, p.dist, 1.0, direction, jet)
-                {
-                    let direction = difference(u[p.j], u[i]);
-                    add_projection(&gradient, direction, &mut out.along_u[i][block.clone()]);
-                    add_projection(&gradient_along, direction, &mut out.along_uv[i][block]);
-                }
+                self.expansion.add_second_order(
+                    p.vec,
+                    p.dist,
+                    [difference(u[p.j], u[i]), difference(v[p.j], v[i])],
+                    [
+                        &mut coefficients[block.clone()],
+                        &mut out.along_u[i][block.clone()],
+                        &mut out.along_v[i][block.clone()],
+                        &mut out.along_uv[i][block],
+                    ],
+                );
             }
         }
         out
@@ -478,16 +543,13 @@ impl<'a, R: RadialFunctions> ListExpansion<'a, R> {
     }
 }
 
-fn difference(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+/// Entries of the harmonics of degree `l` in the channel that begins at `start`.
+fn degree(start: usize, l: usize) -> Range<usize> {
+    start + l * l..start + (l + 1) * (l + 1)
 }
 
-/// Add the component of every `gradient` along `direction` to `out`.
-fn add_projection(gradient: &[[f64; 3]], direction: [f64; 3], out: &mut [f64]) {
-    debug_assert_eq!(gradient.len(), out.len());
-    for (out, &gradient) in out.iter_mut().zip(gradient) {
-        *out += dot(gradient, direction);
-    }
+fn difference(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -812,6 +874,36 @@ mod tests {
                         |h| one_neighbor(moved(displacement, h, direction)).1[k][a],
                         steep,
                         &format!("second derivative of entry {k} at {displacement:?}, axis {a}"),
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_second_order_sums_are_the_projected_jets() {
+        let (u, v) = ([-0.6, 0.1, 0.9], [0.3, -0.8, 0.5]);
+        let mut expansion = NeighborExpansion::new(Monomials);
+        let len = expansion.block_len();
+        for displacement in NEIGHBORS {
+            let (value, along, gradient, gradient_along) = one_jet(displacement, v);
+            // The sums start at another value, which they keep.
+            let mut blocks = [0.5, -1.0, 2.0, 0.25].map(|start| vec![start; len]);
+            let [c, c_u, c_v, c_uv] = &mut blocks;
+            let out = [&mut c[..], &mut c_u[..], &mut c_v[..], &mut c_uv[..]];
+            assert!(expansion.add_second_order(displacement, norm(displacement), [u, v], out));
+            let [c, c_u, c_v, c_uv] = blocks;
+            let steep = largest(&gradient).max(largest(&gradient_along)).max(1.0);
+            for k in 0..len {
+                for (sum, expected) in [
+                    (c[k] - 0.5, value[k]),
+                    (c_u[k] + 1.0, dot(gradient[k], u)),
+                    (c_v[k] - 2.0, along[k]),
+                    (c_uv[k] - 0.25, dot(gradient_along[k], u)),
+                ] {
+                    assert!(
+                        (sum - expected).abs() <= 2.0 * rounding(3.0 * steep),
+                        "entry {k} at {displacement:?}: {sum} against {expected}"
                     );
                 }
             }
