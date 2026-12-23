@@ -4,7 +4,7 @@ use crate::{
     OwnedSystemBuffers, RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR, borrow_plan, ffi_guard, map_core_error,
     prepare_out, rgdesc_plan_t, rgdesc_status_t, rgdesc_system_t, rgdesc_version_t,
 };
-use rgdesc_core::SparseAtomEnvironments;
+use rgdesc_core::PackedAtomEnvironments;
 use std::panic::AssertUnwindSafe;
 
 /// C-compatible per-atom features with sparse derivatives matching `rgdesc_sparse_t`.
@@ -31,31 +31,11 @@ pub struct rgdesc_sparse_t {
 #[repr(C)]
 struct OwnedSparse {
     public: rgdesc_sparse_t,
-    _features: Vec<f64>,
-    _center_indices: Vec<usize>,
-    _center_species: Vec<u32>,
-    _support_offsets: Vec<usize>,
-    _support: Vec<usize>,
-    _blocks: Vec<f64>,
+    _arrays: PackedAtomEnvironments,
 }
 
 impl OwnedSparse {
-    fn new(env: SparseAtomEnvironments) -> Self {
-        let (n_centers, d_atom) = env.features.dim();
-        let features: Vec<f64> = env.features.into_iter().collect();
-
-        let mut support_offsets = Vec::with_capacity(n_centers + 1);
-        support_offsets.push(0);
-        let mut support = Vec::new();
-        for atoms in env.support {
-            support.extend(atoms);
-            support_offsets.push(support.len());
-        }
-        let mut blocks = Vec::with_capacity(support.len() * 3 * d_atom);
-        for block in env.jacobian_blocks {
-            blocks.extend(block);
-        }
-
+    fn new(arrays: PackedAtomEnvironments) -> Self {
         Self {
             public: rgdesc_sparse_t {
                 version: rgdesc_version_t {
@@ -63,22 +43,17 @@ impl OwnedSparse {
                     minor: RGDESC_ABI_MINOR,
                 },
                 flags: 0,
-                n_centers,
-                d_atom,
-                n_blocks: support.len(),
-                features: address(&features),
-                center_indices: address(&env.center_indices),
-                center_species: address(&env.center_species),
-                support_offsets: address(&support_offsets),
-                support: address(&support),
-                blocks: address(&blocks),
+                n_centers: arrays.center_indices.len(),
+                d_atom: arrays.d_atom,
+                n_blocks: arrays.support.len(),
+                features: address(&arrays.features),
+                center_indices: address(&arrays.center_indices),
+                center_species: address(&arrays.center_species),
+                support_offsets: address(&arrays.support_offsets),
+                support: address(&arrays.support),
+                blocks: address(&arrays.blocks),
             },
-            _features: features,
-            _center_indices: env.center_indices,
-            _center_species: env.center_species,
-            _support_offsets: support_offsets,
-            _support: support,
-            _blocks: blocks,
+            _arrays: arrays,
         }
     }
 }
@@ -108,7 +83,7 @@ pub extern "C" fn rgdesc_eval_sparse(
             .inner
             .eval_sparse_environments(&view)
             .map_err(map_core_error)?;
-        let owned = Box::into_raw(Box::new(OwnedSparse::new(env)));
+        let owned = Box::into_raw(Box::new(OwnedSparse::new(env.into_packed())));
         unsafe {
             *out_sparse = owned.cast::<rgdesc_sparse_t>();
         }

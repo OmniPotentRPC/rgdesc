@@ -211,6 +211,37 @@ fn blocks_differentiate_the_rows_of_every_atom() {
 }
 
 #[test]
+fn packed_arrays_hold_the_values_of_every_block() {
+    for case in cases() {
+        let plan = soap(Aggregation::PerAtom, Normalization::None);
+        let env = plan
+            .eval_sparse_environments(&case.view(&case.positions))
+            .unwrap();
+        let packed = env.clone().into_packed();
+        let (n, d) = env.features.dim();
+        assert_eq!(packed.d_atom, d);
+        assert_eq!(packed.center_indices, env.center_indices);
+        assert_eq!(packed.center_species, env.center_species);
+        assert_eq!(packed.support_offsets.len(), n + 1);
+        assert_eq!(packed.support_offsets[0], 0);
+        assert_eq!(packed.support_offsets[n], packed.support.len());
+        assert_eq!(packed.features.len(), n * d);
+        assert_eq!(packed.blocks.len(), packed.support.len() * 3 * d);
+        for ((c, f), value) in env.features.indexed_iter() {
+            assert_eq!(packed.features[c * d + f], *value, "{}", case.name);
+        }
+        for c in 0..n {
+            let blocks = packed.support_offsets[c]..packed.support_offsets[c + 1];
+            assert_eq!(packed.support[blocks.clone()], env.support[c]);
+            for ((k, xyz, f), value) in env.jacobian_blocks[c].indexed_iter() {
+                let b = blocks.start + k;
+                assert_eq!(packed.blocks[(3 * b + xyz) * d + f], *value);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_system_without_atoms_has_no_centres() {
     let sys = SystemView::new(&[], Some(&[]), CellSpec::Free, None).unwrap();
     let plan = soap(Aggregation::PerAtom, Normalization::None);
@@ -218,6 +249,7 @@ fn a_system_without_atoms_has_no_centres() {
     assert_eq!(env.features.dim(), (0, plan.atom_dim()));
     assert!(env.center_indices.is_empty() && env.center_species.is_empty());
     assert!(env.support.is_empty() && env.jacobian_blocks.is_empty());
+    assert_eq!(env.into_packed().support_offsets, [0]);
 }
 
 #[test]
