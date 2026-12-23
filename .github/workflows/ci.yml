@@ -21,7 +21,7 @@ jobs:
           toolchain: ${{ matrix.rust }}
           components: clippy, rustfmt
       - name: Install system packages
-        run: sudo apt-get update && sudo apt-get install -y capnproto libeigen3-dev
+        run: sudo apt-get update && sudo apt-get install -y capnproto libcapnp-dev libeigen3-dev
       - name: Format
         if: matrix.rust == 'stable'
         run: |
@@ -33,6 +33,9 @@ jobs:
         run: cargo test -p rgdesc-core --no-default-features
       - name: Test core with every optional bridge
         run: cargo test -p rgdesc-core --features readcon,eindir,par,dlpack
+      - name: Run the Rust programs of the documentation
+        run: |
+          python3 tests/documentation_programs.py rust cargo run --quiet --manifest-path {manifest} --target-dir target
       - name: Clippy strict
         if: matrix.rust == 'stable'
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -50,10 +53,16 @@ jobs:
       - name: Run the C and C++ programs of the documentation
         if: matrix.rust == 'stable'
         run: |
+          # The classes that one of the programs needs to write a message with libcapnp.
+          schemas=$(cargo metadata --format-version 1 | jq -r '.packages[] | select(.name == "rgconf").manifest_path | rtrimstr("Cargo.toml") + "schema"')
+          mkdir -p /tmp/schemas
+          capnp compile -I"$schemas" --src-prefix="$schemas" -oc++:/tmp/schemas "$schemas"/*.capnp
+          capnp="-isystem /tmp/schemas $(pkg-config --cflags capnp)"
+          (cd /tmp/schemas && printf '%s\n' *.c++ | xargs -P 4 -n 1 c++ -std=c++20 $capnp -c && ar rcs libschemas.a *.o)
           flags="-Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude"
           link="-Ltarget/release -lrgdesc -Wl,-rpath,$PWD/target/release -lm -ldl -lpthread"
           python3 tests/documentation_programs.py c cc -std=c11 $flags {source} $link -o {program}
-          python3 tests/documentation_programs.py cpp c++ -std=c++20 $flags {source} $link -o {program}
+          python3 tests/documentation_programs.py cpp c++ -std=c++20 $flags $capnp {source} /tmp/schemas/libschemas.a $(pkg-config --libs capnp) $link -o {program}
 
   # The build of libmetatensor starts its own cargo. With CARGO_TARGET_DIR set, both wait for the
   # lock of the same directory, so this job leaves the variable unset.
