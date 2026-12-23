@@ -957,6 +957,13 @@ impl Descriptor for SoapDescriptor {
         Ok(())
     }
 
+    fn eval_sparse_environments(
+        &self,
+        sys: &SystemView<'_>,
+    ) -> Result<SparseAtomEnvironments, DescError> {
+        SoapDescriptor::eval_sparse_environments(self, sys)
+    }
+
     fn supports_second_order(&self) -> bool {
         true
     }
