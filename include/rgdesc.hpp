@@ -2,8 +2,8 @@
  * @file rgdesc.hpp
  * @brief Header-only C++20 RAII wrapper for `rgdesc`.
  *
- * Wraps the stable C ABI (`rgdesc.h`) with move-only RAII handles (`Plan`,
- * `PullbackMetric`, `DlpackTensor`), `std::span`-based zero-copy system views
+ * Wraps the stable C ABI (`rgdesc.h`) with move-only RAII handles (`Plan`, `PullbackMetric`,
+ * `SparseEnvironments`, `DlpackTensor`), `std::span`-based zero-copy system views
  * (`SystemView`), typed exceptions (`Error`), and optional `Eigen::Map`
  * helpers when `<Eigen/Core>` (`EIGEN_CORE_H`) is included prior to this header.
  */
@@ -70,6 +70,10 @@ struct PullbackMetricDeleter {
   void operator()(rgdesc_pullback_metric_t *m) const noexcept {
     rgdesc_pullback_metric_free(m);
   }
+};
+
+struct SparseDeleter {
+  void operator()(rgdesc_sparse_t *s) const noexcept { rgdesc_sparse_free(s); }
 };
 
 }  // namespace detail
@@ -275,6 +279,60 @@ struct EvalResult {
   }
 };
 
+/**
+ * Features of every atom with their derivatives in sparse blocks, from `Plan::eval_sparse`.
+ *
+ * `derivative(c, k, xyz)` is the derivative of `features(c)` with respect to coordinate
+ * `xyz` of the moving atom `support(c)[k]`; atoms that are not in `support(c)` do not change
+ * `features(c)`. The spans point into this object, and indices are not checked.
+ */
+class SparseEnvironments {
+ public:
+  SparseEnvironments() noexcept = default;
+  explicit SparseEnvironments(rgdesc_sparse_t *raw) noexcept : handle_(raw) {}
+
+  [[nodiscard]] const rgdesc_sparse_t *raw() const noexcept { return handle_.get(); }
+  [[nodiscard]] explicit operator bool() const noexcept { return static_cast<bool>(handle_); }
+
+  /** Number of centres, one for each atom. */
+  [[nodiscard]] size_t n_centers() const noexcept {
+    return handle_ ? handle_->n_centers : 0u;
+  }
+
+  /** Number of features of one centre. */
+  [[nodiscard]] size_t d_atom() const noexcept { return handle_ ? handle_->d_atom : 0u; }
+
+  /** Index of the atom at centre `c`. */
+  [[nodiscard]] size_t center_index(size_t c) const noexcept {
+    return handle_->center_indices[c];
+  }
+
+  /** Atomic number of centre `c` (`0` for a system without species). */
+  [[nodiscard]] uint32_t center_species(size_t c) const noexcept {
+    return handle_->center_species[c];
+  }
+
+  /** Features of centre `c`. */
+  [[nodiscard]] std::span<const double> features(size_t c) const noexcept {
+    return {handle_->features + c * handle_->d_atom, handle_->d_atom};
+  }
+
+  /** Indices among the moving atoms of the atoms that change `features(c)`, ascending. */
+  [[nodiscard]] std::span<const size_t> support(size_t c) const noexcept {
+    const size_t begin = handle_->support_offsets[c];
+    return {handle_->support + begin, handle_->support_offsets[c + 1u] - begin};
+  }
+
+  /** Derivative of `features(c)` with respect to coordinate `xyz` of atom `support(c)[k]`. */
+  [[nodiscard]] std::span<const double> derivative(size_t c, size_t k, size_t xyz) const noexcept {
+    const size_t block = handle_->support_offsets[c] + k;
+    return {handle_->blocks + (3u * block + xyz) * handle_->d_atom, handle_->d_atom};
+  }
+
+ private:
+  std::unique_ptr<rgdesc_sparse_t, detail::SparseDeleter> handle_;
+};
+
 /** Result of a constrained weighted Tikhonov Jacobian pullback. */
 struct PullbackResult {
   std::vector<double> step;
@@ -367,6 +425,16 @@ class Plan {
     return Plan(raw);
   }
 
+  [[nodiscard]] static Plan pair_angular_chiral(
+      const rgdesc_pair_angular_chiral_config_t &cfg =
+          rgdesc_pair_angular_chiral_config_default()) {
+    rgdesc_plan_t *raw = nullptr;
+    detail::check(
+        rgdesc_plan_create_pair_angular_chiral(&cfg, &raw),
+        "rgdesc_plan_create_pair_angular_chiral");
+    return Plan(raw);
+  }
+
   [[nodiscard]] static Plan steinhardt(const rgdesc_steinhardt_config_t &cfg) {
     rgdesc_plan_t *raw = nullptr;
     detail::check(
@@ -454,6 +522,17 @@ class Plan {
             res.jacobian.size()),
         "rgdesc_eval_jacobian");
     return res;
+  }
+
+  /**
+   * Evaluate the features of every atom and their derivatives with respect to the moving
+   * atoms within the cutoff. SOAP plans implement it; every other plan throws.
+   */
+  [[nodiscard]] SparseEnvironments eval_sparse(const SystemView &sys) const {
+    const rgdesc_system_t c_sys = sys.to_c();
+    rgdesc_sparse_t *raw = nullptr;
+    detail::check(rgdesc_eval_sparse(handle_.get(), &c_sys, &raw), "rgdesc_eval_sparse");
+    return SparseEnvironments(raw);
   }
 
   [[nodiscard]] std::vector<double> jvp(

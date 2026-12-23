@@ -278,14 +278,7 @@ fn extract_system(
 
 fn py_array2_to_core(arr: PyReadonlyArray2<'_, f64>) -> Array2<f64> {
     let view = arr.as_array();
-    let (nrows, ncols) = view.dim();
-    let mut flat = Vec::with_capacity(nrows * ncols);
-    for r in 0..nrows {
-        for c in 0..ncols {
-            flat.push(view[[r, c]]);
-        }
-    }
-    Array2::from_shape_vec((nrows, ncols), flat).expect("shape matches allocated length")
+    Array2::from_shape_fn(view.dim(), |(r, c)| view[[r, c]])
 }
 
 fn py_array1_to_core(arr: PyReadonlyArray1<'_, f64>) -> Array1<f64> {
@@ -598,14 +591,14 @@ impl PyPlan {
         })
     }
 
-    /// Decode a framed binary Cap'n Proto `DescriptorPlanConfig` (`schema/rgdesc.capnp`).
+    /// Decode a framed binary Cap'n Proto `RgDescConfig` (`descriptor.capnp` of `rgconf`).
     #[staticmethod]
     fn from_capnp(data: &[u8]) -> PyResult<Self> {
         let cfg = from_capnp_bytes(data).map_err(conf_err_to_py)?;
         Self::from_resolved_conf(cfg)
     }
 
-    /// Encode this plan into a framed binary Cap'n Proto `DescriptorPlanConfig`.
+    /// Encode this plan into a framed binary Cap'n Proto `RgDescConfig`.
     fn to_capnp<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         let mut cfg = ResolvedDescriptorConf::default();
         match self.inner.as_ref() {
@@ -631,7 +624,7 @@ impl PyPlan {
             }
             PlanInner::PairAngularChiral(_) => {
                 return Err(PyValueError::new_err(
-                    "pair_angular_chiral is not yet part of rgdesc.capnp",
+                    "RgDescConfig of rgconf has no family for pair_angular_chiral",
                 ));
             }
         }

@@ -15,19 +15,24 @@ use rgdesc_conf::{
 use rgdesc_core::{
     AceConfig, AceDescriptor, Aggregation, AutoScaleParams, CellSpec, CutoffSmoothing, DescError,
     Descriptor, InverseDistanceConfig, InverseDistanceDescriptor, MorsePairConfig,
-    MorsePairDescriptor, Normalization, PullbackConfig, PullbackConstraints, PullbackMetric,
-    RadialBasisKind, SoapConfig, SoapDescriptor, SteinhardtConfig, SteinhardtDescriptor,
-    SystemView, oas_sample_count, regularized_pullback, select_active_atoms,
+    MorsePairDescriptor, Normalization, PairAngularChiralConfig, PairAngularChiralDescriptor,
+    PullbackConfig, PullbackConstraints, PullbackMetric, RadialBasisKind, SoapConfig,
+    SoapDescriptor, SteinhardtConfig, SteinhardtDescriptor, SystemView, oas_sample_count,
+    regularized_pullback, select_active_atoms,
 };
 use std::any::Any;
 use std::cell::RefCell;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::panic::AssertUnwindSafe;
 
+mod sparse;
+
+pub use sparse::{rgdesc_eval_sparse, rgdesc_sparse_free, rgdesc_sparse_t};
+
 /// Major ABI version matching `RGDESC_ABI_MAJOR` in `include/rgdesc_version.h`.
 pub const RGDESC_ABI_MAJOR: u32 = 1;
 /// Minor ABI version matching `RGDESC_ABI_MINOR` in `include/rgdesc_version.h`.
-pub const RGDESC_ABI_MINOR: u32 = 1;
+pub const RGDESC_ABI_MINOR: u32 = 2;
 
 pub const RGDESC_CELL_FREE: u32 = 0;
 pub const RGDESC_CELL_ORTHO: u32 = 1;
@@ -146,6 +151,22 @@ pub struct rgdesc_pair_config_t {
     pub r_eq: f64,
     pub include_moving_frozen: u8,
     pub _pad0: [u8; 7],
+}
+
+/// C-compatible pair, angular and chiral configuration matching
+/// `rgdesc_pair_angular_chiral_config_t`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct rgdesc_pair_angular_chiral_config_t {
+    pub version: rgdesc_version_t,
+    pub flags: u64,
+    pub cutoff: f64,
+    pub smoothing_kind: u32,
+    pub n_radial_bins: u32,
+    pub smoothing_width: f64,
+    pub n_angular_bins: u32,
+    pub include_chiral: u8,
+    pub _pad0: [u8; 3],
 }
 
 /// C-compatible Steinhardt configuration matching `rgdesc_steinhardt_config_t`.
@@ -501,12 +522,13 @@ fn store_plan(out_plan: *mut *mut rgdesc_plan_t, inner: Box<dyn Descriptor>) -> 
     Ok(())
 }
 
-fn prepare_out_plan(out_plan: *mut *mut rgdesc_plan_t) -> FfiResult<()> {
-    if out_plan.is_null() {
-        return Err((rgdesc_status_t::RGDESC_ERR_NULL, "out_plan is NULL".into()));
+/// Store null in the output handle `out`, so that it is null after an error.
+fn prepare_out<T>(out: *mut *mut T, name: &str) -> FfiResult<()> {
+    if out.is_null() {
+        return Err((rgdesc_status_t::RGDESC_ERR_NULL, format!("{name} is NULL")));
     }
     unsafe {
-        *out_plan = std::ptr::null_mut();
+        *out = std::ptr::null_mut();
     }
     Ok(())
 }
@@ -630,7 +652,7 @@ pub extern "C" fn rgdesc_plan_create_soap(
     out_plan: *mut *mut rgdesc_plan_t,
 ) -> rgdesc_status_t {
     ffi_guard(|| {
-        prepare_out_plan(out_plan)?;
+        prepare_out(out_plan, "out_plan")?;
         if cfg.is_null() {
             return Err((rgdesc_status_t::RGDESC_ERR_NULL, "cfg is NULL".into()));
         }
@@ -692,7 +714,7 @@ pub extern "C" fn rgdesc_plan_create_ace(
     out_plan: *mut *mut rgdesc_plan_t,
 ) -> rgdesc_status_t {
     ffi_guard(|| {
-        prepare_out_plan(out_plan)?;
+        prepare_out(out_plan, "out_plan")?;
         if cfg.is_null() {
             return Err((rgdesc_status_t::RGDESC_ERR_NULL, "cfg is NULL".into()));
         }
@@ -728,7 +750,7 @@ pub extern "C" fn rgdesc_plan_create_invdist(
     out_plan: *mut *mut rgdesc_plan_t,
 ) -> rgdesc_status_t {
     ffi_guard(|| {
-        prepare_out_plan(out_plan)?;
+        prepare_out(out_plan, "out_plan")?;
         if cfg.is_null() {
             return Err((rgdesc_status_t::RGDESC_ERR_NULL, "cfg is NULL".into()));
         }
@@ -757,7 +779,7 @@ pub extern "C" fn rgdesc_plan_create_morse(
     out_plan: *mut *mut rgdesc_plan_t,
 ) -> rgdesc_status_t {
     ffi_guard(|| {
-        prepare_out_plan(out_plan)?;
+        prepare_out(out_plan, "out_plan")?;
         if cfg.is_null() {
             return Err((rgdesc_status_t::RGDESC_ERR_NULL, "cfg is NULL".into()));
         }
@@ -780,6 +802,32 @@ pub extern "C" fn rgdesc_plan_create_morse(
     })
 }
 
+/// Create a plan for pair, angular and chiral features averaged over the atoms.
+#[unsafe(no_mangle)]
+pub extern "C" fn rgdesc_plan_create_pair_angular_chiral(
+    cfg: *const rgdesc_pair_angular_chiral_config_t,
+    out_plan: *mut *mut rgdesc_plan_t,
+) -> rgdesc_status_t {
+    ffi_guard(|| {
+        prepare_out(out_plan, "out_plan")?;
+        if cfg.is_null() {
+            return Err((rgdesc_status_t::RGDESC_ERR_NULL, "cfg is NULL".into()));
+        }
+        let c = unsafe { &*cfg };
+        check_abi(c.version, c.flags, "rgdesc_pair_angular_chiral_config_t")?;
+
+        let desc = PairAngularChiralDescriptor::new(PairAngularChiralConfig {
+            cutoff: c.cutoff,
+            smoothing: parse_smoothing(c.smoothing_kind, c.smoothing_width)?,
+            n_radial_bins: c.n_radial_bins as usize,
+            n_angular_bins: c.n_angular_bins as usize,
+            include_chiral: c.include_chiral != 0,
+        })
+        .map_err(map_core_error)?;
+        store_plan(out_plan, Box::new(desc))
+    })
+}
+
 /// Create a smooth Steinhardt bond-orientational order parameter descriptor plan.
 #[unsafe(no_mangle)]
 pub extern "C" fn rgdesc_plan_create_steinhardt(
@@ -787,7 +835,7 @@ pub extern "C" fn rgdesc_plan_create_steinhardt(
     out_plan: *mut *mut rgdesc_plan_t,
 ) -> rgdesc_status_t {
     ffi_guard(|| {
-        prepare_out_plan(out_plan)?;
+        prepare_out(out_plan, "out_plan")?;
         if cfg.is_null() {
             return Err((rgdesc_status_t::RGDESC_ERR_NULL, "cfg is NULL".into()));
         }
@@ -833,7 +881,7 @@ pub extern "C" fn rgdesc_plan_create_steinhardt(
     })
 }
 
-/// Create a descriptor plan from a framed binary Cap'n Proto `DescriptorPlanConfig` message.
+/// Create a descriptor plan from a framed binary Cap'n Proto `RgDescConfig` message.
 #[unsafe(no_mangle)]
 pub extern "C" fn rgdesc_plan_from_capnp(
     capnp_bytes: *const u8,
@@ -841,7 +889,7 @@ pub extern "C" fn rgdesc_plan_from_capnp(
     out_plan: *mut *mut rgdesc_plan_t,
 ) -> rgdesc_status_t {
     ffi_guard(|| {
-        prepare_out_plan(out_plan)?;
+        prepare_out(out_plan, "out_plan")?;
         if capnp_bytes.is_null() || capnp_len == 0 {
             return Err((
                 rgdesc_status_t::RGDESC_ERR_NULL,
@@ -855,7 +903,7 @@ pub extern "C" fn rgdesc_plan_from_capnp(
     })
 }
 
-/// Encode a `rgdesc_soap_config_t` into a framed binary Cap'n Proto `DescriptorPlanConfig` message.
+/// Encode a `rgdesc_soap_config_t` into a framed binary Cap'n Proto `RgDescConfig` message.
 ///
 /// Pass `out_bytes == NULL` to query the required byte length in `*out_len`.
 #[unsafe(no_mangle)]
@@ -1428,15 +1476,7 @@ pub extern "C" fn rgdesc_eval_dlpack(
     out_tensor: *mut *mut DLManagedTensor,
 ) -> rgdesc_status_t {
     ffi_guard(|| {
-        if out_tensor.is_null() {
-            return Err((
-                rgdesc_status_t::RGDESC_ERR_NULL,
-                "out_tensor is NULL".into(),
-            ));
-        }
-        unsafe {
-            *out_tensor = std::ptr::null_mut();
-        }
+        prepare_out(out_tensor, "out_tensor")?;
         let p = borrow_plan(plan)?;
         let bufs = OwnedSystemBuffers::from_raw(sys)?;
         let view = bufs.as_view()?;
@@ -2293,7 +2333,7 @@ mod tests {
     use super::*;
     use std::ffi::CStr;
 
-    fn default_soap_cfg() -> rgdesc_soap_config_t {
+    pub(crate) fn default_soap_cfg() -> rgdesc_soap_config_t {
         rgdesc_soap_config_t {
             version: rgdesc_version_t {
                 major: RGDESC_ABI_MAJOR,
@@ -2322,7 +2362,27 @@ mod tests {
         }
     }
 
-    fn default_sys(pos: &[f64], species: Option<&[u32]>, mask: Option<&[u8]>) -> rgdesc_system_t {
+    pub(crate) fn default_pair_cfg() -> rgdesc_pair_config_t {
+        rgdesc_pair_config_t {
+            version: rgdesc_version_t {
+                major: RGDESC_ABI_MAJOR,
+                minor: RGDESC_ABI_MINOR,
+            },
+            flags: 0,
+            eps: 1e-18,
+            alpha: 1.7,
+            beta: 0.01,
+            r_eq: 1.5,
+            include_moving_frozen: 1,
+            _pad0: [0; 7],
+        }
+    }
+
+    pub(crate) fn default_sys(
+        pos: &[f64],
+        species: Option<&[u32]>,
+        mask: Option<&[u8]>,
+    ) -> rgdesc_system_t {
         rgdesc_system_t {
             version: rgdesc_version_t {
                 major: RGDESC_ABI_MAJOR,
@@ -2540,19 +2600,7 @@ mod tests {
         rgdesc_plan_destroy(ace_plan);
 
         // Inverse distance & Morse
-        let pair_cfg = rgdesc_pair_config_t {
-            version: rgdesc_version_t {
-                major: RGDESC_ABI_MAJOR,
-                minor: RGDESC_ABI_MINOR,
-            },
-            flags: 0,
-            eps: 1e-18,
-            alpha: 1.7,
-            beta: 0.01,
-            r_eq: 1.5,
-            include_moving_frozen: 1,
-            _pad0: [0; 7],
-        };
+        let pair_cfg = default_pair_cfg();
         let mut inv_plan = std::ptr::null_mut();
         assert_eq!(
             rgdesc_plan_create_invdist(&pair_cfg, &mut inv_plan),
@@ -2608,7 +2656,7 @@ mod tests {
         assert_eq!(d, 2);
         rgdesc_plan_destroy(st_plan);
 
-        // Binary Cap'n Proto DescriptorPlanConfig round-trip
+        // Binary Cap'n Proto RgDescConfig round-trip
         let mut conf = ResolvedDescriptorConf::default();
         conf.soap.cutoff = 3.5;
         conf.soap.max_radial = 3;
@@ -2620,6 +2668,87 @@ mod tests {
             rgdesc_status_t::RGDESC_OK
         );
         rgdesc_plan_destroy(capnp_plan);
+    }
+
+    #[test]
+    fn pair_angular_chiral_plan_gives_the_values_of_the_core() {
+        let positions = [
+            [0.0, 0.0, 0.0],
+            [1.3, 0.2, -0.1],
+            [-0.4, 1.4, 0.5],
+            [0.2, -0.6, 1.5],
+        ];
+        let mut expected = [0.0; 6 + 4 + 1];
+        PairAngularChiralDescriptor::new(PairAngularChiralConfig {
+            cutoff: 3.5,
+            smoothing: CutoffSmoothing::PolynomialC2 { width: 0.75 },
+            n_radial_bins: 6,
+            n_angular_bins: 4,
+            include_chiral: true,
+        })
+        .unwrap()
+        .eval(
+            &SystemView::new(&positions, None, CellSpec::Free, None).unwrap(),
+            &mut expected,
+        )
+        .unwrap();
+        assert!(expected.iter().all(|value| value.abs() > 1e-6));
+
+        let cfg = rgdesc_pair_angular_chiral_config_t {
+            version: rgdesc_abi_version(),
+            flags: 0,
+            cutoff: 3.5,
+            smoothing_kind: RGDESC_SMOOTHING_POLYNOMIAL_C2,
+            n_radial_bins: 6,
+            smoothing_width: 0.75,
+            n_angular_bins: 4,
+            include_chiral: 1,
+            _pad0: [0; 3],
+        };
+        let sys = default_sys(positions.as_flattened(), None, None);
+        let mut plan = std::ptr::null_mut();
+        assert_eq!(
+            rgdesc_plan_create_pair_angular_chiral(&cfg, &mut plan),
+            rgdesc_status_t::RGDESC_OK
+        );
+        let mut dim = 0usize;
+        assert_eq!(
+            rgdesc_plan_dim(plan, &sys, &mut dim),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert_eq!(dim, expected.len());
+        let mut values = [0.0; 6 + 4 + 1];
+        assert_eq!(
+            rgdesc_eval(plan, &sys, values.as_mut_ptr(), dim),
+            rgdesc_status_t::RGDESC_OK
+        );
+        assert_eq!(values, expected);
+        rgdesc_plan_destroy(plan);
+
+        let mut other_abi = cfg;
+        other_abi.version.major += 1;
+        let no_radial_bins = rgdesc_pair_angular_chiral_config_t {
+            n_radial_bins: 0,
+            ..cfg
+        };
+        for (refused, status) in [
+            (std::ptr::null(), rgdesc_status_t::RGDESC_ERR_NULL),
+            (
+                &raw const other_abi,
+                rgdesc_status_t::RGDESC_ERR_ABI_MISMATCH,
+            ),
+            (
+                &raw const no_radial_bins,
+                rgdesc_status_t::RGDESC_ERR_INVALID_CONFIG,
+            ),
+        ] {
+            let mut plan = std::ptr::dangling_mut();
+            assert_eq!(
+                rgdesc_plan_create_pair_angular_chiral(refused, &mut plan),
+                status
+            );
+            assert!(plan.is_null());
+        }
     }
 
     #[test]

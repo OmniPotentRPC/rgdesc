@@ -71,11 +71,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install gfortran and capnproto
         run: sudo apt-get update && sudo apt-get install -y gfortran capnproto
-      - name: Build and run Fortran parity test
+      - name: Build and run the Fortran tests
         run: |
           cargo build --release -p rgdesc-capi
-          gfortran -Wall -Wextra -Werror fortran/src/rgdesc_ffi.f90 fortran/src/rgdesc.f90 fortran/test/test_rgdesc.f90 -Ltarget/release -lrgdesc -Wl,-rpath,$PWD/target/release -lm -ldl -lpthread -o /tmp/test_rgdesc_f90
-          /tmp/test_rgdesc_f90
+          for name in test_rgdesc test_systems; do
+            gfortran -Wall -Wextra -Werror fortran/src/rgdesc_ffi.f90 fortran/src/rgdesc.f90 "fortran/test/$name.f90" -Ltarget/release -lrgdesc -Wl,-rpath,$PWD/target/release -lm -ldl -lpthread -o "/tmp/$name"
+            "/tmp/$name"
+          done
 
   python:
     runs-on: ubuntu-latest

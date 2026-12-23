@@ -126,6 +126,21 @@ pub trait Descriptor: Send + Sync {
         Ok((val, jac))
     }
 
+    /// Features of every atom and the derivative blocks of the moving atoms in its
+    /// neighbourhood. Only [`crate::SoapDescriptor`] implements it.
+    ///
+    /// The rows are those of [`crate::Aggregation::PerAtom`] with the normalization of
+    /// the plan, whichever aggregation the plan has.
+    fn eval_sparse_environments(
+        &self,
+        _sys: &SystemView<'_>,
+    ) -> Result<SparseAtomEnvironments, DescError> {
+        Err(DescError::Unsupported(format!(
+            "descriptor family '{}' does not implement sparse environments",
+            self.schema().family
+        )))
+    }
+
     /// Whether this descriptor provides exact analytic second-order directional
     /// derivatives (`directional_second_derivative`) and weighted Hessian-vector
     /// products (`weighted_hessian_vec`).

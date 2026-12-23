@@ -127,20 +127,33 @@ contains
     status = rgdesc_plan_create_steinhardt(cfg, self%handle)
   end subroutine plan_init_steinhardt
 
-  function make_sys(positions, atomic_numbers) result(sys)
-    real(c_double), intent(in), target :: positions(3, *)
-    integer(c_int32_t), intent(in), target, optional :: atomic_numbers(:)
-    type(rgdesc_system_t) :: sys
-    sys = rgdesc_system_t()
-    sys%positions = c_loc(positions(1, 1))
+  !> C view of `positions(3, n_atoms)` and of one species per atom, for calls made
+  !> by the procedure that asks for it. An empty `atomic_numbers` means no species.
+  !>
+  !> The C library reads both arrays through their first address and assumes that
+  !> they have no gaps. `contiguous` in this procedure and in every procedure that
+  !> calls it makes the compiler hand over a section with a stride as a packed
+  !> copy, which lives until the outermost of them returns.
+  subroutine make_sys(positions, sys, status, atomic_numbers)
+    real(c_double), intent(in), target, contiguous :: positions(:, :)
+    type(rgdesc_system_t), intent(out) :: sys
+    integer(c_int), intent(out) :: status
+    integer(c_int32_t), intent(in), target, contiguous, optional :: atomic_numbers(:)
+
+    status = RGDESC_ERR_DIM_MISMATCH
+    if (size(positions, 1) /= 3) return
+    sys%n_atoms = size(positions, 2, kind=c_size_t)
+    if (sys%n_atoms > 0) sys%positions = c_loc(positions(1, 1))
     if (present(atomic_numbers)) then
       if (size(atomic_numbers) > 0) then
-        sys%n_atoms = int(size(atomic_numbers), c_size_t)
+        if (size(atomic_numbers, kind=c_size_t) /= sys%n_atoms) return
         sys%atomic_numbers = c_loc(atomic_numbers(1))
       end if
     end if
-  end function make_sys
+    status = RGDESC_OK
+  end subroutine make_sys
 
+  !> Number of features for this system, 0 when `status` reports an error.
   function plan_dim(self, positions, n_atoms, atomic_numbers, status) result(d)
     class(rgdesc_plan), intent(in) :: self
     integer, intent(in) :: n_atoms
@@ -150,27 +163,27 @@ contains
     integer :: d
     type(rgdesc_system_t) :: sys
     integer(c_size_t) :: c_dim
-    sys = make_sys(positions, atomic_numbers)
-    sys%n_atoms = int(n_atoms, c_size_t)
+
+    d = 0
+    call make_sys(positions, sys, status, atomic_numbers)
+    if (status /= RGDESC_OK) return
     status = rgdesc_plan_dim(self%handle, sys, c_dim)
-    d = int(c_dim)
+    if (status == RGDESC_OK) d = int(c_dim)
   end function plan_dim
 
-  !> Evaluate descriptor vector for `positions(3, n_atoms)` (Fortran contiguous
-  !> `(3, n_atoms)` matches C contiguous `[x0, y0, z0, x1, y1, z1, ...]`).
+  !> Evaluate the descriptor for `positions(3, n_atoms)`, whose column-major order
+  !> is the order `[x0, y0, z0, x1, y1, z1, ...]` of the C library.
   subroutine plan_eval(self, positions, desc, status, atomic_numbers)
     class(rgdesc_plan), intent(in) :: self
-    real(c_double), intent(in), target :: positions(:, :)
+    real(c_double), intent(in), target, contiguous :: positions(:, :)
     real(c_double), allocatable, intent(out) :: desc(:)
     integer(c_int), intent(out) :: status
-    integer(c_int32_t), intent(in), target, optional :: atomic_numbers(:)
+    integer(c_int32_t), intent(in), target, contiguous, optional :: atomic_numbers(:)
     type(rgdesc_system_t) :: sys
     integer(c_size_t) :: d
-    integer :: n_atoms
 
-    n_atoms = size(positions, 2)
-    sys = make_sys(positions, atomic_numbers)
-    sys%n_atoms = int(n_atoms, c_size_t)
+    call make_sys(positions, sys, status, atomic_numbers)
+    if (status /= RGDESC_OK) return
     status = rgdesc_plan_dim(self%handle, sys, d)
     if (status /= RGDESC_OK) return
     allocate(desc(int(d)))
@@ -182,19 +195,17 @@ contains
   !> with zero transpose copy.
   subroutine plan_eval_jacobian(self, positions, desc, jac_t, status, atomic_numbers)
     class(rgdesc_plan), intent(in) :: self
-    real(c_double), intent(in), target :: positions(:, :)
+    real(c_double), intent(in), target, contiguous :: positions(:, :)
     real(c_double), allocatable, intent(out) :: desc(:)
     real(c_double), allocatable, intent(out) :: jac_t(:, :)
     integer(c_int), intent(out) :: status
-    integer(c_int32_t), intent(in), target, optional :: atomic_numbers(:)
+    integer(c_int32_t), intent(in), target, contiguous, optional :: atomic_numbers(:)
     type(rgdesc_system_t) :: sys
     integer(c_size_t) :: d, n_dof
-    integer :: n_atoms
 
-    n_atoms = size(positions, 2)
-    n_dof = int(3 * n_atoms, c_size_t)
-    sys = make_sys(positions, atomic_numbers)
-    sys%n_atoms = int(n_atoms, c_size_t)
+    call make_sys(positions, sys, status, atomic_numbers)
+    if (status /= RGDESC_OK) return
+    n_dof = 3_c_size_t * sys%n_atoms
     status = rgdesc_plan_dim(self%handle, sys, d)
     if (status /= RGDESC_OK) return
     allocate(desc(int(d)))
@@ -204,18 +215,16 @@ contains
 
   subroutine plan_jvp(self, positions, v_cart, out_jvp, status, atomic_numbers)
     class(rgdesc_plan), intent(in) :: self
-    real(c_double), intent(in), target :: positions(:, :)
+    real(c_double), intent(in), target, contiguous :: positions(:, :)
     real(c_double), intent(in) :: v_cart(:)
     real(c_double), allocatable, intent(out) :: out_jvp(:)
     integer(c_int), intent(out) :: status
-    integer(c_int32_t), intent(in), target, optional :: atomic_numbers(:)
+    integer(c_int32_t), intent(in), target, contiguous, optional :: atomic_numbers(:)
     type(rgdesc_system_t) :: sys
     integer(c_size_t) :: d
-    integer :: n_atoms
 
-    n_atoms = size(positions, 2)
-    sys = make_sys(positions, atomic_numbers)
-    sys%n_atoms = int(n_atoms, c_size_t)
+    call make_sys(positions, sys, status, atomic_numbers)
+    if (status /= RGDESC_OK) return
     status = rgdesc_plan_dim(self%handle, sys, d)
     if (status /= RGDESC_OK) return
     allocate(out_jvp(int(d)))
@@ -224,19 +233,17 @@ contains
 
   subroutine plan_vjp(self, positions, u_desc, out_vjp, status, atomic_numbers)
     class(rgdesc_plan), intent(in) :: self
-    real(c_double), intent(in), target :: positions(:, :)
+    real(c_double), intent(in), target, contiguous :: positions(:, :)
     real(c_double), intent(in) :: u_desc(:)
     real(c_double), allocatable, intent(out) :: out_vjp(:)
     integer(c_int), intent(out) :: status
-    integer(c_int32_t), intent(in), target, optional :: atomic_numbers(:)
+    integer(c_int32_t), intent(in), target, contiguous, optional :: atomic_numbers(:)
     type(rgdesc_system_t) :: sys
     integer(c_size_t) :: n_dof
-    integer :: n_atoms
 
-    n_atoms = size(positions, 2)
-    n_dof = int(3 * n_atoms, c_size_t)
-    sys = make_sys(positions, atomic_numbers)
-    sys%n_atoms = int(n_atoms, c_size_t)
+    call make_sys(positions, sys, status, atomic_numbers)
+    if (status /= RGDESC_OK) return
+    n_dof = 3_c_size_t * sys%n_atoms
     allocate(out_vjp(int(n_dof)))
     status = rgdesc_vjp(self%handle, sys, u_desc, int(size(u_desc), c_size_t), out_vjp, n_dof)
   end subroutine plan_vjp
@@ -250,24 +257,22 @@ contains
   subroutine plan_directional_second_derivative(self, positions, u, v, out_d2, &
       status, atomic_numbers)
     class(rgdesc_plan), intent(in) :: self
-    real(c_double), intent(in), target :: positions(:, :)
+    real(c_double), intent(in), target, contiguous :: positions(:, :)
     real(c_double), intent(in) :: u(:)
     real(c_double), intent(in) :: v(:)
     real(c_double), allocatable, intent(out) :: out_d2(:)
     integer(c_int), intent(out) :: status
-    integer(c_int32_t), intent(in), target, optional :: atomic_numbers(:)
+    integer(c_int32_t), intent(in), target, contiguous, optional :: atomic_numbers(:)
     type(rgdesc_system_t) :: sys
     integer(c_size_t) :: d, n_dof
-    integer :: n_atoms
 
     if (size(u) /= size(v)) then
       status = RGDESC_ERR_DIM_MISMATCH
       return
     end if
-    n_atoms = size(positions, 2)
-    n_dof = int(size(u), c_size_t)
-    sys = make_sys(positions, atomic_numbers)
-    sys%n_atoms = int(n_atoms, c_size_t)
+    call make_sys(positions, sys, status, atomic_numbers)
+    if (status /= RGDESC_OK) return
+    n_dof = size(u, kind=c_size_t)
     status = rgdesc_plan_dim(self%handle, sys, d)
     if (status /= RGDESC_OK) return
     allocate(out_d2(int(d)))
@@ -278,20 +283,18 @@ contains
   subroutine plan_weighted_hessian_vec(self, positions, w, v, out_hvp, &
       status, atomic_numbers)
     class(rgdesc_plan), intent(in) :: self
-    real(c_double), intent(in), target :: positions(:, :)
+    real(c_double), intent(in), target, contiguous :: positions(:, :)
     real(c_double), intent(in) :: w(:)
     real(c_double), intent(in) :: v(:)
     real(c_double), allocatable, intent(out) :: out_hvp(:)
     integer(c_int), intent(out) :: status
-    integer(c_int32_t), intent(in), target, optional :: atomic_numbers(:)
+    integer(c_int32_t), intent(in), target, contiguous, optional :: atomic_numbers(:)
     type(rgdesc_system_t) :: sys
     integer(c_size_t) :: n_dof
-    integer :: n_atoms
 
-    n_atoms = size(positions, 2)
-    n_dof = int(3 * n_atoms, c_size_t)
-    sys = make_sys(positions, atomic_numbers)
-    sys%n_atoms = int(n_atoms, c_size_t)
+    call make_sys(positions, sys, status, atomic_numbers)
+    if (status /= RGDESC_OK) return
+    n_dof = 3_c_size_t * sys%n_atoms
     allocate(out_hvp(int(n_dof)))
     status = rgdesc_weighted_hessian_vec( &
         self%handle, sys, w, int(size(w), c_size_t), &
@@ -315,24 +318,22 @@ contains
       remove_translation, damping, weights, frozen_mask)
     class(rgdesc_pullback_metric), intent(inout) :: self
     class(rgdesc_plan), intent(in) :: plan
-    real(c_double), intent(in), target :: positions(:, :)
+    real(c_double), intent(in), target, contiguous :: positions(:, :)
     integer(c_int), intent(out) :: status
-    integer(c_int32_t), intent(in), target, optional :: atomic_numbers(:)
+    integer(c_int32_t), intent(in), target, contiguous, optional :: atomic_numbers(:)
     logical, intent(in), optional :: remove_translation
     real(c_double), intent(in), optional :: damping
-    real(c_double), intent(in), target, optional :: weights(:)
-    integer(c_int8_t), intent(in), target, optional :: frozen_mask(:)
+    real(c_double), intent(in), target, contiguous, optional :: weights(:)
+    integer(c_int8_t), intent(in), target, contiguous, optional :: frozen_mask(:)
     type(rgdesc_system_t) :: sys
     type(c_ptr) :: c_weights, c_frozen
     integer(c_size_t) :: c_weights_len, c_n_dof
     integer(c_int8_t) :: c_remove_trans
     real(c_double) :: c_damping
-    integer :: n_atoms
 
     call self%destroy()
-    n_atoms = size(positions, 2)
-    sys = make_sys(positions, atomic_numbers)
-    sys%n_atoms = int(n_atoms, c_size_t)
+    call make_sys(positions, sys, status, atomic_numbers)
+    if (status /= RGDESC_OK) return
 
     c_weights = c_null_ptr
     c_weights_len = 0_c_size_t
@@ -447,15 +448,14 @@ contains
       status, atomic_numbers)
     class(rgdesc_pullback_metric), intent(in) :: self
     class(rgdesc_plan), intent(in) :: plan
-    real(c_double), intent(in), target :: positions(:, :)
+    real(c_double), intent(in), target, contiguous :: positions(:, :)
     real(c_double), intent(in) :: u(:)
     real(c_double), intent(in) :: v(:)
     real(c_double), allocatable, intent(out) :: gamma_out(:)
     integer(c_int), intent(out) :: status
-    integer(c_int32_t), intent(in), target, optional :: atomic_numbers(:)
+    integer(c_int32_t), intent(in), target, contiguous, optional :: atomic_numbers(:)
     type(rgdesc_system_t) :: sys
     integer(c_size_t) :: n_dof
-    integer :: n_atoms
 
     if (.not. c_associated(self%handle)) then
       status = RGDESC_ERR_NULL
@@ -466,9 +466,8 @@ contains
       status = RGDESC_ERR_DIM_MISMATCH
       return
     end if
-    n_atoms = size(positions, 2)
-    sys = make_sys(positions, atomic_numbers)
-    sys%n_atoms = int(n_atoms, c_size_t)
+    call make_sys(positions, sys, status, atomic_numbers)
+    if (status /= RGDESC_OK) return
     allocate(gamma_out(int(n_dof)))
     status = rgdesc_pullback_metric_christoffel( &
         self%handle, plan%handle, sys, u, v, n_dof, gamma_out)
@@ -478,17 +477,16 @@ contains
       kappa_normal, accel_ratio, status, atomic_numbers)
     class(rgdesc_pullback_metric), intent(in) :: self
     class(rgdesc_plan), intent(in) :: plan
-    real(c_double), intent(in), target :: positions(:, :)
+    real(c_double), intent(in), target, contiguous :: positions(:, :)
     real(c_double), intent(in) :: v(:)
     real(c_double), allocatable, intent(out) :: step_out(:)
     real(c_double), intent(out) :: kappa_normal
     real(c_double), intent(out) :: accel_ratio
     integer(c_int), intent(out) :: status
-    integer(c_int32_t), intent(in), target, optional :: atomic_numbers(:)
+    integer(c_int32_t), intent(in), target, contiguous, optional :: atomic_numbers(:)
     type(rgdesc_system_t) :: sys
     real(c_double), target :: c_kappa, c_accel
     integer(c_size_t) :: n_dof
-    integer :: n_atoms
 
     kappa_normal = 0.0_c_double
     accel_ratio = 0.0_c_double
@@ -501,9 +499,8 @@ contains
       status = RGDESC_ERR_DIM_MISMATCH
       return
     end if
-    n_atoms = size(positions, 2)
-    sys = make_sys(positions, atomic_numbers)
-    sys%n_atoms = int(n_atoms, c_size_t)
+    call make_sys(positions, sys, status, atomic_numbers)
+    if (status /= RGDESC_OK) return
     allocate(step_out(int(n_dof)))
     c_kappa = 0.0_c_double
     c_accel = 0.0_c_double
@@ -518,15 +515,14 @@ contains
       status, atomic_numbers)
     class(rgdesc_pullback_metric), intent(in) :: self
     class(rgdesc_plan), intent(in) :: plan
-    real(c_double), intent(in), target :: positions(:, :)
+    real(c_double), intent(in), target, contiguous :: positions(:, :)
     real(c_double), intent(in) :: v(:)
     real(c_double), intent(in) :: w(:)
     real(c_double), allocatable, intent(out) :: out_vec(:)
     integer(c_int), intent(out) :: status
-    integer(c_int32_t), intent(in), target, optional :: atomic_numbers(:)
+    integer(c_int32_t), intent(in), target, contiguous, optional :: atomic_numbers(:)
     type(rgdesc_system_t) :: sys
     integer(c_size_t) :: n_dof
-    integer :: n_atoms
 
     if (.not. c_associated(self%handle)) then
       status = RGDESC_ERR_NULL
@@ -537,9 +533,8 @@ contains
       status = RGDESC_ERR_DIM_MISMATCH
       return
     end if
-    n_atoms = size(positions, 2)
-    sys = make_sys(positions, atomic_numbers)
-    sys%n_atoms = int(n_atoms, c_size_t)
+    call make_sys(positions, sys, status, atomic_numbers)
+    if (status /= RGDESC_OK) return
     allocate(out_vec(int(n_dof)))
     status = rgdesc_pullback_metric_parallel_transport( &
         self%handle, plan%handle, sys, v, w, n_dof, out_vec)
@@ -549,16 +544,15 @@ contains
       v, rhvp_out, status, atomic_numbers)
     class(rgdesc_pullback_metric), intent(in) :: self
     class(rgdesc_plan), intent(in) :: plan
-    real(c_double), intent(in), target :: positions(:, :)
+    real(c_double), intent(in), target, contiguous :: positions(:, :)
     real(c_double), intent(in) :: euc_grad(:)
     real(c_double), intent(in) :: euc_hvp(:)
     real(c_double), intent(in) :: v(:)
     real(c_double), allocatable, intent(out) :: rhvp_out(:)
     integer(c_int), intent(out) :: status
-    integer(c_int32_t), intent(in), target, optional :: atomic_numbers(:)
+    integer(c_int32_t), intent(in), target, contiguous, optional :: atomic_numbers(:)
     type(rgdesc_system_t) :: sys
     integer(c_size_t) :: n_dof
-    integer :: n_atoms
 
     if (.not. c_associated(self%handle)) then
       status = RGDESC_ERR_NULL
@@ -571,9 +565,8 @@ contains
       status = RGDESC_ERR_DIM_MISMATCH
       return
     end if
-    n_atoms = size(positions, 2)
-    sys = make_sys(positions, atomic_numbers)
-    sys%n_atoms = int(n_atoms, c_size_t)
+    call make_sys(positions, sys, status, atomic_numbers)
+    if (status /= RGDESC_OK) return
     allocate(rhvp_out(int(n_dof)))
     status = rgdesc_pullback_metric_riemannian_hvp( &
         self%handle, plan%handle, sys, euc_grad, euc_hvp, v, n_dof, rhvp_out)
@@ -583,17 +576,16 @@ contains
       curvature_radius, accel_ratio, status, atomic_numbers)
     class(rgdesc_pullback_metric), intent(in) :: self
     class(rgdesc_plan), intent(in) :: plan
-    real(c_double), intent(in), target :: positions(:, :)
+    real(c_double), intent(in), target, contiguous :: positions(:, :)
     real(c_double), intent(in) :: v(:)
     real(c_double), intent(out) :: kappa_normal
     real(c_double), intent(out) :: curvature_radius
     real(c_double), intent(out) :: accel_ratio
     integer(c_int), intent(out) :: status
-    integer(c_int32_t), intent(in), target, optional :: atomic_numbers(:)
+    integer(c_int32_t), intent(in), target, contiguous, optional :: atomic_numbers(:)
     type(rgdesc_system_t) :: sys
     real(c_double), target :: c_kappa, c_radius, c_accel
     integer(c_size_t) :: n_dof
-    integer :: n_atoms
 
     kappa_normal = 0.0_c_double
     curvature_radius = 0.0_c_double
@@ -607,9 +599,8 @@ contains
       status = RGDESC_ERR_DIM_MISMATCH
       return
     end if
-    n_atoms = size(positions, 2)
-    sys = make_sys(positions, atomic_numbers)
-    sys%n_atoms = int(n_atoms, c_size_t)
+    call make_sys(positions, sys, status, atomic_numbers)
+    if (status /= RGDESC_OK) return
     c_kappa = 0.0_c_double
     c_radius = 0.0_c_double
     c_accel = 0.0_c_double
@@ -625,18 +616,17 @@ contains
       riemann_out, area_sq_out, status, atomic_numbers)
     class(rgdesc_pullback_metric), intent(in) :: self
     class(rgdesc_plan), intent(in) :: plan
-    real(c_double), intent(in), target :: positions(:, :)
+    real(c_double), intent(in), target, contiguous :: positions(:, :)
     real(c_double), intent(in) :: u(:)
     real(c_double), intent(in) :: v(:)
     real(c_double), intent(out) :: k_out
     real(c_double), intent(out) :: riemann_out
     real(c_double), intent(out) :: area_sq_out
     integer(c_int), intent(out) :: status
-    integer(c_int32_t), intent(in), target, optional :: atomic_numbers(:)
+    integer(c_int32_t), intent(in), target, contiguous, optional :: atomic_numbers(:)
     type(rgdesc_system_t) :: sys
     real(c_double), target :: c_k, c_riemann, c_area_sq
     integer(c_size_t) :: n_dof
-    integer :: n_atoms
 
     k_out = 0.0_c_double
     riemann_out = 0.0_c_double
@@ -650,9 +640,8 @@ contains
       status = RGDESC_ERR_DIM_MISMATCH
       return
     end if
-    n_atoms = size(positions, 2)
-    sys = make_sys(positions, atomic_numbers)
-    sys%n_atoms = int(n_atoms, c_size_t)
+    call make_sys(positions, sys, status, atomic_numbers)
+    if (status /= RGDESC_OK) return
     c_k = 0.0_c_double
     c_riemann = 0.0_c_double
     c_area_sq = 0.0_c_double
@@ -669,7 +658,7 @@ contains
       status, atomic_numbers)
     class(rgdesc_pullback_metric), intent(in) :: self
     class(rgdesc_plan), intent(in) :: plan
-    real(c_double), intent(in), target :: positions(:, :)
+    real(c_double), intent(in), target, contiguous :: positions(:, :)
     real(c_double), intent(in) :: v(:)
     real(c_double), allocatable, intent(out) :: step_out(:)
     real(c_double), intent(out) :: step_scale
@@ -677,12 +666,11 @@ contains
     real(c_double), intent(out) :: kappa_normal
     real(c_double), intent(out) :: curvature_radius
     integer(c_int), intent(out) :: status
-    integer(c_int32_t), intent(in), target, optional :: atomic_numbers(:)
+    integer(c_int32_t), intent(in), target, contiguous, optional :: atomic_numbers(:)
     type(rgdesc_system_t) :: sys
     real(c_double), target :: c_scale, c_kappa, c_radius
     integer(c_int8_t), target :: c_clipped
     integer(c_size_t) :: n_dof
-    integer :: n_atoms
 
     step_scale = 1.0_c_double
     clipped = .false.
@@ -697,9 +685,8 @@ contains
       status = RGDESC_ERR_DIM_MISMATCH
       return
     end if
-    n_atoms = size(positions, 2)
-    sys = make_sys(positions, atomic_numbers)
-    sys%n_atoms = int(n_atoms, c_size_t)
+    call make_sys(positions, sys, status, atomic_numbers)
+    if (status /= RGDESC_OK) return
     allocate(step_out(int(n_dof)))
     c_scale = 1.0_c_double
     c_clipped = 0_c_int8_t
@@ -718,17 +705,16 @@ contains
       normalized_ricci, mean_curvature_norm, status, atomic_numbers)
     class(rgdesc_pullback_metric), intent(in) :: self
     class(rgdesc_plan), intent(in) :: plan
-    real(c_double), intent(in), target :: positions(:, :)
+    real(c_double), intent(in), target, contiguous :: positions(:, :)
     real(c_double), intent(in) :: u(:)
     real(c_double), intent(out) :: ricci_uu
     real(c_double), intent(out) :: normalized_ricci
     real(c_double), intent(out) :: mean_curvature_norm
     integer(c_int), intent(out) :: status
-    integer(c_int32_t), intent(in), target, optional :: atomic_numbers(:)
+    integer(c_int32_t), intent(in), target, contiguous, optional :: atomic_numbers(:)
     type(rgdesc_system_t) :: sys
     real(c_double), target :: c_ricci, c_norm_ricci, c_h_norm
     integer(c_size_t) :: n_dof
-    integer :: n_atoms
 
     ricci_uu = 0.0_c_double
     normalized_ricci = 0.0_c_double
@@ -742,9 +728,8 @@ contains
       status = RGDESC_ERR_DIM_MISMATCH
       return
     end if
-    n_atoms = size(positions, 2)
-    sys = make_sys(positions, atomic_numbers)
-    sys%n_atoms = int(n_atoms, c_size_t)
+    call make_sys(positions, sys, status, atomic_numbers)
+    if (status /= RGDESC_OK) return
     c_ricci = 0.0_c_double
     c_norm_ricci = 0.0_c_double
     c_h_norm = 0.0_c_double
@@ -761,16 +746,15 @@ contains
       mean_sectional_curvature, status, atomic_numbers)
     class(rgdesc_pullback_metric), intent(in) :: self
     class(rgdesc_plan), intent(in) :: plan
-    real(c_double), intent(in), target :: positions(:, :)
+    real(c_double), intent(in), target, contiguous :: positions(:, :)
     real(c_double), intent(out) :: scalar_curvature
     real(c_double), intent(out) :: mean_curvature_norm
     real(c_double), intent(out) :: frobenius_ii_sq
     real(c_double), intent(out) :: mean_sectional_curvature
     integer(c_int), intent(out) :: status
-    integer(c_int32_t), intent(in), target, optional :: atomic_numbers(:)
+    integer(c_int32_t), intent(in), target, contiguous, optional :: atomic_numbers(:)
     type(rgdesc_system_t) :: sys
     real(c_double), target :: c_scal, c_h_norm, c_frob_sq, c_mean_k
-    integer :: n_atoms
 
     scalar_curvature = 0.0_c_double
     mean_curvature_norm = 0.0_c_double
@@ -780,9 +764,8 @@ contains
       status = RGDESC_ERR_NULL
       return
     end if
-    n_atoms = size(positions, 2)
-    sys = make_sys(positions, atomic_numbers)
-    sys%n_atoms = int(n_atoms, c_size_t)
+    call make_sys(positions, sys, status, atomic_numbers)
+    if (status /= RGDESC_OK) return
     c_scal = 0.0_c_double
     c_h_norm = 0.0_c_double
     c_frob_sq = 0.0_c_double
@@ -807,8 +790,14 @@ contains
     integer(c_int8_t) :: c_clipped
     integer(c_size_t) :: n_dof, d
 
-    n_dof = int(size(jac_t, 1), c_size_t)
-    d = int(size(jac_t, 2), c_size_t)
+    residual = 0.0_c_double
+    clipped = .false.
+    n_dof = size(jac_t, 1, kind=c_size_t)
+    d = size(jac_t, 2, kind=c_size_t)
+    if (size(desired, kind=c_size_t) /= d) then
+      status = RGDESC_ERR_DIM_MISMATCH
+      return
+    end if
     allocate(step(int(n_dof)))
     status = rgdesc_pullback(jac_t, d, n_dof, desired, c_null_ptr, c_null_ptr, &
         1_c_int8_t, cfg, step, residual, c_clipped)

@@ -79,7 +79,7 @@ screening (~amsel~), and descriptor-space annealing (~anneal~).
 
 #+begin_src console
 $ cargo add rgdesc-core                      # Pure-Rust core: 1st/2nd-order AD, PullbackMetric, rgsafemath 0.11
-$ cargo add rgdesc-conf                      # INI / TOML / JSON / rgconf Cap'n Proto adapters
+$ cargo add rgdesc-conf                      # Plan configurations as rgconf Cap'n Proto messages
 $ cargo cinstall --manifest-path crates/rgdesc-capi/Cargo.toml --prefix /usr/local
 $ pip install rgdesc                         # PyO3 abi3-py310 wheels (NumPy + DLPack + ASE)
 #+end_src
@@ -174,11 +174,11 @@ This documentation follows the [[https://diataxis.fr/][Diataxis]] framework:
 
 - *Tutorials* walk through complete end-to-end workflows in Rust, Python, and C/C++20/Fortran.
 - *How-to guides* solve concrete tasks: periodic slabs and triclinic cells, descriptor-space
-  NEB and exact Riemannian pullback geometry (~PullbackMetric~), loading ~eOn~ / ~amsel~ /
-  ~rgconf~ configs, Strassen-Winograd and Enzyme acceleration, and wrapping custom external providers.
+  NEB and exact Riemannian pullback geometry (~PullbackMetric~), ~rgconf~ configuration
+  messages, Strassen-Winograd and Enzyme acceleration, and wrapping custom external providers.
 - *Reference* documents every descriptor family (including second-order support),
-  ~PullbackMetric~ and certified Gram APIs, the C ABI v1.0 wire discipline, and the
-  complete configuration key table.
+  ~PullbackMetric~ and certified Gram APIs, the C ABI wire discipline, and the
+  configuration structure.
 - *Explanation* covers the mathematical formulations (nonsingular homogeneous solid harmonics
   and dual 1-jets, Miller scaled modified Bessel recurrence and ODE, analytic Lowdin GTO
   orthogonalization, Exact Isometric Graph Immersion Theorem and Gauss sectional curvature,

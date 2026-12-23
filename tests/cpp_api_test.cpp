@@ -1,6 +1,7 @@
 #include "rgdesc.hpp"
 
 #undef NDEBUG
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -141,6 +142,17 @@ void test_soap_ace_pair_steinhardt() {
   auto morse = rgdesc::Plan::morse();
   verify_fd_and_adjoint(morse, pos, {}, mask);
 
+  /* Pair, angular and chiral features */
+  const auto pac = rgdesc::Plan::pair_angular_chiral();
+  assert(pac.eval(sys).size() == 12u + 8u + 1u);
+  verify_fd_and_adjoint(pac, pos, {}, mask);
+
+  auto pac_cfg = rgdesc_pair_angular_chiral_config_default();
+  pac_cfg.n_radial_bins = 5u;
+  pac_cfg.n_angular_bins = 0u;
+  pac_cfg.include_chiral = 0u;
+  assert(rgdesc::Plan::pair_angular_chiral(pac_cfg).eval(sys).size() == 5u);
+
   /* Steinhardt */
   const std::array<uint32_t, 2> l_vals = {4u, 6u};
   auto st_cfg = rgdesc_steinhardt_config_default();
@@ -152,6 +164,65 @@ void test_soap_ace_pair_steinhardt() {
   st_cfg.n_l_values = l_vals.size();
   auto st = rgdesc::Plan::steinhardt(st_cfg);
   verify_fd_and_adjoint(st, pos, {}, {});
+}
+
+void test_sparse_environments() {
+  /* The second atom is frozen, and the last one is out of range of all others. */
+  const std::vector<double> pos = {
+      0.0, 0.0, 0.0,
+      1.15, 0.12, -0.05,
+      -0.95, 0.78, 0.33,
+      0.0, 20.0, 0.0,
+  };
+  const std::vector<uint32_t> species = {6u, 7u, 1u, 8u};
+  const std::vector<uint8_t> mask = {1u, 0u, 1u, 1u};
+  const std::vector<std::vector<size_t>> expected_support = {{0u, 1u}, {0u, 1u}, {0u, 1u}, {2u}};
+  const auto sys = rgdesc::SystemView::free(pos, species, mask);
+
+  auto cfg = rgdesc_soap_config_default();
+  cfg.max_radial = 3u;
+  cfg.max_angular = 2u;
+  cfg.normalization = RGDESC_NORM_L2_UNIT;
+  const auto mean = rgdesc::Plan::soap(cfg);
+  cfg.aggregation = RGDESC_AGG_PER_ATOM;
+  const auto dense = rgdesc::Plan::soap(cfg).eval_with_jacobian(sys);
+
+  auto temporary = mean.eval_sparse(sys);
+  const rgdesc::SparseEnvironments sparse = std::move(temporary);
+  require_cond(!temporary && temporary.n_centers() == 0u, "moved from", "sparse");
+  require_cond(static_cast<bool>(sparse) && sparse.n_centers() == 4u, "centres", "sparse");
+  const size_t d = sparse.d_atom();
+  require_cond(4u * d == dense.dim, "features of one centre", "sparse");
+
+  for (size_t c = 0; c < sparse.n_centers(); ++c) {
+    require_cond(sparse.center_index(c) == c, "centre index", "sparse");
+    require_cond(sparse.center_species(c) == species[c], "centre species", "sparse");
+    const auto support = sparse.support(c);
+    require_cond(std::ranges::equal(support, expected_support[c]), "support", "sparse");
+    const auto features = sparse.features(c);
+    require_cond(features.size() == d, "features size", "sparse");
+    for (size_t f = 0; f < d; ++f) {
+      require_cond(features[f] == dense.values[c * d + f], "features", "sparse");
+    }
+    for (size_t slot = 0; slot < 3u; ++slot) {
+      const auto found = std::ranges::find(support, slot);
+      for (size_t xyz = 0; xyz < 3u; ++xyz) {
+        for (size_t f = 0; f < d; ++f) {
+          const auto k = static_cast<size_t>(found - support.begin());
+          const double got = k < support.size() ? sparse.derivative(c, k, xyz)[f] : 0.0;
+          require_cond(got == dense.jac(c * d + f, 3u * slot + xyz), "derivative", "sparse");
+        }
+      }
+    }
+  }
+
+  bool threw = false;
+  try {
+    (void)rgdesc::Plan::morse().eval_sparse(sys);
+  } catch (const rgdesc::Error &e) {
+    threw = (e.status() == RGDESC_ERR_INVALID_CONFIG);
+  }
+  require_cond(threw, "Morse plan throws", "sparse");
 }
 
 void test_periodic_and_config_parsers() {
@@ -812,6 +883,7 @@ int main() {
   assert(ver.minor == RGDESC_ABI_MINOR);
 
   test_soap_ace_pair_steinhardt();
+  test_sparse_environments();
   test_periodic_and_config_parsers();
   test_pullback_and_active_atoms();
   test_second_order_and_pullback_metric();

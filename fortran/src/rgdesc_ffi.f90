@@ -1,11 +1,11 @@
-!> Low-level ISO_C_BINDING interface to `include/rgdesc.h` (ABI v1.0).
+!> Low-level ISO_C_BINDING interface to `include/rgdesc.h`.
 module rgdesc_ffi
   use, intrinsic :: iso_c_binding
   implicit none
   public
 
   integer(c_int32_t), parameter :: RGDESC_ABI_MAJOR = 1_c_int32_t
-  integer(c_int32_t), parameter :: RGDESC_ABI_MINOR = 1_c_int32_t
+  integer(c_int32_t), parameter :: RGDESC_ABI_MINOR = 2_c_int32_t
 
   integer(c_int), parameter :: RGDESC_OK = 0_c_int
   integer(c_int), parameter :: RGDESC_ERR_NULL = -1_c_int

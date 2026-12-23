@@ -706,4 +706,4 @@ print(
   ~PullbackMetric~ into descriptor-space NEB and rigid-group constrained
   workflows.
 - See @@rst::doc:`../reference/descriptors`@@ and @@rst::doc:`../reference/c_abi`@@
-  for the complete Rust, C ABI v1.0, C++20, and Fortran symbol reference.
+  for the complete Rust, C ABI, C++20, and Fortran symbol reference.

@@ -122,7 +122,7 @@ typedef enum rgdesc_normalization_t {
 typedef struct rgdesc_system_t {
   /** Wire ABI version header (must have `major == RGDESC_ABI_MAJOR`). */
   rgdesc_version_t version;
-  /** Reserved bitmask flags (must be 0 in ABI 1.0). */
+  /** Reserved bitmask flags (must be 0). */
   uint64_t flags;
   /** Number of atoms in the configuration. */
   size_t n_atoms;
@@ -199,6 +199,22 @@ typedef struct rgdesc_pair_config_t {
   uint8_t _pad0[7];
 } rgdesc_pair_config_t;
 
+/** Configuration for pair, angular and chiral features averaged over the atoms. */
+typedef struct rgdesc_pair_angular_chiral_config_t {
+  rgdesc_version_t version;
+  uint64_t flags;
+  double cutoff;
+  uint32_t smoothing_kind;
+  /** Number of bins of the distance on `[0, cutoff]`, at least 1. */
+  uint32_t n_radial_bins;
+  double smoothing_width;
+  /** Number of bins of the cosine of the angle between two neighbours, or 0. */
+  uint32_t n_angular_bins;
+  /** Non-zero to append the chiral moment, which changes its sign under a reflection. */
+  uint8_t include_chiral;
+  uint8_t _pad0[3];
+} rgdesc_pair_angular_chiral_config_t;
+
 /** Configuration for smooth Steinhardt bond-orientational order parameters. */
 typedef struct rgdesc_steinhardt_config_t {
   rgdesc_version_t version;
@@ -228,6 +244,43 @@ typedef struct rgdesc_pullback_config_t {
   /** Positive canonical length scale (e.g. `1.0`). */
   double length_scale;
 } rgdesc_pullback_config_t;
+
+/**
+ * Features of every atom with their derivatives in sparse blocks.
+ *
+ * `rgdesc_eval_sparse` allocates the struct together with its arrays, and
+ * `rgdesc_sparse_free` releases both. The arrays are contiguous and row-major. An array
+ * without elements is `NULL`.
+ *
+ * The blocks of centre `c` are `support_offsets[c] <= b < support_offsets[c + 1]`, and
+ * `blocks[(3 * b + xyz) * d_atom + f]` is the derivative of `features[c * d_atom + f]`
+ * with respect to coordinate `xyz` of the moving atom `support[b]`. A derivative without
+ * a block is zero.
+ */
+typedef struct rgdesc_sparse_t {
+  /** ABI version of the library that filled the struct. */
+  rgdesc_version_t version;
+  /** Reserved bitmask flags (`0`). */
+  uint64_t flags;
+  /** Number of centres, one for each atom. */
+  size_t n_centers;
+  /** Number of features of one centre. */
+  size_t d_atom;
+  /** Number of blocks of all centres together. */
+  size_t n_blocks;
+  /** Features `[n_centers, d_atom]`. */
+  const double *features;
+  /** Index of the atom at each centre `[n_centers]`. */
+  const size_t *center_indices;
+  /** Atomic number of each centre `[n_centers]` (`0` for a system without species). */
+  const uint32_t *center_species;
+  /** First block of each centre, and `n_blocks` as the last entry `[n_centers + 1]`. */
+  const size_t *support_offsets;
+  /** Index of each block's atom among the moving atoms `[n_blocks]`, ascending in a centre. */
+  const size_t *support;
+  /** Derivatives `[n_blocks, 3, d_atom]`. */
+  const double *blocks;
+} rgdesc_sparse_t;
 
 /** Opaque precomputed descriptor evaluation plan. */
 typedef struct rgdesc_plan_t rgdesc_plan_t;
@@ -305,6 +358,25 @@ static inline rgdesc_pair_config_t rgdesc_pair_config_default(void) {
   cfg._pad0[4] = 0u;
   cfg._pad0[5] = 0u;
   cfg._pad0[6] = 0u;
+  return cfg;
+}
+
+/** Return default-initialized pair, angular and chiral configuration matching `rgdesc-core`. */
+static inline rgdesc_pair_angular_chiral_config_t
+rgdesc_pair_angular_chiral_config_default(void) {
+  rgdesc_pair_angular_chiral_config_t cfg;
+  cfg.version.major = RGDESC_ABI_MAJOR;
+  cfg.version.minor = RGDESC_ABI_MINOR;
+  cfg.flags = 0u;
+  cfg.cutoff = 4.5;
+  cfg.smoothing_kind = RGDESC_SMOOTHING_SHIFTED_COSINE;
+  cfg.n_radial_bins = 12u;
+  cfg.smoothing_width = 0.5;
+  cfg.n_angular_bins = 8u;
+  cfg.include_chiral = 1u;
+  cfg._pad0[0] = 0u;
+  cfg._pad0[1] = 0u;
+  cfg._pad0[2] = 0u;
   return cfg;
 }
 
@@ -393,19 +465,24 @@ rgdesc_status_t rgdesc_plan_create_morse(
     const rgdesc_pair_config_t *cfg,
     rgdesc_plan_t **out_plan);
 
+/** Create a plan for pair, angular and chiral features averaged over the atoms. */
+rgdesc_status_t rgdesc_plan_create_pair_angular_chiral(
+    const rgdesc_pair_angular_chiral_config_t *cfg,
+    rgdesc_plan_t **out_plan);
+
 /** Create a smooth Steinhardt bond-orientational order parameter plan. */
 rgdesc_status_t rgdesc_plan_create_steinhardt(
     const rgdesc_steinhardt_config_t *cfg,
     rgdesc_plan_t **out_plan);
 
-/** Decode a framed binary Cap'n Proto `DescriptorPlanConfig` message (`schema/rgdesc.capnp`). */
+/** Decode a framed binary Cap'n Proto `RgDescConfig` message (`descriptor.capnp` of `rgconf`). */
 rgdesc_status_t rgdesc_plan_from_capnp(
     const uint8_t *capnp_bytes,
     size_t capnp_len,
     rgdesc_plan_t **out_plan);
 
 /**
- * Encode a `rgdesc_soap_config_t` into a framed binary Cap'n Proto `DescriptorPlanConfig`.
+ * Encode a `rgdesc_soap_config_t` into a framed binary Cap'n Proto `RgDescConfig`.
  * Pass `out_bytes == NULL` to query the required byte length in `*out_len`.
  */
 rgdesc_status_t rgdesc_soap_config_to_capnp(
@@ -447,6 +524,24 @@ rgdesc_status_t rgdesc_eval_jacobian(
     size_t desc_len,
     double *out_jac,
     size_t jac_len);
+
+/**
+ * Evaluate the features of every atom and their derivatives with respect to the moving
+ * atoms within the cutoff.
+ *
+ * The features are those of a plan with `RGDESC_AGG_PER_ATOM` and the normalization of
+ * `plan`, whichever aggregation `plan` has. SOAP plans implement it; every other plan
+ * returns `RGDESC_ERR_INVALID_CONFIG`.
+ *
+ * The caller releases `*out_sparse` with `rgdesc_sparse_free`. After an error it is `NULL`.
+ */
+rgdesc_status_t rgdesc_eval_sparse(
+    const rgdesc_plan_t *plan,
+    const rgdesc_system_t *sys,
+    rgdesc_sparse_t **out_sparse);
+
+/** Release the result of `rgdesc_eval_sparse` (`NULL` is a safe no-op). */
+void rgdesc_sparse_free(rgdesc_sparse_t *sparse);
 
 /** Evaluate the Jacobian-vector product `out_jvp = J * v_cart`. */
 rgdesc_status_t rgdesc_jvp(

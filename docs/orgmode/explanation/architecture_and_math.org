@@ -86,7 +86,8 @@ differentiation across six descriptor families:
   \((\nabla^2 q(r))\dot{\mathbf{r}} = \frac{q'(r)}{r}\dot{\mathbf{r}} + \frac{q''(r) - q'(r)/r}{r^2}(\mathbf{r}\cdot\dot{\mathbf{r}})\mathbf{r}\).
 - *Pair-angular-chiral* (~PairAngularChiralDescriptor~): exact radial Hessian-vector
   operator for radial Gaussian bins and forward-over-reverse dual 1-jets of the
-  exact 3-body angular and permutation-invariant chiral triple gradients.
+  exact gradients of the 3-body angular bins and of the permutation-invariant
+  chiral moment, a determinant of three vector moments over all neighbours.
 - *Steinhardt order parameters* (~SteinhardtDescriptor~): exact solid-harmonic
   dual 1-jets and smooth cutoff second derivatives propagated through both local
   \(q_l\) and 2-hop Lechner-Dellago \(\bar{q}_l\) averages across all 5

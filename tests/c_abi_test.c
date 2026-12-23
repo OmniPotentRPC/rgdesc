@@ -295,6 +295,35 @@ static void test_ace_pair_steinhardt(void) {
   check_fd_jacobian_and_adjoint(morse_plan, pos, 4u, NULL, mask, 1e-6);
   rgdesc_plan_destroy(morse_plan);
 
+  /* Pair, angular and chiral features: the mirror image differs in the sign of the last one */
+  rgdesc_pair_angular_chiral_config_t pac_cfg = rgdesc_pair_angular_chiral_config_default();
+  pac_cfg.cutoff = 3.5;
+  pac_cfg.n_radial_bins = 6u;
+  pac_cfg.n_angular_bins = 4u;
+  rgdesc_plan_t *pac_plan = NULL;
+  check_ok(
+      rgdesc_plan_create_pair_angular_chiral(&pac_cfg, &pac_plan), "create_pair_angular_chiral");
+  check_fd_jacobian_and_adjoint(pac_plan, pos, 4u, NULL, mask, 1e-6);
+
+  double mirrored[12];
+  for (size_t k = 0; k < 12u; ++k) {
+    mirrored[k] = k % 3u == 0u ? -pos[k] : pos[k];
+  }
+  double values[11];
+  double mirrored_values[11];
+  rgdesc_system_t sys = rgdesc_system_default();
+  sys.n_atoms = 4u;
+  sys.positions = pos;
+  check_ok(rgdesc_eval(pac_plan, &sys, values, 11u), "eval pair_angular_chiral");
+  sys.positions = mirrored;
+  check_ok(rgdesc_eval(pac_plan, &sys, mirrored_values, 11u), "eval mirror image");
+  for (size_t r = 0; r < 10u; ++r) {
+    require_cond(fabs(mirrored_values[r] - values[r]) < 1e-14, "same bins", "mirror image");
+  }
+  require_cond(fabs(values[10]) > 1e-3, "chiral moment", "mirror image");
+  require_cond(fabs(mirrored_values[10] + values[10]) < 1e-14, "other sign", "mirror image");
+  rgdesc_plan_destroy(pac_plan);
+
   /* Steinhardt q_l and qbar_l */
   const uint32_t l_vals[2] = {4u, 6u};
   rgdesc_steinhardt_config_t st_cfg = rgdesc_steinhardt_config_default();
@@ -315,6 +344,89 @@ static void test_ace_pair_steinhardt(void) {
   check_ok(rgdesc_plan_create_steinhardt(&st_cfg, &st_qbar), "create_steinhardt qbar");
   check_fd_jacobian_and_adjoint(st_qbar, pos, 4u, NULL, NULL, 1e-6);
   rgdesc_plan_destroy(st_qbar);
+}
+
+static void test_sparse_environments(void) {
+  /* The second atom is frozen, and the last one is out of range of all others. */
+  const double pos[12] = {
+      0.0, 0.0, 0.0,
+      1.15, 0.05, -0.02,
+      -1.06, 0.12, 0.08,
+      0.0, 20.0, 0.0,
+  };
+  const uint32_t species[4] = {6u, 7u, 1u, 8u};
+  const uint8_t mask[4] = {1u, 0u, 1u, 1u};
+  const size_t offsets[5] = {0u, 2u, 4u, 6u, 7u};
+  const size_t support[7] = {0u, 1u, 0u, 1u, 0u, 1u, 2u};
+  const size_t n_dof = 9u;
+
+  rgdesc_system_t sys = rgdesc_system_default();
+  sys.n_atoms = 4u;
+  sys.positions = pos;
+  sys.atomic_numbers = species;
+  sys.moving_mask = mask;
+
+  rgdesc_soap_config_t cfg = rgdesc_soap_config_default();
+  cfg.max_radial = 3u;
+  cfg.max_angular = 2u;
+  cfg.normalization = RGDESC_NORM_L2_UNIT;
+  rgdesc_plan_t *mean = NULL;
+  check_ok(rgdesc_plan_create_soap(&cfg, &mean), "create_soap mean");
+  cfg.aggregation = RGDESC_AGG_PER_ATOM;
+  rgdesc_plan_t *rows = NULL;
+  check_ok(rgdesc_plan_create_soap(&cfg, &rows), "create_soap rows");
+
+  size_t dim = 0u;
+  check_ok(rgdesc_plan_dim(rows, &sys, &dim), "plan_dim rows");
+  double *desc = (double *)calloc(dim, sizeof(double));
+  double *jac = (double *)calloc(dim * n_dof, sizeof(double));
+  double *filled = (double *)calloc(dim * n_dof, sizeof(double));
+  require_cond(desc != NULL && jac != NULL && filled != NULL, "allocation", "sparse");
+  check_ok(rgdesc_eval_jacobian(rows, &sys, desc, dim, jac, dim * n_dof), "eval_jacobian rows");
+
+  rgdesc_sparse_t *sparse = NULL;
+  check_ok(rgdesc_eval_sparse(mean, &sys, &sparse), "eval_sparse");
+  const size_t d = sparse->d_atom;
+  require_cond(sparse->version.major == RGDESC_ABI_MAJOR, "version", "sparse");
+  require_cond(sparse->n_centers == 4u && 4u * d == dim, "features", "sparse");
+  require_cond(sparse->n_blocks == 7u, "blocks", "sparse");
+  require_cond(memcmp(sparse->support_offsets, offsets, sizeof offsets) == 0, "offsets", "sparse");
+  require_cond(memcmp(sparse->support, support, sizeof support) == 0, "support", "sparse");
+  for (size_t c = 0; c < 4u; ++c) {
+    require_cond(sparse->center_indices[c] == c, "centre", "sparse");
+    require_cond(sparse->center_species[c] == species[c], "species", "sparse");
+    for (size_t b = offsets[c]; b < offsets[c + 1u]; ++b) {
+      for (size_t xyz = 0; xyz < 3u; ++xyz) {
+        for (size_t f = 0; f < d; ++f) {
+          filled[(c * d + f) * n_dof + 3u * support[b] + xyz] =
+              sparse->blocks[(3u * b + xyz) * d + f];
+        }
+      }
+    }
+  }
+  for (size_t k = 0; k < dim; ++k) {
+    require_cond(sparse->features[k] == desc[k], "values of the rows", "sparse");
+  }
+  for (size_t k = 0; k < dim * n_dof; ++k) {
+    require_cond(filled[k] == jac[k], "blocks fill the dense Jacobian", "sparse");
+  }
+  rgdesc_sparse_free(sparse);
+  rgdesc_sparse_free(NULL);
+
+  /* A family without sparse environments leaves NULL. */
+  const rgdesc_pair_config_t pair_cfg = rgdesc_pair_config_default();
+  rgdesc_plan_t *morse = NULL;
+  check_ok(rgdesc_plan_create_morse(&pair_cfg, &morse), "create_morse");
+  require_cond(
+      rgdesc_eval_sparse(morse, &sys, &sparse) == RGDESC_ERR_INVALID_CONFIG, "morse", "sparse");
+  require_cond(sparse == NULL, "NULL after an error", "sparse");
+
+  rgdesc_plan_destroy(morse);
+  free(filled);
+  free(jac);
+  free(desc);
+  rgdesc_plan_destroy(rows);
+  rgdesc_plan_destroy(mean);
 }
 
 static void test_ini_and_toml_parsers(void) {
@@ -1196,6 +1308,7 @@ int main(void) {
   test_abi_and_errors();
   test_soap_and_dlpack();
   test_ace_pair_steinhardt();
+  test_sparse_environments();
   test_ini_and_toml_parsers();
   test_pullback_and_active_atoms();
   test_second_order_and_pullback_metric();

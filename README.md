@@ -37,7 +37,7 @@ Pure-Rust differentiable atomistic structural descriptors, exact matrix-free ana
 - **Canonical schema identity**: every descriptor configuration computes a SHA-256 `DescriptorDigest` for reproducible catalogs and provenance.
 - **Multi-language bindings**:
   - **Rust** (`rgdesc-core`, `rgdesc-conf`, `rgdesc-capi`, optional `rgdesc-metatensor`)
-  - **C ABI** (`include/rgdesc.h`, ABI v1.0 with 2nd-order AD and `rgdesc_pullback_metric_t` Riemannian geometry, `cargo-c`, `pkg-config`, Meson, CMake)
+  - **C ABI** (`include/rgdesc.h`, with 2nd-order AD and `rgdesc_pullback_metric_t` Riemannian geometry, `cargo-c`, `pkg-config`, Meson, CMake)
   - **C++20** (`include/rgdesc.hpp`, header-only RAII `Plan` + `PullbackMetric` + `std::span` + optional Eigen)
   - **Fortran 2008** (`fortran/src/rgdesc_ffi.f90` + `rgdesc.f90`, OOP `rgdesc_plan` + `rgdesc_pullback_metric` with 2nd-order AD and Levi-Civita Riemannian geometry parity, `fpm` and Meson)
   - **Python** (`PyO3`/`maturin` `abi3-py310`, NumPy, DLPack, ASE, optional `metatensor`)
