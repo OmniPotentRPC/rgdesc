@@ -452,7 +452,7 @@ mod tests {
             Some(vec![6, 7, 1]),
             CellSpec::Free,
             None,
-            constraints,
+            constraints.clone(),
             0.0, // parameter-free OAS shrinkage
         )
         .unwrap();
@@ -474,8 +474,28 @@ mod tests {
         assert!(step.next_value < step.evaluation.value);
         assert_eq!(step.next_x.len(), 9);
 
-        // Large step is automatically bounded by curvature / acceleration without magic numbers.
-        let big = bridge.curvature_adaptive_descent_step(&x0, 1e3).unwrap();
+        // Three descriptor rows for six free directions saturate the shrinkage at rho = 1.
+        // The metric is then a multiple of the identity: flat, so nothing bounds the step.
+        assert_eq!(eval.metric.oas_rho(), Some(1.0));
+        let flat = bridge.curvature_adaptive_descent_step(&x0, 1e3).unwrap();
+        assert!(!flat.retraction.clipped_by_curvature);
+        assert_eq!(flat.retraction.step_scale, 1.0);
+        assert_eq!(flat.retraction.kappa_normal, 0.0);
+        assert!(flat.retraction.curvature_radius.is_infinite());
+
+        // A fixed damping keeps the descriptor part of the metric, and with it the curvature
+        // that bounds a large step without magic numbers.
+        let curved = PullbackObjective::new(
+            &obj,
+            &morse,
+            Some(vec![6, 7, 1]),
+            CellSpec::Free,
+            None,
+            constraints,
+            0.25,
+        )
+        .unwrap();
+        let big = curved.curvature_adaptive_descent_step(&x0, 1e3).unwrap();
         assert!(big.retraction.clipped_by_curvature);
         assert!(big.retraction.step_scale > 0.0 && big.retraction.step_scale < 1.0);
     }
