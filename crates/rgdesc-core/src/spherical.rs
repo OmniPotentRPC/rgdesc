@@ -645,9 +645,8 @@ impl RadialBasis {
             RadialBasisKind::Gto => {
                 // At r = 0, only l = 0 survives:
                 // I_{n,0}(0) = 4 pi / (2 pi sigma^2)^(3/2) * int_0^inf r'^2 phi_n(r') exp(-r'^2/(2 sigma^2)) dr'
-                // Note: featomic defines density rho(r') = 1/(pi sigma^2)^(3/2) exp(-|r'-r_ij|^2/(2 sigma^2))
-                // Wait: normalized 3D Gaussian is (2 pi sigma^2)^(-3/2), and
-                // expansion over solid angle yields 4 pi * i_l(r r' / sigma^2).
+                // The density integrates to 1. featomic uses (pi sigma^2)^(-3/4) in place of
+                // (2 pi sigma^2)^(-3/2), so that the square of its density integrates to 1.
                 let inv_2s2 = 0.5 / (self.gaussian_width * self.gaussian_width);
                 let pref =
                     4.0 * PI / (2.0 * PI * self.gaussian_width * self.gaussian_width).powf(1.5);
