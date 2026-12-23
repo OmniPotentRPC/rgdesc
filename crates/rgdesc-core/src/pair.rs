@@ -4,7 +4,7 @@
 //! and `anneal`'s pair/angular/chiral universal blocks.
 
 use crate::error::DescError;
-use crate::neighbors::{build_neighbor_list, mic_displacement};
+use crate::neighbors::{NeighborPair, build_neighbor_list, mic_displacement};
 use crate::schema::{Aggregation, DescriptorSchema, Normalization};
 use crate::spherical::CutoffSmoothing;
 use crate::system::SystemView;
@@ -179,76 +179,74 @@ impl PairJet {
     }
 }
 
-/// Exact Dual 1-jet of the gradient `(nabla_{va} T, nabla_{vb} T, nabla_{vc} T)` of the
-/// permutation-invariant chiral triple moment
-/// `T = inv_n * fa * fb * fc * det(ua, ub, uc) * (ra - rb) * (rb - rc) * (rc - ra)`.
-fn chiral_triple_grad_jet(
-    pa: &PairJet,
-    pb: &PairJet,
-    pc: &PairJet,
-    inv_n: f64,
-) -> ([Dual; 3], [Dual; 3], [Dual; 3]) {
-    let rab = pa.r.sub(pb.r);
-    let rbc = pb.r.sub(pc.r);
-    let rca = pc.r.sub(pa.r);
-    let r_asym = rab.mul(rbc).mul(rca);
+/// Chiral moment of one centre, with what its derivatives need.
+///
+/// The moment is the sum over all triples of neighbours of
+/// `fa * fb * fc * det(ua, ub, uc) * (ra - rb) * (rb - rc) * (rc - ra)`. The product of the
+/// differences is the Vandermonde determinant of the rows `(1, r, r^2)`, so by the Cauchy-Binet
+/// formula the sum is one determinant, `det(M0, M1, M2)` with `Mk = sum_a fa * (ra - c)^k * ua`.
+/// Its cost is linear in the number of neighbours, and their order does not matter.
+///
+/// The differences do not contain `c`, so the determinant has the same value for every `c` and no
+/// derivative with respect to it. The weighted mean distance keeps the powers small.
+#[derive(Debug, Clone, Copy)]
+struct ChiralMoment {
+    value: Dual,
+    /// `M1 x M2`, `M2 x M0`, `M0 x M1`: the derivatives of the determinant by `M0`, `M1`, `M2`.
+    cofactors: [[Dual; 3]; 3],
+    centre: f64,
+}
 
-    let da_dra = rbc.mul(pb.r.add(pc.r).sub(pa.r.scale(2.0)));
-    let da_drb = rca.mul(pc.r.add(pa.r).sub(pb.r.scale(2.0)));
-    let da_drc = rab.mul(pa.r.add(pb.r).sub(pc.r.scale(2.0)));
-
-    let f_ab = pa.f.mul(pb.f);
-    let f_bc = pb.f.mul(pc.f);
-    let f_ca = pc.f.mul(pa.f);
-    let f_abc = f_ab.mul(pc.f);
-
-    let r_fac = f_abc.mul(r_asym).scale(inv_n);
-    let dr_dra = pa
-        .df
-        .mul(f_bc)
-        .mul(r_asym)
-        .add(f_abc.mul(da_dra))
-        .scale(inv_n);
-    let dr_drb = pb
-        .df
-        .mul(f_ca)
-        .mul(r_asym)
-        .add(f_abc.mul(da_drb))
-        .scale(inv_n);
-    let dr_drc = pc
-        .df
-        .mul(f_ab)
-        .mul(r_asym)
-        .add(f_abc.mul(da_drc))
-        .scale(inv_n);
-
-    let u_bc = dual_cross(pb.u, pc.u);
-    let u_ca = dual_cross(pc.u, pa.u);
-    let u_ab = dual_cross(pa.u, pb.u);
-    let det = dual_dot(u_ab, pc.u);
-
-    let c_a = dr_dra.mul(det);
-    let c_b = dr_drb.mul(det);
-    let c_c = dr_drc.mul(det);
-    let r_inv_a = r_fac.mul(pa.inv_r);
-    let r_inv_b = r_fac.mul(pb.inv_r);
-    let r_inv_c = r_fac.mul(pc.inv_r);
-
-    let mut ga = [Dual::default(); 3];
-    let mut gb = [Dual::default(); 3];
-    let mut gc = [Dual::default(); 3];
-    for ax in 0..3 {
-        ga[ax] = c_a
-            .mul(pa.u[ax])
-            .add(r_inv_a.mul(u_bc[ax].sub(det.mul(pa.u[ax]))));
-        gb[ax] = c_b
-            .mul(pb.u[ax])
-            .add(r_inv_b.mul(u_ca[ax].sub(det.mul(pb.u[ax]))));
-        gc[ax] = c_c
-            .mul(pc.u[ax])
-            .add(r_inv_c.mul(u_ab[ax].sub(det.mul(pc.u[ax]))));
+impl ChiralMoment {
+    fn new(neighbours: &[PairJet]) -> Self {
+        let weight: f64 = neighbours.iter().map(|p| p.f.v).sum();
+        let centre = if weight > 0.0 {
+            neighbours.iter().map(|p| p.f.v * p.r.v).sum::<f64>() / weight
+        } else {
+            0.0
+        };
+        let mut moments = [[Dual::default(); 3]; 3];
+        for p in neighbours {
+            let s = p.r.sub(Dual::constant(centre));
+            let mut w = p.f;
+            for moment in &mut moments {
+                for ax in 0..3 {
+                    moment[ax] = moment[ax].add(w.mul(p.u[ax]));
+                }
+                w = w.mul(s);
+            }
+        }
+        let [m0, m1, m2] = moments;
+        let cofactors = [dual_cross(m1, m2), dual_cross(m2, m0), dual_cross(m0, m1)];
+        Self {
+            value: dual_dot(m0, cofactors[0]),
+            cofactors,
+            centre,
+        }
     }
-    (ga, gb, gc)
+
+    /// Gradient of the moment by the displacement of the neighbour `p`.
+    fn gradient(&self, p: &PairJet) -> [Dual; 3] {
+        let [c0, c1, c2] = &self.cofactors;
+        let s = p.r.sub(Dual::constant(self.centre));
+        // The neighbour enters each Mk as wk(r) * u with wk = f * s^k. `a` is the sum of wk * Ck
+        // and `da` the sum of wk' * Ck.
+        let mut a = [Dual::default(); 3];
+        let mut da = [Dual::default(); 3];
+        for ax in 0..3 {
+            let poly = c0[ax].add(s.mul(c1[ax].add(s.mul(c2[ax]))));
+            let dpoly = c1[ax].add(s.mul(c2[ax]).scale(2.0));
+            a[ax] = p.f.mul(poly);
+            da[ax] = p.df.mul(poly).add(p.f.mul(dpoly));
+        }
+        // Along `u` only the weights change, across it only the direction, by 1 / r.
+        let along = dual_dot(da, p.u).sub(dual_dot(a, p.u).mul(p.inv_r));
+        let mut g = [Dual::default(); 3];
+        for ax in 0..3 {
+            g[ax] = a[ax].mul(p.inv_r).add(along.mul(p.u[ax]));
+        }
+        g
+    }
 }
 
 /// Pair-type parameter map matching `ChemGP` and `gpr_optim` conventions.
@@ -968,7 +966,8 @@ impl PairAngularChiralDescriptor {
         let params_json = serde_json::to_string(&config).unwrap_or_default();
         let schema = DescriptorSchema {
             family: "pair_angular_chiral".into(),
-            version: 1,
+            // Version 2 sums the chiral moment over all neighbours, version 1 over at most eight.
+            version: if config.include_chiral { 2 } else { 1 },
             dim,
             aggregation: Aggregation::SystemMean,
             normalization: Normalization::None,
@@ -980,6 +979,21 @@ impl PairAngularChiralDescriptor {
             schema,
             dim,
         })
+    }
+
+    /// Jets of the neighbours of one centre; `dvec(j)` is the change of the displacement to atom `j`.
+    fn pair_jets(&self, nbrs: &[NeighborPair], dvec: impl Fn(usize) -> [f64; 3]) -> Vec<PairJet> {
+        nbrs.iter()
+            .map(|p| {
+                PairJet::new(
+                    p.vec,
+                    p.dist,
+                    dvec(p.j),
+                    self.config.smoothing,
+                    self.config.cutoff,
+                )
+            })
+            .collect()
     }
 }
 
@@ -1059,44 +1073,14 @@ impl Descriptor for PairAngularChiralDescriptor {
 
         // 3. Smooth pseudoscalar chiral moment (odd under improper reflection, SO(3) invariant)
         if self.config.include_chiral {
-            let mut chiral = 0.0;
             for i in 0..n {
                 let nbrs = nl.neighbors_of(i);
-                let m = nbrs.len().min(8);
-                for a in 0..m {
-                    let pa = nbrs[a];
-                    let (fa, _) = self
-                        .config
-                        .smoothing
-                        .eval_and_deriv(pa.dist, self.config.cutoff);
-                    for b in (a + 1)..m {
-                        let pb = nbrs[b];
-                        let (fb, _) = self
-                            .config
-                            .smoothing
-                            .eval_and_deriv(pb.dist, self.config.cutoff);
-                        for c in (b + 1)..m {
-                            let pc = nbrs[c];
-                            let (fc, _) = self
-                                .config
-                                .smoothing
-                                .eval_and_deriv(pc.dist, self.config.cutoff);
-                            // Scalar triple product weighted by ordered distance difference
-                            let cr = [
-                                pa.vec[1] * pb.vec[2] - pa.vec[2] * pb.vec[1],
-                                pa.vec[2] * pb.vec[0] - pa.vec[0] * pb.vec[2],
-                                pa.vec[0] * pb.vec[1] - pa.vec[1] * pb.vec[0],
-                            ];
-                            let det = cr[0] * pc.vec[0] + cr[1] * pc.vec[1] + cr[2] * pc.vec[2];
-                            let r_asym =
-                                (pa.dist - pb.dist) * (pb.dist - pc.dist) * (pc.dist - pa.dist);
-                            chiral +=
-                                inv_n * fa * fb * fc * det * r_asym / (pa.dist * pb.dist * pc.dist);
-                        }
-                    }
+                if nbrs.len() < 3 {
+                    continue;
                 }
+                let jets = self.pair_jets(nbrs, |_| [0.0; 3]);
+                out[nr + na] += inv_n * ChiralMoment::new(&jets).value.v;
             }
-            out[nr + na] = chiral;
         }
         Ok(())
     }
@@ -1236,48 +1220,24 @@ impl Descriptor for PairAngularChiralDescriptor {
             for i in 0..n {
                 let mi = atom_to_mov[i];
                 let nbrs = nl.neighbors_of(i);
-                let m = nbrs.len().min(8);
-                if m < 3 {
+                if nbrs.len() < 3 {
                     continue;
                 }
-                let jets: Vec<PairJet> = nbrs[..m]
-                    .iter()
-                    .map(|p| {
-                        PairJet::new(
-                            p.vec,
-                            p.dist,
-                            [0.0; 3],
-                            self.config.smoothing,
-                            self.config.cutoff,
-                        )
-                    })
-                    .collect();
-                for a in 0..m {
-                    let ma = atom_to_mov[nbrs[a].j];
-                    for b in (a + 1)..m {
-                        let mb = atom_to_mov[nbrs[b].j];
-                        for c in (b + 1)..m {
-                            let mc = atom_to_mov[nbrs[c].j];
-                            if mi.is_none() && ma.is_none() && mb.is_none() && mc.is_none() {
-                                continue;
-                            }
-                            let (ga, gb, gc) =
-                                chiral_triple_grad_jet(&jets[a], &jets[b], &jets[c], inv_n);
-                            for ax in 0..3 {
-                                if let Some(sa) = ma {
-                                    jac_out[[nr + na, 3 * sa + ax]] += ga[ax].v;
-                                }
-                                if let Some(sb) = mb {
-                                    jac_out[[nr + na, 3 * sb + ax]] += gb[ax].v;
-                                }
-                                if let Some(sc) = mc {
-                                    jac_out[[nr + na, 3 * sc + ax]] += gc[ax].v;
-                                }
-                                if let Some(si) = mi {
-                                    jac_out[[nr + na, 3 * si + ax]] -=
-                                        ga[ax].v + gb[ax].v + gc[ax].v;
-                                }
-                            }
+                let jets = self.pair_jets(nbrs, |_| [0.0; 3]);
+                let chiral = ChiralMoment::new(&jets);
+                for (p, jet) in nbrs.iter().zip(&jets) {
+                    let mj = atom_to_mov[p.j];
+                    if mi.is_none() && mj.is_none() {
+                        continue;
+                    }
+                    let grad = chiral.gradient(jet);
+                    for ax in 0..3 {
+                        let g = inv_n * grad[ax].v;
+                        if let Some(sj) = mj {
+                            jac_out[[nr + na, 3 * sj + ax]] += g;
+                        }
+                        if let Some(si) = mi {
+                            jac_out[[nr + na, 3 * si + ax]] -= g;
                         }
                     }
                 }
@@ -1372,31 +1332,16 @@ impl Descriptor for PairAngularChiralDescriptor {
             for i in 0..n {
                 let mi = atom_to_mov[i];
                 let nbrs = nl.neighbors_of(i);
-                let n_jets = if na > 0 {
-                    nbrs.len()
-                } else {
-                    nbrs.len().min(8)
-                };
-                if n_jets < 2 {
+                if nbrs.len() < 2 {
                     continue;
                 }
-                let jets: Vec<PairJet> = nbrs[..n_jets]
-                    .iter()
-                    .map(|p| {
-                        let dv_v = [
-                            v_atom[p.j][0] - v_atom[i][0],
-                            v_atom[p.j][1] - v_atom[i][1],
-                            v_atom[p.j][2] - v_atom[i][2],
-                        ];
-                        PairJet::new(
-                            p.vec,
-                            p.dist,
-                            dv_v,
-                            self.config.smoothing,
-                            self.config.cutoff,
-                        )
-                    })
-                    .collect();
+                let jets = self.pair_jets(nbrs, |j| {
+                    [
+                        v_atom[j][0] - v_atom[i][0],
+                        v_atom[j][1] - v_atom[i][1],
+                        v_atom[j][2] - v_atom[i][2],
+                    ]
+                });
 
                 if na > 0 {
                     for a in 0..nbrs.len() {
@@ -1450,46 +1395,15 @@ impl Descriptor for PairAngularChiralDescriptor {
                     }
                 }
 
-                if self.config.include_chiral {
-                    let m = nbrs.len().min(8);
-                    if m >= 3 {
-                        for a in 0..m {
-                            let pa_j = nbrs[a].j;
-                            let ma = atom_to_mov[pa_j];
-                            let dva_u = [
-                                u_atom[pa_j][0] - u_atom[i][0],
-                                u_atom[pa_j][1] - u_atom[i][1],
-                                u_atom[pa_j][2] - u_atom[i][2],
-                            ];
-                            for b in (a + 1)..m {
-                                let pb_j = nbrs[b].j;
-                                let mb = atom_to_mov[pb_j];
-                                let dvb_u = [
-                                    u_atom[pb_j][0] - u_atom[i][0],
-                                    u_atom[pb_j][1] - u_atom[i][1],
-                                    u_atom[pb_j][2] - u_atom[i][2],
-                                ];
-                                for c in (b + 1)..m {
-                                    let pc_j = nbrs[c].j;
-                                    let mc = atom_to_mov[pc_j];
-                                    if mi.is_none() && ma.is_none() && mb.is_none() && mc.is_none()
-                                    {
-                                        continue;
-                                    }
-                                    let dvc_u = [
-                                        u_atom[pc_j][0] - u_atom[i][0],
-                                        u_atom[pc_j][1] - u_atom[i][1],
-                                        u_atom[pc_j][2] - u_atom[i][2],
-                                    ];
-                                    let (ga, gb, gc) =
-                                        chiral_triple_grad_jet(&jets[a], &jets[b], &jets[c], inv_n);
-                                    for ax in 0..3 {
-                                        out[nr + na] += dva_u[ax] * ga[ax].d
-                                            + dvb_u[ax] * gb[ax].d
-                                            + dvc_u[ax] * gc[ax].d;
-                                    }
-                                }
-                            }
+                if self.config.include_chiral && nbrs.len() >= 3 {
+                    let chiral = ChiralMoment::new(&jets);
+                    for (p, jet) in nbrs.iter().zip(&jets) {
+                        if mi.is_none() && atom_to_mov[p.j].is_none() {
+                            continue;
+                        }
+                        let grad = chiral.gradient(jet);
+                        for ax in 0..3 {
+                            out[nr + na] += inv_n * (u_atom[p.j][ax] - u_atom[i][ax]) * grad[ax].d;
                         }
                     }
                 }
@@ -1597,31 +1511,16 @@ impl Descriptor for PairAngularChiralDescriptor {
             for i in 0..n {
                 let mi = atom_to_mov[i];
                 let nbrs = nl.neighbors_of(i);
-                let n_jets = if na > 0 {
-                    nbrs.len()
-                } else {
-                    nbrs.len().min(8)
-                };
-                if n_jets < 2 {
+                if nbrs.len() < 2 {
                     continue;
                 }
-                let jets: Vec<PairJet> = nbrs[..n_jets]
-                    .iter()
-                    .map(|p| {
-                        let dv_v = [
-                            v_atom[p.j][0] - v_atom[i][0],
-                            v_atom[p.j][1] - v_atom[i][1],
-                            v_atom[p.j][2] - v_atom[i][2],
-                        ];
-                        PairJet::new(
-                            p.vec,
-                            p.dist,
-                            dv_v,
-                            self.config.smoothing,
-                            self.config.cutoff,
-                        )
-                    })
-                    .collect();
+                let jets = self.pair_jets(nbrs, |j| {
+                    [
+                        v_atom[j][0] - v_atom[i][0],
+                        v_atom[j][1] - v_atom[i][1],
+                        v_atom[j][2] - v_atom[i][2],
+                    ]
+                });
 
                 if na > 0 {
                     for a in 0..nbrs.len() {
@@ -1679,39 +1578,21 @@ impl Descriptor for PairAngularChiralDescriptor {
                     }
                 }
 
-                if need_chiral {
-                    let m = nbrs.len().min(8);
-                    if m >= 3 {
-                        for a in 0..m {
-                            let ma = atom_to_mov[nbrs[a].j];
-                            for b in (a + 1)..m {
-                                let mb = atom_to_mov[nbrs[b].j];
-                                for c in (b + 1)..m {
-                                    let mc = atom_to_mov[nbrs[c].j];
-                                    if mi.is_none() && ma.is_none() && mb.is_none() && mc.is_none()
-                                    {
-                                        continue;
-                                    }
-                                    let (ga, gb, gc) =
-                                        chiral_triple_grad_jet(&jets[a], &jets[b], &jets[c], inv_n);
-                                    for ax in 0..3 {
-                                        let fa = w_chiral * ga[ax].d;
-                                        let fb = w_chiral * gb[ax].d;
-                                        let fc = w_chiral * gc[ax].d;
-                                        if let Some(sa) = ma {
-                                            out[3 * sa + ax] += fa;
-                                        }
-                                        if let Some(sb) = mb {
-                                            out[3 * sb + ax] += fb;
-                                        }
-                                        if let Some(sc) = mc {
-                                            out[3 * sc + ax] += fc;
-                                        }
-                                        if let Some(si) = mi {
-                                            out[3 * si + ax] -= fa + fb + fc;
-                                        }
-                                    }
-                                }
+                if need_chiral && nbrs.len() >= 3 {
+                    let chiral = ChiralMoment::new(&jets);
+                    for (p, jet) in nbrs.iter().zip(&jets) {
+                        let mj = atom_to_mov[p.j];
+                        if mi.is_none() && mj.is_none() {
+                            continue;
+                        }
+                        let grad = chiral.gradient(jet);
+                        for ax in 0..3 {
+                            let h = inv_n * w_chiral * grad[ax].d;
+                            if let Some(sj) = mj {
+                                out[3 * sj + ax] += h;
+                            }
+                            if let Some(si) = mi {
+                                out[3 * si + ax] -= h;
                             }
                         }
                     }
@@ -2056,5 +1937,160 @@ mod tests {
             &v9,
             "pac_pbc_masked",
         );
+    }
+
+    /// Thirteen atoms without symmetry; within 5.6 of each other, so each has twelve neighbours.
+    const CLUSTER: [[f64; 3]; 13] = [
+        [0.0, 0.0, 0.0],
+        [1.42, 0.21, -0.13],
+        [-0.35, 1.51, 0.44],
+        [0.27, -0.62, 1.58],
+        [-1.49, -0.38, -0.71],
+        [0.66, -1.33, -1.02],
+        [1.87, 1.64, 0.95],
+        [-1.21, 0.83, 2.02],
+        [2.31, -1.17, 0.88],
+        [-0.94, -2.05, 0.73],
+        [0.48, 1.29, -1.77],
+        [-2.42, 1.36, -0.29],
+        [1.95, -0.54, -2.21],
+    ];
+
+    fn cluster_descriptor() -> PairAngularChiralDescriptor {
+        PairAngularChiralDescriptor::new(PairAngularChiralConfig {
+            cutoff: 6.0,
+            smoothing: CutoffSmoothing::PolynomialC2 { width: 3.0 },
+            n_radial_bins: 5,
+            n_angular_bins: 4,
+            include_chiral: true,
+        })
+        .unwrap()
+    }
+
+    /// The chiral moment as its definition writes it, and the sum of the magnitudes of its terms.
+    fn chiral_by_triples(sys: &SystemView<'_>, config: &PairAngularChiralConfig) -> (f64, f64) {
+        let nl = build_neighbor_list(sys, config.cutoff).unwrap();
+        let (mut sum, mut magnitude) = (0.0, 0.0);
+        for i in 0..sys.n_atoms() {
+            let nbrs = nl.neighbors_of(i);
+            assert_eq!(nbrs.len(), sys.n_atoms() - 1);
+            let f = |p: &NeighborPair| config.smoothing.eval_and_deriv(p.dist, config.cutoff).0;
+            for (a, pa) in nbrs.iter().enumerate() {
+                for (b, pb) in nbrs.iter().enumerate().skip(a + 1) {
+                    for pc in &nbrs[b + 1..] {
+                        let cross = [
+                            pa.vec[1] * pb.vec[2] - pa.vec[2] * pb.vec[1],
+                            pa.vec[2] * pb.vec[0] - pa.vec[0] * pb.vec[2],
+                            pa.vec[0] * pb.vec[1] - pa.vec[1] * pb.vec[0],
+                        ];
+                        let term = f(pa) * f(pb) * f(pc) * dot3(cross, pc.vec)
+                            / (pa.dist * pb.dist * pc.dist)
+                            * ((pa.dist - pb.dist) * (pb.dist - pc.dist) * (pc.dist - pa.dist));
+                        sum += term;
+                        magnitude += term.abs();
+                    }
+                }
+            }
+        }
+        let n = sys.n_atoms() as f64;
+        (sum / n, magnitude / n)
+    }
+
+    #[test]
+    fn chiral_moment_sums_all_triples_in_any_order_of_the_atoms() {
+        let desc = cluster_descriptor();
+        let chiral = desc.dim - 1;
+        let compute = |pos: &[[f64; 3]]| {
+            desc.compute(&SystemView::new(pos, None, CellSpec::Free, None).unwrap())
+                .unwrap()
+        };
+        let value = compute(&CLUSTER);
+        let sys = SystemView::new(&CLUSTER, None, CellSpec::Free, None).unwrap();
+        let (triples, magnitude) = chiral_by_triples(&sys, &desc.config);
+        let tol = 1e-14 * magnitude;
+        assert!(triples.abs() > 1e-3 * magnitude, "the moment cancels out");
+        assert!(
+            (value[chiral] - triples).abs() < tol,
+            "{} from the moments, {triples} from the triples",
+            value[chiral]
+        );
+
+        let mut reversed = CLUSTER;
+        reversed.reverse();
+        let mut rotated = CLUSTER;
+        rotated.rotate_left(5);
+        for pos in [reversed, rotated] {
+            let permuted = compute(&pos);
+            for (r, (a, b)) in value.iter().zip(&permuted).enumerate() {
+                assert!((a - b).abs() < 1e-14 * (1.0 + a.abs()), "{r}: {a} and {b}");
+            }
+            assert!((value[chiral] - permuted[chiral]).abs() < tol);
+        }
+
+        let mirrored = compute(&CLUSTER.map(|[x, y, z]| [x, -y, z]));
+        for (a, b) in value[..chiral].iter().zip(&mirrored) {
+            assert!((a - b).abs() < 1e-14 * (1.0 + a.abs()), "{a} and {b}");
+        }
+        assert!((value[chiral] + mirrored[chiral]).abs() < tol);
+    }
+
+    #[test]
+    fn chiral_derivatives_hold_with_more_than_eight_neighbours() {
+        let desc = cluster_descriptor();
+        let direction = |n: usize, k: f64| -> Vec<f64> {
+            (0..n).map(|i| 0.4 * (k * (i as f64 + 1.0)).sin()).collect()
+        };
+        let n = 3 * CLUSTER.len();
+        verify_second_order(
+            &desc,
+            &CLUSTER,
+            CellSpec::Free,
+            None,
+            &direction(n, 0.7),
+            &direction(n, 1.9),
+            "cluster",
+        );
+
+        // Two frozen atoms, and a cell in which an atom has several images of its neighbours.
+        let mut mask = [true; CLUSTER.len()];
+        mask[0] = false;
+        mask[7] = false;
+        let cell = CellSpec::Orthorhombic {
+            lengths: [6.5, 6.0, 7.0],
+            periodic: [true, true, false],
+        };
+        verify_second_order(
+            &desc,
+            &CLUSTER,
+            cell,
+            Some(&mask),
+            &direction(n - 6, 0.7),
+            &direction(n - 6, 1.9),
+            "periodic cluster with frozen atoms",
+        );
+
+        let sys = SystemView::new(&CLUSTER, None, cell, Some(&mask)).unwrap();
+        let (_, jac) = desc.compute_with_jacobian(&sys).unwrap();
+        // Rounding of the values, about 1e-9 at this step, is the largest part of the error.
+        let h = 2e-4;
+        for (slot, &atom) in sys.moving_indices().iter().enumerate() {
+            for ax in 0..3 {
+                let at = |step: f64| {
+                    let mut pos = CLUSTER;
+                    pos[atom][ax] += step;
+                    desc.compute(&SystemView::new(&pos, None, cell, Some(&mask)).unwrap())
+                        .unwrap()
+                };
+                let (p1, m1, p2, m2) = (at(h), at(-h), at(2.0 * h), at(-2.0 * h));
+                for r in 0..desc.dim {
+                    let fd = (8.0 * (p1[r] - m1[r]) - (p2[r] - m2[r])) / (12.0 * h);
+                    let got = jac[[r, 3 * slot + ax]];
+                    assert!(
+                        (got - fd).abs() < 1e-8 * (1.0 + fd.abs()),
+                        "feature {r}, atom {atom}, axis {ax}: {got} and {fd}"
+                    );
+                }
+            }
+        }
     }
 }

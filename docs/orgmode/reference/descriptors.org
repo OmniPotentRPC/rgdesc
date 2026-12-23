@@ -238,10 +238,29 @@ Smooth permutation- and SO(3)-invariant descriptor concatenating:
    reflections O(3) \(\setminus\) SO(3).
 
 Dimension: \(D = n_{\mathrm{radial\_bins}} + n_{\mathrm{angular\_bins}} + \mathbb{1}_{\mathrm{chiral}}\).
+
+The chiral moment is the mean over the atoms \(i\) of a sum over all triples of
+neighbours of \(i\), with the cutoff function \(f\), the distances \(r\) and the
+unit vectors \(\hat{\mathbf{u}}\) from \(i\) to the neighbours:
+
+\[
+\chi_i = \sum_{a<b<c} f_a f_b f_c
+\det(\hat{\mathbf{u}}_a, \hat{\mathbf{u}}_b, \hat{\mathbf{u}}_c)
+(r_a - r_b)(r_b - r_c)(r_c - r_a)
+= \det(\mathbf{M}_0, \mathbf{M}_1, \mathbf{M}_2),
+\qquad \mathbf{M}_k = \sum_a f_a (r_a - \bar{r})^k \hat{\mathbf{u}}_a .
+\]
+
+The product of the three differences is a Vandermonde determinant, so the
+Cauchy-Binet formula turns the sum into one determinant of three vector moments.
+It takes the same value for every constant \(\bar{r}\), and its cost is linear in
+the number of neighbours. Schema version 2 marks this definition; version 1
+(up to release 0.4.0) stopped after eight neighbours.
+
 Implements exact matrix-free second-order ~directional_second_derivative~ and
 ~weighted_hessian_vec~ via the exact radial Hessian-vector operator for radial
-bins and forward-over-reverse dual 1-jets of the 3-body angular and chiral
-triple gradients.
+bins and forward-over-reverse dual 1-jets of the gradients of the 3-body angular
+bins and of the chiral determinant.
 
 * Steinhardt and tetrahedral order parameters
 

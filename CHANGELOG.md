@@ -2,6 +2,12 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- The chiral moment of `PairAngularChiralDescriptor` sums over all neighbours of an atom. In 0.4.0 it stopped after eight, in the order of the neighbour list, so an atom with more neighbours got another value when the atoms were listed in another order. Values and derivatives of such systems change; with at most eight neighbours per atom only the last bits can differ. The schema version is 2 with `include_chiral`, so the digest differs from 0.4.0 as well. The cost of the moment grows linearly with the number of neighbours, no longer with its cube.
+
 ## [0.4.0] - 2026-12-23
 
 ### Added
