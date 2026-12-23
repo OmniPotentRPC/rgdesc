@@ -425,6 +425,16 @@ class Plan {
     return Plan(raw);
   }
 
+  [[nodiscard]] static Plan pair_angular_chiral(
+      const rgdesc_pair_angular_chiral_config_t &cfg =
+          rgdesc_pair_angular_chiral_config_default()) {
+    rgdesc_plan_t *raw = nullptr;
+    detail::check(
+        rgdesc_plan_create_pair_angular_chiral(&cfg, &raw),
+        "rgdesc_plan_create_pair_angular_chiral");
+    return Plan(raw);
+  }
+
   [[nodiscard]] static Plan steinhardt(const rgdesc_steinhardt_config_t &cfg) {
     rgdesc_plan_t *raw = nullptr;
     detail::check(

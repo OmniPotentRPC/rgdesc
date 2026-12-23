@@ -230,6 +230,7 @@ and ~weighted_hessian_vec~.
 
 - *Rust*: ~PairAngularChiralConfig~, ~PairAngularChiralDescriptor~ (~family = "pair_angular_chiral"~, ~supports_second_order() == true~)
 - *Python*: ~rgdesc.PyPlan.pair_angular_chiral(...)~
+- *C / C++*: ~rgdesc_pair_angular_chiral_config_t~, ~rgdesc_plan_create_pair_angular_chiral~ / ~rgdesc::Plan::pair_angular_chiral~
 
 Smooth permutation- and SO(3)-invariant descriptor concatenating:
 1. ~n_radial_bins~ Gaussian-smoothed pair distance histogram bins on \([0, r_c]\).

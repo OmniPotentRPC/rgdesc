@@ -65,14 +65,15 @@ a thread-local NUL-terminated UTF-8 diagnostic string (valid until the next
 
 * Wire structs and default initializers
 
-| Struct                       | Default initializer                  | Purpose                                                                                                                                              |
-|------------------------------+--------------------------------------+------------------------------------------------------------------------------------------------------------------------------------------------------|
-| ~rgdesc_system_t~            | ~rgdesc_system_default()~            | Borrowed system view: ~positions~ (~3 * n_atoms~ row-major), optional ~atomic_numbers~, optional ~moving_mask~, ~cell_kind~, ~cell[9]~, ~periodic[3]~. |
-| ~rgdesc_soap_config_t~       | ~rgdesc_soap_config_default()~       | SOAP cutoff, smoothing, GTO/Chebyshev/Bessel basis, ~max_radial~, ~max_angular~, ~auto_scale_enabled~, ~species_vocab~.                               |
-| ~rgdesc_ace_config_t~        | ~rgdesc_ace_config_default()~        | ACE \(\nu = 3\) cutoff, smoothing, radial basis, ~max_radial~, ~max_angular~, ~species_vocab~.                                                       |
-| ~rgdesc_pair_config_t~       | ~rgdesc_pair_config_default()~       | Shared config for inverse-distance (~eps~, ~include_moving_frozen~) and Morse (~alpha~, ~beta~, ~r_eq~).                                             |
-| ~rgdesc_steinhardt_config_t~ | ~rgdesc_steinhardt_config_default()~ | Steinhardt \(q_l / \bar{q}_l\) cutoff, smoothing, ~norm_eps~, ~averaged_qbar~, ~l_values~ array.                                                     |
-| ~rgdesc_pullback_config_t~   | ~rgdesc_pullback_config_default()~   | Pullback ~damping~ (\(\lambda \ge 0\); ~0.0~ selects parameter-free closed-form OAS shrinkage), ~trust_radius~, ~length_scale~.                      |
+| Struct                                | Default initializer                           | Purpose                                                                                                                                                |
+|---------------------------------------+-----------------------------------------------+--------------------------------------------------------------------------------------------------------------------------------------------------------|
+| ~rgdesc_system_t~                     | ~rgdesc_system_default()~                     | Borrowed system view: ~positions~ (~3 * n_atoms~ row-major), optional ~atomic_numbers~, optional ~moving_mask~, ~cell_kind~, ~cell[9]~, ~periodic[3]~. |
+| ~rgdesc_soap_config_t~                | ~rgdesc_soap_config_default()~                | SOAP cutoff, smoothing, GTO/Chebyshev/Bessel basis, ~max_radial~, ~max_angular~, ~auto_scale_enabled~, ~species_vocab~.                                |
+| ~rgdesc_ace_config_t~                 | ~rgdesc_ace_config_default()~                 | ACE \(\nu = 3\) cutoff, smoothing, radial basis, ~max_radial~, ~max_angular~, ~species_vocab~.                                                         |
+| ~rgdesc_pair_config_t~                | ~rgdesc_pair_config_default()~                | Shared config for inverse-distance (~eps~, ~include_moving_frozen~) and Morse (~alpha~, ~beta~, ~r_eq~).                                               |
+| ~rgdesc_pair_angular_chiral_config_t~ | ~rgdesc_pair_angular_chiral_config_default()~ | Pair, angular and chiral features: cutoff, smoothing, ~n_radial_bins~ (at least 1), ~n_angular_bins~ (0 for none), ~include_chiral~.                   |
+| ~rgdesc_steinhardt_config_t~          | ~rgdesc_steinhardt_config_default()~          | Steinhardt \(q_l / \bar{q}_l\) cutoff, smoothing, ~norm_eps~, ~averaged_qbar~, ~l_values~ array.                                                       |
+| ~rgdesc_pullback_config_t~            | ~rgdesc_pullback_config_default()~            | Pullback ~damping~ (\(\lambda \ge 0\); ~0.0~ selects parameter-free closed-form OAS shrinkage), ~trust_radius~, ~length_scale~.                        |
 
 ~rgdesc_sparse_t~ is a result: ~rgdesc_eval_sparse~ allocates it, and
 ~rgdesc_sparse_free~ releases it. Its arrays are contiguous and row-major, and an
@@ -108,6 +109,7 @@ For ~RGDESC_CELL_ORTHO~, box lengths are read from the 3x3 diagonal
 - ~rgdesc_plan_create_ace(cfg, &out_plan)~
 - ~rgdesc_plan_create_invdist(cfg, &out_plan)~
 - ~rgdesc_plan_create_morse(cfg, &out_plan)~
+- ~rgdesc_plan_create_pair_angular_chiral(cfg, &out_plan)~
 - ~rgdesc_plan_create_steinhardt(cfg, &out_plan)~
 - ~rgdesc_plan_from_capnp(capnp_bytes, capnp_len, &out_plan)~ (framed binary ~rgconf::descriptor_capnp::rg_desc_config~)
 - ~rgdesc_soap_config_to_capnp(cfg, out_bytes, out_cap, &out_len)~
@@ -247,9 +249,9 @@ Ownership contract:
 Namespace ~rgdesc~ provides:
 - ~rgdesc::Error~ (inherits ~std::runtime_error~, carries ~status()~).
 - ~rgdesc::Plan~ (move-only RAII over ~rgdesc_plan_t*~ with static factories
-  ~soap~, ~ace~, ~invdist~, ~morse~, ~steinhardt~, ~from_capnp~,
-  ~soap_config_to_capnp~ and methods ~dim~, ~digest_hex~, ~eval~, ~eval_into~,
-  ~eval_with_jacobian~, ~eval_sparse~, ~jvp~, ~vjp~, ~eval_dlpack~,
+  ~soap~, ~ace~, ~invdist~, ~morse~, ~pair_angular_chiral~, ~steinhardt~,
+  ~from_capnp~, ~soap_config_to_capnp~ and methods ~dim~, ~digest_hex~, ~eval~,
+  ~eval_into~, ~eval_with_jacobian~, ~eval_sparse~, ~jvp~, ~vjp~, ~eval_dlpack~,
   ~supports_second_order~, ~directional_second_derivative~,
   ~weighted_hessian_vec~).
 - ~rgdesc::SparseEnvironments~ (move-only RAII over ~rgdesc_sparse_t*~ with

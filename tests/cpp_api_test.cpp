@@ -142,6 +142,17 @@ void test_soap_ace_pair_steinhardt() {
   auto morse = rgdesc::Plan::morse();
   verify_fd_and_adjoint(morse, pos, {}, mask);
 
+  /* Pair, angular and chiral features */
+  const auto pac = rgdesc::Plan::pair_angular_chiral();
+  assert(pac.eval(sys).size() == 12u + 8u + 1u);
+  verify_fd_and_adjoint(pac, pos, {}, mask);
+
+  auto pac_cfg = rgdesc_pair_angular_chiral_config_default();
+  pac_cfg.n_radial_bins = 5u;
+  pac_cfg.n_angular_bins = 0u;
+  pac_cfg.include_chiral = 0u;
+  assert(rgdesc::Plan::pair_angular_chiral(pac_cfg).eval(sys).size() == 5u);
+
   /* Steinhardt */
   const std::array<uint32_t, 2> l_vals = {4u, 6u};
   auto st_cfg = rgdesc_steinhardt_config_default();

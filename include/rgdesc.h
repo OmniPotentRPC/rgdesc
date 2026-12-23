@@ -199,6 +199,22 @@ typedef struct rgdesc_pair_config_t {
   uint8_t _pad0[7];
 } rgdesc_pair_config_t;
 
+/** Configuration for pair, angular and chiral features averaged over the atoms. */
+typedef struct rgdesc_pair_angular_chiral_config_t {
+  rgdesc_version_t version;
+  uint64_t flags;
+  double cutoff;
+  uint32_t smoothing_kind;
+  /** Number of bins of the distance on `[0, cutoff]`, at least 1. */
+  uint32_t n_radial_bins;
+  double smoothing_width;
+  /** Number of bins of the cosine of the angle between two neighbours, or 0. */
+  uint32_t n_angular_bins;
+  /** Non-zero to append the chiral moment, which changes its sign under a reflection. */
+  uint8_t include_chiral;
+  uint8_t _pad0[3];
+} rgdesc_pair_angular_chiral_config_t;
+
 /** Configuration for smooth Steinhardt bond-orientational order parameters. */
 typedef struct rgdesc_steinhardt_config_t {
   rgdesc_version_t version;
@@ -345,6 +361,25 @@ static inline rgdesc_pair_config_t rgdesc_pair_config_default(void) {
   return cfg;
 }
 
+/** Return default-initialized pair, angular and chiral configuration matching `rgdesc-core`. */
+static inline rgdesc_pair_angular_chiral_config_t
+rgdesc_pair_angular_chiral_config_default(void) {
+  rgdesc_pair_angular_chiral_config_t cfg;
+  cfg.version.major = RGDESC_ABI_MAJOR;
+  cfg.version.minor = RGDESC_ABI_MINOR;
+  cfg.flags = 0u;
+  cfg.cutoff = 4.5;
+  cfg.smoothing_kind = RGDESC_SMOOTHING_SHIFTED_COSINE;
+  cfg.n_radial_bins = 12u;
+  cfg.smoothing_width = 0.5;
+  cfg.n_angular_bins = 8u;
+  cfg.include_chiral = 1u;
+  cfg._pad0[0] = 0u;
+  cfg._pad0[1] = 0u;
+  cfg._pad0[2] = 0u;
+  return cfg;
+}
+
 /** Return default-initialized Steinhardt configuration (`l_values` must be set by caller). */
 static inline rgdesc_steinhardt_config_t rgdesc_steinhardt_config_default(void) {
   rgdesc_steinhardt_config_t cfg;
@@ -428,6 +463,11 @@ rgdesc_status_t rgdesc_plan_create_invdist(
 /** Create a Zhu-Thompson-Martinez Morse pair descriptor plan. */
 rgdesc_status_t rgdesc_plan_create_morse(
     const rgdesc_pair_config_t *cfg,
+    rgdesc_plan_t **out_plan);
+
+/** Create a plan for pair, angular and chiral features averaged over the atoms. */
+rgdesc_status_t rgdesc_plan_create_pair_angular_chiral(
+    const rgdesc_pair_angular_chiral_config_t *cfg,
     rgdesc_plan_t **out_plan);
 
 /** Create a smooth Steinhardt bond-orientational order parameter plan. */

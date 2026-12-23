@@ -295,6 +295,35 @@ static void test_ace_pair_steinhardt(void) {
   check_fd_jacobian_and_adjoint(morse_plan, pos, 4u, NULL, mask, 1e-6);
   rgdesc_plan_destroy(morse_plan);
 
+  /* Pair, angular and chiral features: the mirror image differs in the sign of the last one */
+  rgdesc_pair_angular_chiral_config_t pac_cfg = rgdesc_pair_angular_chiral_config_default();
+  pac_cfg.cutoff = 3.5;
+  pac_cfg.n_radial_bins = 6u;
+  pac_cfg.n_angular_bins = 4u;
+  rgdesc_plan_t *pac_plan = NULL;
+  check_ok(
+      rgdesc_plan_create_pair_angular_chiral(&pac_cfg, &pac_plan), "create_pair_angular_chiral");
+  check_fd_jacobian_and_adjoint(pac_plan, pos, 4u, NULL, mask, 1e-6);
+
+  double mirrored[12];
+  for (size_t k = 0; k < 12u; ++k) {
+    mirrored[k] = k % 3u == 0u ? -pos[k] : pos[k];
+  }
+  double values[11];
+  double mirrored_values[11];
+  rgdesc_system_t sys = rgdesc_system_default();
+  sys.n_atoms = 4u;
+  sys.positions = pos;
+  check_ok(rgdesc_eval(pac_plan, &sys, values, 11u), "eval pair_angular_chiral");
+  sys.positions = mirrored;
+  check_ok(rgdesc_eval(pac_plan, &sys, mirrored_values, 11u), "eval mirror image");
+  for (size_t r = 0; r < 10u; ++r) {
+    require_cond(fabs(mirrored_values[r] - values[r]) < 1e-14, "same bins", "mirror image");
+  }
+  require_cond(fabs(values[10]) > 1e-3, "chiral moment", "mirror image");
+  require_cond(fabs(mirrored_values[10] + values[10]) < 1e-14, "other sign", "mirror image");
+  rgdesc_plan_destroy(pac_plan);
+
   /* Steinhardt q_l and qbar_l */
   const uint32_t l_vals[2] = {4u, 6u};
   rgdesc_steinhardt_config_t st_cfg = rgdesc_steinhardt_config_default();
