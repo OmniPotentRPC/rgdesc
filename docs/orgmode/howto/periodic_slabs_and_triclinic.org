@@ -64,6 +64,9 @@ Pass the three row lattice vectors in Angstrom. Both ~mic_displacement~ (via
 ~minimage::PartialCell::from_ase~) and ~build_neighbor_list~ (via
 ~linkcell::Cell::from_vectors~) handle skewed angles and short cells where
 multiple periodic images of the same neighbour fall inside \(r_c\).
+A lattice vector may have either sign and the cell either handedness:
+~NeighborPair::shift~ counts the vectors you pass, so
+~vec == r_j + shift[0] * a + shift[1] * b + shift[2] * c - r_i~.
 
 #+begin_src rust
 use rgdesc_core::{build_neighbor_list, mic_displacement, CellSpec, SystemView};

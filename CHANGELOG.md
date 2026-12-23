@@ -2,6 +2,16 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- `linkcell` moves from 0.4.2 to 0.8.7 and `minimage` from 0.2.3 to 0.3.5. Both are now caret requirements and are taken without their C interface, so a program that links `rgdesc` gets one copy of each and `librgdesc` exports only `rgdesc_*` symbols. Neighbour lists, minimum images, descriptor values and Jacobians keep every bit, except for the cells named under Fixed.
+
+### Fixed
+
+- A periodic diagonal cell with a negative edge, such as `diag(7.3, -8.1, 9.7)`, lists all its neighbours, and `NeighborPair::shift` counts the vectors of the caller. In 0.3.1 such a cell lost pairs: 24 atoms had 58 of 74 directed pairs within 2.5 and 594 of 1094 within 6.5. SOAP, ACE, Steinhardt and chiral descriptors of these cells change. Cells with positive edges and sheared cells were not affected.
+
 ## [0.3.1] - 2026-12-22
 
 ### Changed
