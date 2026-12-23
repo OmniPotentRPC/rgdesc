@@ -4,8 +4,15 @@ All notable changes to `rgdesc` are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** the `readcon` feature works on `ConFrame` of `readcon-core` 0.27.2 (before: 0.17.1). `system_from_con_frame`, `eval_con_frame` and `eval_con_frame_with_jacobian` take this type, so a caller moves to `readcon-core` 0.27 with it. Coordinates come from `ConFrame::positions`, and a frame that does not hold one row of three numbers per atom record is refused with `DescError::InvalidGeometry`. Files of CON specification 4 are read as well; files that 0.3.1 could read give the same bits.
+- `linkcell` moves from 0.4.2 to 0.8.7 and `minimage` from 0.2.3 to 0.3.5. Both are now caret requirements and are taken without their C interface, so a program that links `rgdesc` gets one copy of each and `librgdesc` exports only `rgdesc_*` symbols. Neighbour lists, minimum images, descriptor values and Jacobians keep every bit, except for the cells named under Fixed.
+- `rgsafemath-core` moves from 0.10.1 to 0.11.0. Neighbour lists, descriptor values, Jacobians, pullback metrics and curvatures keep every bit.
+
 ### Fixed
 
+- A periodic diagonal cell with a negative edge, such as `diag(7.3, -8.1, 9.7)`, lists all its neighbours, and `NeighborPair::shift` counts the vectors of the caller. In 0.3.1 such a cell lost pairs: 24 atoms had 58 of 74 directed pairs within 2.5 and 594 of 1094 within 6.5. SOAP, ACE, Steinhardt and chiral descriptors of these cells change. Cells with positive edges and sheared cells were not affected.
 - `rgdesc-metatensor` compiles with the feature `metatensor-export`. `to_tensor_map` was written against another release of `metatensor` than the pinned 0.2.3, so no build with the feature succeeded. A size that overflows, or that does not fit into the 32-bit labels of `metatensor`, is now an error.
 
 ## [0.3.1] - 2026-12-22

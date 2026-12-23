@@ -162,7 +162,7 @@ pub fn build_neighbor_list(sys: &SystemView<'_>, cutoff: f64) -> Result<Neighbor
         } => {
             let cell = linkcell::Cell::ortho(lengths[0], lengths[1], lengths[2])
                 .map_err(|e| DescError::InvalidGeometry(format!("invalid ortho cell: {e:?}")))?;
-            build_full_periodic_from_linkcell(
+            periodic_pairs(
                 pos,
                 &cell,
                 [
@@ -170,6 +170,7 @@ pub fn build_neighbor_list(sys: &SystemView<'_>, cutoff: f64) -> Result<Neighbor
                     [0.0, lengths[1], 0.0],
                     [0.0, 0.0, lengths[2]],
                 ],
+                [true; 3],
                 cutoff,
             )
         }
@@ -181,7 +182,7 @@ pub fn build_neighbor_list(sys: &SystemView<'_>, cutoff: f64) -> Result<Neighbor
                 .map_err(|e| {
                 DescError::InvalidGeometry(format!("invalid triclinic cell: {e:?}"))
             })?;
-            build_full_periodic_from_linkcell(pos, &cell, vectors, cutoff)
+            periodic_pairs(pos, &cell, vectors, [true; 3], cutoff)
         }
         CellSpec::Orthorhombic { lengths, periodic } => {
             let vectors = [
@@ -197,17 +198,34 @@ pub fn build_neighbor_list(sys: &SystemView<'_>, cutoff: f64) -> Result<Neighbor
     }
 }
 
-fn build_full_periodic_from_linkcell(
+/// Directed pairs of `cell` whose image lies on the axes that `periodic` marks.
+///
+/// `vectors` are the lattice vectors of the caller, and [`NeighborPair::shift`]
+/// counts them. `linkcell` stores a diagonal cell with a negative edge on the
+/// positive edge and counts its shifts along that one, so those axes change sign.
+fn periodic_pairs(
     pos: &[[f64; 3]],
     cell: &linkcell::Cell,
     vectors: [[f64; 3]; 3],
+    periodic: [bool; 3],
     cutoff: f64,
 ) -> Result<NeighborList, DescError> {
+    let stored = [cell.a(), cell.b(), cell.c()];
+    let sign: [i32; 3] = std::array::from_fn(|k| {
+        if stored[k][k] * vectors[k][k] < 0.0 {
+            -1
+        } else {
+            1
+        }
+    });
     let raw = linkcell::pairs_within(pos, cell, cutoff, None, None, false)
         .map_err(|e| DescError::InvalidGeometry(format!("linkcell pairs_within: {e:?}")))?;
     let mut pairs = Vec::with_capacity(raw.len());
     for p in raw {
-        let s = p.shift;
+        if (0..3).any(|k| !periodic[k] && p.shift[k] != 0) {
+            continue;
+        }
+        let s: [i32; 3] = std::array::from_fn(|k| sign[k] * p.shift[k]);
         // Shift vector from ASE row vectors: s0*a + s1*b + s2*c
         let sx =
             s[0] as f64 * vectors[0][0] + s[1] as f64 * vectors[1][0] + s[2] as f64 * vectors[2][0];
@@ -241,7 +259,6 @@ fn build_mixed_periodic(
     periodic: [bool; 3],
     cutoff: f64,
 ) -> Result<NeighborList, DescError> {
-    let n = pos.len();
     if periodic == [false, false, false] {
         let sys = SystemView::new(pos, None, CellSpec::Free, None)?;
         return build_neighbor_list(&sys, cutoff);
@@ -298,39 +315,7 @@ fn build_mixed_periodic(
 
     let cell = linkcell::Cell::from_vectors(padded[0], padded[1], padded[2], [0.0; 3])
         .map_err(|e| DescError::InvalidGeometry(format!("invalid padded mixed cell: {e:?}")))?;
-    let raw = linkcell::pairs_within(pos, &cell, cutoff, None, None, false)
-        .map_err(|e| DescError::InvalidGeometry(format!("linkcell mixed pairs_within: {e:?}")))?;
-    let mut pairs = Vec::with_capacity(raw.len());
-    for p in raw {
-        let s = p.shift;
-        // Drop any image with non-zero shift along an open axis.
-        if (!periodic[0] && s[0] != 0) || (!periodic[1] && s[1] != 0) || (!periodic[2] && s[2] != 0)
-        {
-            continue;
-        }
-        let sx =
-            s[0] as f64 * vectors[0][0] + s[1] as f64 * vectors[1][0] + s[2] as f64 * vectors[2][0];
-        let sy =
-            s[0] as f64 * vectors[0][1] + s[1] as f64 * vectors[1][1] + s[2] as f64 * vectors[2][1];
-        let sz =
-            s[0] as f64 * vectors[0][2] + s[1] as f64 * vectors[1][2] + s[2] as f64 * vectors[2][2];
-        let dv = [
-            pos[p.j][0] - pos[p.i][0] + sx,
-            pos[p.j][1] - pos[p.i][1] + sy,
-            pos[p.j][2] - pos[p.i][2] + sz,
-        ];
-        let d = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
-        if d > 0.0 && d < cutoff {
-            pairs.push(NeighborPair {
-                i: p.i,
-                j: p.j,
-                shift: s,
-                vec: dv,
-                dist: d,
-            });
-        }
-    }
-    Ok(NeighborList::from_directed_pairs(n, pairs))
+    periodic_pairs(pos, &cell, vectors, periodic, cutoff)
 }
 
 /// Compute the median nearest-neighbour distance across all atoms in `sys`.
@@ -383,5 +368,98 @@ pub fn median_nearest_neighbor_distance(sys: &SystemView<'_>) -> Result<f64, Des
         Ok(mins[mid])
     } else {
         Ok(0.5 * (mins[mid - 1] + mins[mid]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every directed pair within `cutoff`, from a loop over all images.
+    fn brute_force(
+        pos: &[[f64; 3]],
+        vectors: &[[f64; 3]; 3],
+        periodic: [bool; 3],
+        cutoff: f64,
+    ) -> Vec<(usize, usize, [i32; 3])> {
+        let m = periodic.map(|p| if p { 4 } else { 0 });
+        let mut out = Vec::new();
+        for i in 0..pos.len() {
+            for j in 0..pos.len() {
+                for a in -m[0]..=m[0] {
+                    for b in -m[1]..=m[1] {
+                        for c in -m[2]..=m[2] {
+                            let d2: f64 = (0..3)
+                                .map(|k| {
+                                    let d = pos[j][k] - pos[i][k]
+                                        + a as f64 * vectors[0][k]
+                                        + b as f64 * vectors[1][k]
+                                        + c as f64 * vectors[2][k];
+                                    d * d
+                                })
+                                .sum();
+                            if (i, a, b, c) != (j, 0, 0, 0) && d2.sqrt() < cutoff {
+                                out.push((i, j, [a, b, c]));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    #[test]
+    fn negative_edges_list_every_neighbour_in_the_vectors_of_the_caller() {
+        let pos = [
+            [0.4, 0.3, 0.2],
+            [6.9, -0.6, 9.1],
+            [3.1, -4.4, 4.7],
+            [0.9, -7.8, 0.8],
+            [7.6, -3.9, 5.2],
+            [2.8, 1.1, -0.7],
+        ];
+        let lengths = [7.3, -8.1, 9.7];
+        let diagonal = [[7.3, 0.0, 0.0], [0.0, -8.1, 0.0], [0.0, 0.0, 9.7]];
+        let sheared = [[7.3, 0.0, 0.0], [1.4, -8.1, 0.0], [0.6, -0.9, 9.7]];
+        let all = [true; 3];
+        let slab = [true, true, false];
+        let wire = [false, true, false];
+        let mut cells = vec![(
+            CellSpec::Orthorhombic {
+                lengths,
+                periodic: all,
+            },
+            diagonal,
+            all,
+        )];
+        for vectors in [diagonal, sheared] {
+            for periodic in [all, slab, wire] {
+                cells.push((CellSpec::Triclinic { vectors, periodic }, vectors, periodic));
+            }
+        }
+        for (cell, vectors, periodic) in cells {
+            let sys = SystemView::new(&pos, None, cell, None).unwrap();
+            for cutoff in [2.5, 4.0, 6.5, 9.0] {
+                let list = build_neighbor_list(&sys, cutoff).unwrap();
+                let mut got: Vec<_> = list.pairs.iter().map(|p| (p.i, p.j, p.shift)).collect();
+                got.sort_unstable();
+                assert_eq!(
+                    got,
+                    brute_force(&pos, &vectors, periodic, cutoff),
+                    "{cell:?} at cutoff {cutoff}"
+                );
+                for p in &list.pairs {
+                    for k in 0..3 {
+                        let want = pos[p.j][k] - pos[p.i][k]
+                            + (0..3)
+                                .map(|ax| p.shift[ax] as f64 * vectors[ax][k])
+                                .sum::<f64>();
+                        assert!((p.vec[k] - want).abs() < 1e-12);
+                    }
+                }
+            }
+        }
     }
 }

@@ -17,7 +17,7 @@ Pure-Rust differentiable atomistic structural descriptors, exact matrix-free ana
 
 ## Features
 
-- **Zero CMake / zero libtorch core**: built directly on [`minimage`](https://lode-org.github.io/minimage) (triclinic, slab, wire, and open boundary conditions), [`linkcell`](https://docs.rs/linkcell) (CSR cutoff neighbour lists), and [`rgsafemath`](https://rgsafemath.rgoswami.me) 0.10.1 (`dot2`, `Sum2`, `blue_norm2`, `mgs2_reorthogonalize`, `ruiz_equilibrate`, `ozaki2_gemm`, `angle_rad`, `unit_roundoff`) with zero hardcoded magic tolerances.
+- **Zero CMake / zero libtorch core**: built directly on [`minimage`](https://lode-org.github.io/minimage) (triclinic, slab, wire, and open boundary conditions), [`linkcell`](https://docs.rs/linkcell) (CSR cutoff neighbour lists), and [`rgsafemath`](https://rgsafemath.rgoswami.me) 0.11.0 (`dot2`, `Sum2`, `blue_norm2`, `mgs2_reorthogonalize`, `ruiz_equilibrate`, `ozaki2_gemm`, `angle_rad`, `unit_roundoff`) with zero hardcoded magic tolerances.
 - **Descriptor families with exact first- and second-order analytic derivatives**:
   - **SOAP** ($\nu=2$ power spectrum): real Cartesian solid harmonics with dual 1-jets, GTO / Chebyshev / spherical Bessel radial bases, shifted-cosine and $C^2$ polynomial smooth cutoffs, species-resolved and species-agnostic channels, homothetic auto-$r_{\mathrm{nn}}$ scaling, contractive $L_2$ normalization, sparse per-atom support blocks, and exact matrix-free second derivatives.
   - **ACE** ($\nu=3$ scalar bispectrum): cached sparse Clebsch-Gordan / Wigner-3j contractions with periodic MIC, analytic Jacobians, and exact matrix-free second derivatives across all aggregations and normalizations.
@@ -47,7 +47,7 @@ Pure-Rust differentiable atomistic structural descriptors, exact matrix-free ana
 
 `rgdesc` is the structural-chart and Riemannian-geometry layer of the [scimap.rgoswami.me](https://scimap.rgoswami.me) ecosystem:
 
-- [`rgsafemath`](https://rgsafemath.rgoswami.me) (0.10.1): certified compensated reductions (`dot2`, `Sum2`), overflow-free norms (`blue_norm2`), `mgs2_reorthogonalize`, `ruiz_equilibrate`, Ozaki Scheme II `ozaki2_gemm`, `angle_rad`, and `unit_roundoff`.
+- [`rgsafemath`](https://rgsafemath.rgoswami.me) (0.11.0): certified compensated reductions (`dot2`, `Sum2`), overflow-free norms (`blue_norm2`), `mgs2_reorthogonalize`, `ruiz_equilibrate`, Ozaki Scheme II `ozaki2_gemm`, `angle_rad`, and `unit_roundoff`.
 - [`rgmin`](https://rgmin.rgoswami.me): consumes `PullbackMetric` (`riemannian_gradient`, `riemannian_hvp`, `riemannian_newton_cg`, `geodesic_retraction`, `curvature_adaptive_geodesic_retraction`, `parallel_transport`, `normal_curvature`) for intrinsic Riemannian local optimization.
 - [`rgsaddle`](https://rgsaddle.rgoswami.me): uses `SoapDescriptor`, `AceDescriptor`, `MorsePairDescriptor`, parameter-free OAS `regularized_pullback`, and `PullbackMetric` for descriptor-space NEB, geodesic interpolation, minimum-mode following, and IRC searches.
 - [`gpridge`](https://gpridge.rgoswami.me): consumes `SoapDescriptor::eval_sparse_environments` (`SparseAtomEnvironments`), `InverseDistanceDescriptor` + `build_pair_scheme`, and `DescriptorDigest` keys for GP surrogate PES models.

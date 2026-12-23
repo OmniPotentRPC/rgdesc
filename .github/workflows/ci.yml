@@ -31,6 +31,8 @@ jobs:
         run: cargo test --workspace
       - name: Test core no-default-features
         run: cargo test -p rgdesc-core --no-default-features
+      - name: Test core with every optional bridge
+        run: cargo test -p rgdesc-core --features readcon,eindir,par,dlpack
       - name: Clippy strict
         if: matrix.rust == 'stable'
         run: cargo clippy --workspace --all-targets -- -D warnings

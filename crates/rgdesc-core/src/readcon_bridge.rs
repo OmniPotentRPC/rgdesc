@@ -86,23 +86,17 @@ fn cell_from_con_header(header: &FrameHeader) -> Result<CellSpec, DescError> {
 /// CON fixed-atom flags.
 pub fn system_from_con_frame(frame: &ConFrame) -> Result<OwnedSystem, DescError> {
     let n = frame.atom_data.len();
-    let use_soa = frame.positions.nrows() > 0;
-    if use_soa && (frame.positions.nrows() != n || frame.positions.ncols() != 3) {
+    let shape = (frame.positions.nrows(), frame.positions.ncols());
+    if shape.0 != n || (n > 0 && shape.1 != 3) {
         return Err(DescError::InvalidGeometry(format!(
-            "CON positions shape ({}, {}) does not match atom_data length {n}",
-            frame.positions.nrows(),
-            frame.positions.ncols()
+            "CON positions shape {shape:?} does not match atom_data length {n}"
         )));
     }
 
     let mut positions = Vec::with_capacity(n);
     let mut atomic_numbers = Vec::with_capacity(n);
     for (i, atom) in frame.atom_data.iter().enumerate() {
-        let pos = if use_soa {
-            frame.positions.as_f64_row(i)
-        } else {
-            [atom.x, atom.y, atom.z]
-        };
+        let pos = frame.xyz_at(i);
         if pos.iter().any(|c| !c.is_finite()) {
             return Err(DescError::InvalidGeometry(format!(
                 "non-finite Cartesian coordinate on CON atom {i}"
@@ -155,6 +149,7 @@ mod tests {
     use crate::pair::{MorsePairConfig, MorsePairDescriptor};
     use crate::schema::{Aggregation, Normalization};
     use crate::soap::{SoapConfig, SoapDescriptor};
+    use readcon_core::storage_dtype::FloatArray2;
 
     #[test]
     fn periodic_con_frame_converts_with_fixed_flags_and_evaluates_soap() {
@@ -227,6 +222,35 @@ mod tests {
         let owned_np = system_from_con_frame(&frame_non_periodic).unwrap();
         assert_eq!(owned_np.cell, CellSpec::Free);
         assert_eq!(owned_np.atomic_numbers, [18]);
+    }
+
+    #[test]
+    fn coordinates_that_do_not_match_the_atom_records_are_refused() {
+        let mut builder = ConFrame::builder([10.0, 10.0, 10.0], [90.0, 90.0, 90.0]);
+        builder
+            .add_atom("C", 1.0, 1.0, 1.0, [false, false, false], 0, 12.011)
+            .add_atom("O", 2.1, 1.0, 1.0, [false, false, false], 1, 15.999);
+        let frame = builder.build().unwrap();
+        assert!(system_from_con_frame(&frame).is_ok());
+
+        let mut extra_record = frame.clone();
+        extra_record.atom_data.push(frame.atom_data[0].clone());
+        let mut no_coordinates = frame.clone();
+        no_coordinates.positions = FloatArray2::zeros_f64(0, 3);
+        let mut two_columns = frame;
+        two_columns.positions = FloatArray2::zeros_f64(2, 2);
+        for (frame, shape) in [
+            (extra_record, "(2, 3)"),
+            (no_coordinates, "(0, 3)"),
+            (two_columns, "(2, 2)"),
+        ] {
+            match system_from_con_frame(&frame) {
+                Err(DescError::InvalidGeometry(message)) => {
+                    assert!(message.contains(shape), "{message}");
+                }
+                other => panic!("expected a refused shape {shape}, got {other:?}"),
+            }
+        }
     }
 
     #[test]
