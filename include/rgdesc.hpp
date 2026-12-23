@@ -5,7 +5,7 @@
  * Wraps the stable C ABI (`rgdesc.h`) with move-only RAII handles (`Plan`, `PullbackMetric`,
  * `SparseEnvironments`, `DlpackTensor`), `std::span`-based zero-copy system views
  * (`SystemView`), typed exceptions (`Error`), and optional `Eigen::Map`
- * helpers when `<Eigen/Core>` (`EIGEN_CORE_H`) is included prior to this header.
+ * helpers when `<Eigen/Core>` is included prior to this header.
  */
 #ifndef RGDESC_HPP
 #define RGDESC_HPP
@@ -22,6 +22,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -1038,18 +1039,18 @@ class PullbackMetric {
   return active_atoms(per_atom, {}, n_atoms, d_atom, k_sigma);
 }
 
-#ifdef EIGEN_CORE_H
+#ifdef EIGEN_WORLD_VERSION
 using RowMajorMatrixXd =
     Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
 
-/** Zero-copy `Eigen::Map` view over a descriptor vector. */
+/** Zero-copy `Eigen::Map` view over a descriptor vector, valid as long as `v`. */
 [[nodiscard]] inline Eigen::Map<const Eigen::VectorXd> as_eigen_vector(
     const std::vector<double> &v) noexcept {
   return Eigen::Map<const Eigen::VectorXd>(
       v.data(), static_cast<Eigen::Index>(v.size()));
 }
 
-/** Zero-copy row-major `Eigen::Map` view over an `EvalResult` Jacobian `[dim, n_dof]`. */
+/** Zero-copy row-major `Eigen::Map` view over an `EvalResult` Jacobian `[dim, n_dof]`, valid as long as `res`. */
 [[nodiscard]] inline Eigen::Map<const RowMajorMatrixXd> as_eigen_jacobian(
     const EvalResult &res) noexcept {
   return Eigen::Map<const RowMajorMatrixXd>(
@@ -1058,31 +1059,50 @@ using RowMajorMatrixXd =
       static_cast<Eigen::Index>(res.n_dof));
 }
 
-/** Zero-copy `Eigen::Map` view over a `PullbackResult` Cartesian step. */
+/** Zero-copy `Eigen::Map` view over a `PullbackResult` Cartesian step, valid as long as `res`. */
 [[nodiscard]] inline Eigen::Map<const Eigen::VectorXd> as_eigen_step(
     const PullbackResult &res) noexcept {
   return Eigen::Map<const Eigen::VectorXd>(
       res.step.data(), static_cast<Eigen::Index>(res.step.size()));
 }
 
-/** Construct a free-space `SystemView` directly from an `N x 3` row-major Eigen matrix. */
-[[nodiscard]] inline SystemView system_from_eigen(
-    const Eigen::Ref<const RowMajorMatrixXd> &positions_nx3,
+/** A matrix of doubles that keeps every row together in memory. */
+template <typename Derived>
+concept EigenRowsInMemory =
+    std::is_same_v<typename Derived::Scalar, double> && static_cast<bool>(Derived::IsRowMajor) &&
+    (static_cast<unsigned int>(Derived::Flags) & Eigen::DirectAccessBit) != 0u;
+
+/**
+ * View the rows of an `N x 3` row-major matrix as atoms in free space.
+ *
+ * Nothing is copied, so the matrix has to outlive the view. The transpose of a `3 x N`
+ * column-major matrix has the same order in memory and is accepted. A column-major `N x 3`
+ * matrix and an expression such as `2.0 * positions` have no rows to point to and do not
+ * compile: assign them to a `RowMajorMatrixXd` and view that one. Rows with a gap between
+ * them, such as three columns of a wider matrix, throw `RGDESC_ERR_INVALID_GEOMETRY`.
+ */
+template <EigenRowsInMemory Derived>
+[[nodiscard]] SystemView system_from_eigen(
+    const Eigen::MatrixBase<Derived> &positions_nx3,
     std::span<const uint32_t> atomic_numbers = {},
     std::span<const uint8_t> moving_mask = {}) {
-  if (positions_nx3.cols() != 3) {
+  const Derived &rows = positions_nx3.derived();
+  if (rows.cols() != 3) {
     throw Error(
         RGDESC_ERR_INVALID_GEOMETRY,
         "system_from_eigen: expected an N x 3 row-major matrix");
   }
+  if (rows.innerStride() != 1 || (rows.rows() > 1 && rows.outerStride() != 3)) {
+    throw Error(
+        RGDESC_ERR_INVALID_GEOMETRY,
+        "system_from_eigen: the rows have gaps between them; copy them to a RowMajorMatrixXd");
+  }
   return SystemView::free(
-      std::span<const double>(
-          positions_nx3.data(),
-          static_cast<size_t>(positions_nx3.size())),
+      std::span<const double>(rows.data(), static_cast<size_t>(rows.size())),
       atomic_numbers,
       moving_mask);
 }
-#endif  // EIGEN_CORE_H
+#endif  // EIGEN_WORLD_VERSION
 
 }  // namespace rgdesc
 

@@ -21,7 +21,7 @@ jobs:
           toolchain: ${{ matrix.rust }}
           components: clippy, rustfmt
       - name: Install system packages
-        run: sudo apt-get update && sudo apt-get install -y capnproto
+        run: sudo apt-get update && sudo apt-get install -y capnproto libeigen3-dev
       - name: Format
         if: matrix.rust == 'stable'
         run: |
@@ -44,6 +44,9 @@ jobs:
           /tmp/c_abi_test
           c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude tests/cpp_api_test.cpp -Ltarget/release -lrgdesc -Wl,-rpath,$PWD/target/release -lm -ldl -lpthread -o /tmp/cpp_api_test
           /tmp/cpp_api_test
+          eigen=$(pkg-config --cflags eigen3 | sed 's/-I/-isystem /')
+          c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined $eigen -Iinclude tests/eigen_test.cpp -Ltarget/release -lrgdesc -Wl,-rpath,$PWD/target/release -lm -ldl -lpthread -o /tmp/eigen_test
+          /tmp/eigen_test
       - name: Run the C and C++ programs of the documentation
         if: matrix.rust == 'stable'
         run: |

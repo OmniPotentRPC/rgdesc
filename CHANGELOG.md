@@ -16,6 +16,8 @@ All notable changes to `rgdesc` are documented in this file.
 
 ### Fixed
 
+- C++: `system_from_eigen` could give wrong coordinates without an error. For a column-major matrix or an expression such as `2.0 * positions` the view pointed into a copy that is gone after the statement, so a later evaluation read freed memory; both no longer compile. For three columns of a wider matrix the view also read the columns between them; this now throws `RGDESC_ERR_INVALID_GEOMETRY`. An `N x 3` row-major matrix, consecutive rows of one and the transpose of a `3 x N` column-major matrix are viewed as before.
+- C++: the Eigen helpers of `rgdesc.hpp` are present with Eigen 5, whose include guard has another name than that of Eigen 3.4.
 - The Fortran example of the tutorial for C, C++ and Fortran used types and methods that the modules do not have. It now compiles and shows a molecule, a crystal with a frozen atom, and sparse derivatives. The `fpm` dependency on the page is the directory `fortran/` of a checkout; the `git` form it had before fails, because `fpm` looks for its manifest at the root of the repository.
 
 ## [0.4.1] - 2026-12-23

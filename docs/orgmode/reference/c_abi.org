@@ -271,9 +271,15 @@ Namespace ~rgdesc~ provides:
 - ~rgdesc::SystemView~ (~free~, ~orthorhombic~, ~triclinic~ constructors using
   ~std::span~).
 - Free functions ~rgdesc::pullback(...)~ and ~rgdesc::active_atoms(...)~.
-- Optional Eigen helpers (enabled automatically when ~<Eigen/Core>~ is included
-  before ~rgdesc.hpp~): ~as_eigen_vector~, ~as_eigen_jacobian~,
-  ~as_eigen_step~, and ~system_from_eigen~.
+- Optional Eigen helpers, present when ~<Eigen/Core>~ is included before
+  ~rgdesc.hpp~. They copy nothing, so the argument has to outlive the result.
+  - ~as_eigen_vector(values)~, ~as_eigen_jacobian(result)~ and
+    ~as_eigen_step(result)~ map results of the library.
+  - ~system_from_eigen(positions, atomic_numbers, moving_mask)~ views an ~N x 3~
+    row-major matrix, or the transpose of a ~3 x N~ column-major one, as atoms in
+    free space. A column-major ~N x 3~ matrix or an expression does not compile:
+    assign it to a ~rgdesc::RowMajorMatrixXd~ first. Three columns of a wider
+    matrix are refused with ~RGDESC_ERR_INVALID_GEOMETRY~.
 
 * Fortran 2008 modules (~fortran/src/{rgdesc_ffi,rgdesc}.f90~)
 

@@ -167,4 +167,14 @@ if not meson.is_subproject()
         dependencies: [rgdesc_dep],
     )
     test('cpp_api_test', cpp_api_test)
+
+    eigen_dep = dependency('eigen3', required: false, include_type: 'system')
+    if eigen_dep.found()
+        eigen_test = executable(
+            'eigen_test',
+            files('tests/eigen_test.cpp'),
+            dependencies: [rgdesc_dep, eigen_dep],
+        )
+        test('eigen_test', eigen_test)
+    endif
 endif
