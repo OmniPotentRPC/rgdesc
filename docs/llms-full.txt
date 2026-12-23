@@ -29,6 +29,12 @@
 6. **Steinhardt Order (`SteinhardtDescriptor`, `supports_second_order() == true`)**: Smooth differentiable local `q_l` and 2-hop Lechner-Dellago `qbar_l` (`norm_eps` defaults to `unit_roundoff()`) with exact matrix-free 2nd-order analytic derivatives (`directional_second_derivative`, `weighted_hessian_vec`) via solid-harmonic dual 1-jets and smooth cutoff second derivatives, plus Errington-Debenedetti tetrahedral `tetrahedral_order_parameter`.
 7. **External (`ExternalProvider`, `supports_second_order() == false`)**: Callback adapter for MLIP/FFI/Python descriptors.
 
+## Spherical Expansion (`rgdesc_core::expansion`)
+`c_{nlm} = sum_j w_j R_nl(r_j) Y_lm(r_j / |r_j|)` over the neighbours of an atom, the sum that SOAP and ACE are built on, for callers with their own neighbour list, periodic images, weights or radial functions.
+- `NeighborExpansion::new(radial)`: `block_len`, `add(displacement, distance, weight, coefficients)`, `add_with_gradient(.., gradient)`, `add_with_jet(displacement, distance, weight, direction, ExpansionJet { coefficients, coefficients_along, gradient, gradient_along })`. Each returns `false`, and writes nothing, outside the cutoff. Entry `n * n_lm(l_max) + lm_index(l, m)` of a block is `c_{nlm}`; every species has its own block.
+- `RadialFunctions` (trait): `max_radial`, `max_angular`, `eval`, `eval_with_curvature`. `SmoothedBasis { basis: &RadialBasis, smoothing: CutoffSmoothing }` implements it.
+- The atom itself is not a neighbour: `RadialBasis::eval_center_contribution`.
+
 ## Exact Isometric-Graph Levi-Civita Riemannian Pullback Geometry (`rgdesc_core::geometry`)
 Let `H = im(Z) subset R^{3N}` be the constrained horizontal subspace (`Z^T Z = I_k`, built by two-pass MGS2 + `mgs2_reorthogonalize`), `Phi: R^{3N} -> R^D`, positive weights `W = diag(w_1, ..., w_D)`, and `lambda > 0` (selected parameter-free via closed-form OAS `oas_shrinkage` when `damping == 0.0`).
 The augmented graph map `Phi_tilde(x) = (W^{1/2} Phi(x), sqrt(lambda) x)` into flat `R^{D + 3N}` with Jacobian `J_tilde_Z = (W^{1/2} J_Z, sqrt(lambda) Z)` (`J_Z = J(x) Z`) is an exact isometric immersion of `(H, G_lambda)` whose induced metric is identically `G_lambda = J_tilde_Z^T J_tilde_Z = J_Z^T W J_Z + lambda I_k > 0`.

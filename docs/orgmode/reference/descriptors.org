@@ -107,6 +107,76 @@ derivatives):
   \((\nabla_{\mathbf{r}}^2 Y_{lm}) \dot{\mathbf{r}}\) to machine precision
   (\(< 10^{-15}\)) everywhere including exact polar axes.
 
+** Spherical expansion around an atom (~NeighborExpansion~)
+
+SOAP and ACE expand the neighbours \(j\) of an atom in radial functions and real
+spherical harmonics,
+
+\[
+c_{nlm} = \sum_j w_j\, R_{nl}(r_j)\, Y_{lm}(\hat{\mathbf{r}}_j),
+\]
+
+with \(w_j = 1\) and the cutoff inside \(R_{nl}\). ~rgdesc_core::expansion~ gives
+this sum to callers that have their own neighbour list, periodic images, weights
+or radial functions, or that need the coefficients and not the invariants made of
+them:
+
+- ~NeighborExpansion::new(radial)~ holds the work arrays, so one value serves all
+  atoms. ~block_len()~ is the number of coefficients of one species, and
+  \(c_{nlm}\) is entry ~n * n_lm(l_max) + lm_index(l, m)~. The caller keeps one
+  block for each species.
+- ~add(displacement, distance, weight, coefficients)~ adds one neighbour.
+  ~add_with_gradient(displacement, distance, weight, coefficients, gradient)~ also
+  writes the derivative of its contribution with respect to the displacement,
+  three numbers for each coefficient.
+  ~add_with_jet(displacement, distance, weight, direction, ExpansionJet { .. })~
+  also gives the derivatives of both along ~direction~, which a product with the
+  Hessian needs.
+- All three return ~false~ for a neighbour outside the cutoff and then write
+  nothing.
+- The trait ~RadialFunctions~ stands for the radial functions with their first and
+  second derivatives. ~SmoothedBasis { basis, smoothing }~, a ~RadialBasis~ times a
+  ~CutoffSmoothing~, is the one that SOAP and ACE use.
+
+The atom itself is not one of its neighbours. ~RadialBasis::eval_center_contribution~
+gives its radial part for \(l = 0\), which SOAP multiplies by
+~center_atom_weight~ and \(Y_{00} = 1 / \sqrt{4 \pi}\).
+
+#+begin_src rust
+use rgdesc_core::{
+    CutoffSmoothing, DescError, NeighborExpansion, RadialBasis, RadialBasisKind, SmoothedBasis,
+    lm_index, n_lm,
+};
+
+fn main() -> Result<(), DescError> {
+    let (n_max, l_max) = (4, 3);
+    let basis = RadialBasis::new(RadialBasisKind::Gto, n_max, l_max, 5.0, 0.3)?;
+    let mut expansion = NeighborExpansion::new(SmoothedBasis {
+        basis: &basis,
+        smoothing: CutoffSmoothing::ShiftedCosine { width: 0.5 },
+    });
+
+    // The neighbours of one atom: the vector from the atom to each of them, and a weight.
+    let neighbours = [
+        ([0.96, 0.0, 0.0], 1.0),
+        ([-0.24, 0.93, 0.0], 1.0),
+        ([1.2, 1.1, 2.4], 0.5),
+    ];
+
+    let mut coefficients = vec![0.0; expansion.block_len()];
+    let mut gradient = vec![[0.0; 3]; expansion.block_len()];
+    let at = n_lm(l_max) + lm_index(2, -1); // n = 1, l = 2, m = -1
+    for (r, weight) in neighbours {
+        let distance = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
+        if expansion.add_with_gradient(r, distance, weight, &mut coefficients, &mut gradient) {
+            println!("derivative for the neighbour at {r:?}: {:?}", gradient[at]);
+        }
+    }
+    println!("coefficient: {}", coefficients[at]);
+    Ok(())
+}
+#+end_src
+
 ** ~DescriptorSchema~ and ~DescriptorDigest~
 
 Every descriptor owns a ~DescriptorSchema~ (~family~, ~version~, ~dim~,
