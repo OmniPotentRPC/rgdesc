@@ -17,9 +17,17 @@ rgdesc_fortran_dep = declare_dependency(
   dependencies: [rgdesc_c_dep],
 )
 
-foreach name : ['test_rgdesc', 'test_systems']
+tests = {
+  'test_rgdesc': [],
+  'test_systems': [],
+}
+# The layout test reads the C header with a C compiler.
+if add_languages('c', native: false, required: false)
+  tests += {'test_layout': ['test/layout.c']}
+endif
+foreach name, sources : tests
   test(name, executable(name,
-    'test' / name + '.f90',
+    ['test' / name + '.f90'] + sources,
     dependencies: [rgdesc_fortran_dep],
   ))
 endforeach

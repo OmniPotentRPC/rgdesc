@@ -14,6 +14,14 @@ link = ["rgdesc", "m", "dl", "pthread"]
 
 [library]
 source-dir = "src"
+# The layout test includes the C header.
+include-dir = ["../include"]
+
+# fpm links the C file of the directory into every test.
+[[test]]
+name = "test_layout"
+source-dir = "test"
+main = "test_layout.f90"
 
 [[test]]
 name = "test_rgdesc"

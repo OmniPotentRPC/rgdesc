@@ -84,9 +84,10 @@ jobs:
       - name: Build and run the Fortran tests
         run: |
           cargo build --release -p rgdesc-capi
-          for name in test_rgdesc test_systems; do
+          cc -std=c11 -Wall -Wextra -Werror -Iinclude -c fortran/test/layout.c -o /tmp/layout.o
+          for name in test_layout test_rgdesc test_systems; do
             for flags in "-O2" "-g -fcheck=all,no-array-temps -fsanitize=address,undefined"; do
-              gfortran -Wall -Wextra -Werror $flags fortran/src/rgdesc_ffi.f90 fortran/src/rgdesc.f90 "fortran/test/$name.f90" -Ltarget/release -lrgdesc -Wl,-rpath,$PWD/target/release -lm -ldl -lpthread -o "/tmp/$name"
+              gfortran -Wall -Wextra -Werror $flags fortran/src/rgdesc_ffi.f90 fortran/src/rgdesc.f90 "fortran/test/$name.f90" /tmp/layout.o -Ltarget/release -lrgdesc -Wl,-rpath,$PWD/target/release -lm -ldl -lpthread -o "/tmp/$name"
               "/tmp/$name"
             done
           done
