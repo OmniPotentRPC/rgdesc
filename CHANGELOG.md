@@ -12,7 +12,7 @@ All notable changes to `rgdesc` are documented in this file.
 
 ### Changed
 
-- SOAP and ACE compute their coefficients with `NeighborExpansion`. Values, Jacobians, products with the Jacobian and its transpose, values per atom and sparse environments keep every bit, and so does `weighted_hessian_vec` of SOAP. `weighted_hessian_vec` of ACE and `directional_second_derivative` of both can differ in the last bits.
+- SOAP and ACE compute their coefficients with `NeighborExpansion`. Values, Jacobians, products with the Jacobian and its transpose, values per atom and sparse environments keep every bit, and so does `weighted_hessian_vec` of SOAP. `weighted_hessian_vec` of ACE and `directional_second_derivative` of both round differently, by at most 3e-13 of the largest entry. The exception is a spectrum of unit length whose atoms have neighbours only at the very edge of the cutoff: at 3.995 of a cutoff of 4.0 the terms of the second derivative cancel, and the numbers differ by up to 4e-9. The two orders of the directions already disagreed by 7e-9 there in 0.4.1.
 
 ### Fixed
 
