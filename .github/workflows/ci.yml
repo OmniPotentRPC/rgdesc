@@ -44,6 +44,13 @@ jobs:
           /tmp/c_abi_test
           c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude tests/cpp_api_test.cpp -Ltarget/release -lrgdesc -Wl,-rpath,$PWD/target/release -lm -ldl -lpthread -o /tmp/cpp_api_test
           /tmp/cpp_api_test
+      - name: Run the C and C++ programs of the documentation
+        if: matrix.rust == 'stable'
+        run: |
+          flags="-Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude"
+          link="-Ltarget/release -lrgdesc -Wl,-rpath,$PWD/target/release -lm -ldl -lpthread"
+          python3 tests/documentation_programs.py c cc -std=c11 $flags {source} $link -o {program}
+          python3 tests/documentation_programs.py cpp c++ -std=c++20 $flags {source} $link -o {program}
 
   # The build of libmetatensor starts its own cargo. With CARGO_TARGET_DIR set, both wait for the
   # lock of the same directory, so this job leaves the variable unset.
@@ -75,9 +82,17 @@ jobs:
         run: |
           cargo build --release -p rgdesc-capi
           for name in test_rgdesc test_systems; do
-            gfortran -Wall -Wextra -Werror fortran/src/rgdesc_ffi.f90 fortran/src/rgdesc.f90 "fortran/test/$name.f90" -Ltarget/release -lrgdesc -Wl,-rpath,$PWD/target/release -lm -ldl -lpthread -o "/tmp/$name"
-            "/tmp/$name"
+            for flags in "-O2" "-g -fcheck=all,no-array-temps -fsanitize=address,undefined"; do
+              gfortran -Wall -Wextra -Werror $flags fortran/src/rgdesc_ffi.f90 fortran/src/rgdesc.f90 "fortran/test/$name.f90" -Ltarget/release -lrgdesc -Wl,-rpath,$PWD/target/release -lm -ldl -lpthread -o "/tmp/$name"
+              "/tmp/$name"
+            done
           done
+      # Without the leak check: Fortran keeps the arrays of a main program to its end.
+      - name: Run the Fortran programs of the documentation
+        run: |
+          modules="fortran/src/rgdesc_ffi.f90 fortran/src/rgdesc.f90"
+          link="-Ltarget/release -lrgdesc -Wl,-rpath,$PWD/target/release -lm -ldl -lpthread"
+          python3 tests/documentation_programs.py fortran gfortran -O2 -Wall -Wextra -Werror -fcheck=all -J {directory} $modules {source} $link -o {program}
 
   python:
     runs-on: ubuntu-latest
