@@ -1,0 +1,30 @@
+# Cocogitto settings: commit types and the version step each one asks for.
+# CHANGELOG.md is written by hand (Keep a Changelog), so no changelog is
+# generated and no hook edits the version copies.
+
+from_latest_tag = true
+ignore_merge_commits = true
+ignore_fixup_commits = true
+disable_changelog = true
+disable_bump_commit = false
+branch_whitelist = ["main"]
+tag_prefix = "v"
+
+pre_bump_hooks = []
+post_bump_hooks = []
+
+[git_hooks]
+
+[commit_types]
+feat = { changelog_title = "Added", bump_minor = true }
+fix = { changelog_title = "Fixed", bump_patch = true }
+security = { changelog_title = "Security", bump_patch = true }
+perf = { changelog_title = "Changed", bump_patch = true }
+refactor = { changelog_title = "Changed" }
+docs = { changelog_title = "Documentation" }
+test = { changelog_title = "Tests" }
+build = { changelog_title = "Build" }
+ci = { changelog_title = "Continuous integration" }
+style = { changelog_title = "Style", omit_from_changelog = true }
+chore = { changelog_title = "Maintenance", omit_from_changelog = true }
+revert = { changelog_title = "Reverted", bump_patch = true }
