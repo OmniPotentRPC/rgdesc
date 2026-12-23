@@ -64,6 +64,9 @@ Pass the three row lattice vectors in Angstrom. Both ~mic_displacement~ (via
 ~minimage::PartialCell::from_ase~) and ~build_neighbor_list~ (via
 ~linkcell::Cell::from_vectors~) handle skewed angles and short cells where
 multiple periodic images of the same neighbour fall inside \(r_c\).
+A lattice vector may have either sign and the cell either handedness:
+~NeighborPair::shift~ counts the vectors you pass, so
+~vec == r_j + shift[0] * a + shift[1] * b + shift[2] * c - r_i~.
 
 #+begin_src rust
 use rgdesc_core::{build_neighbor_list, mic_displacement, CellSpec, SystemView};
@@ -95,7 +98,7 @@ println!("mic={dv:?}, total directed pairs={}", nl.pairs.len());
 When one or two axes are non-periodic (~periodic[ax] == false~),
 ~build_neighbor_list~ constructs a temporary padded cell whose open-axis vector
 is orthogonal to the periodic subspace (cross product of the two periodic lattice
-vectors for 2D slabs) with length \(\mathrm{span}_{\mathrm{ax}} + 3 r_c + 10.0\),
+vectors for 2D slabs) with length \(\mathrm{span}_{\mathrm{ax}} + 4 r_c\),
 delegates the multi-image stencil scan to ~linkcell::pairs_within~, and drops any
 pair carrying a non-zero integer shift along an open axis. This avoids \(O(N^2)\)
 scans while guaranteeing zero spurious wraps across vacuum gaps.

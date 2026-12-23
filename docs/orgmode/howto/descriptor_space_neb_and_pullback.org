@@ -36,7 +36,7 @@ G_\lambda = J_Z^T W J_Z + \lambda I_k, \qquad G_\lambda \mathbf{y} = J_Z^T W \De
 \]
 
 Under the hood, both ~regularized_pullback~ and ~PullbackMetric~ use certified
-~rgsafemath~ 0.10.1 numerics:
+~rgsafemath~ 0.11.0 numerics:
 
 - *Parameter-free OAS damping*: passing ~damping == 0.0~ (or
   ~PullbackConfig::oas(trust_radius, length_scale)~) computes closed-form Oracle

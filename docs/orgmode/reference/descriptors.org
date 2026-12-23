@@ -77,9 +77,10 @@ Exposes both ~eval_and_deriv(r, rc)~ and ~eval_deriv_and_second(r, rc)~:
 ~eval_deriv_and_second~ (exact radial values, first derivatives, and second
 derivatives):
 
-- ~Gto~: Lowdin-orthogonalized Gaussian-Type Orbitals (matches ~featomic~)
-  integrated with adaptive Gauss-Legendre quadrature (64 to 512 nodes derived
-  from ~unit_roundoff()~ via the Poisson-summation aliasing bound on
+- ~Gto~: Lowdin-orthogonalized Gaussian-Type Orbitals (those of ~featomic~, see
+  the comparison at the end of this page) integrated with adaptive
+  Gauss-Legendre quadrature (64 to 512 nodes derived from ~unit_roundoff()~ via
+  the Poisson-summation aliasing bound on
   \([0, r_c + \sqrt{-2 \ln u}\,\sigma]\)) using exponentially scaled modified
   spherical Bessel functions \(f_l(x) = e^{-x} i_l(x)\)
   (~scaled_mod_spherical_bessel_and_deriv~,
@@ -383,7 +384,7 @@ using the pre-computed compensated / Ruiz-equilibrated Cholesky factor.
 * Analysis, certified Gram, OAS pullback, and DECAF clustering
 
 All analysis routines in ~rgdesc_core::analysis~ are backed by
-~rgsafemath-core = "0.10.1"~ with zero hardcoded magic tolerances:
+~rgsafemath-core = "0.11"~ with zero hardcoded magic tolerances:
 
 - *~oas_shrinkage(tr_a, tr_a2, k, n_samples) -> f64~*: closed-form Oracle
   Approximating Shrinkage coefficient \(\rho_{\mathrm{OAS}} \in [\varepsilon_{\mathrm{mach}}, 1]\)
@@ -478,8 +479,9 @@ copies. Re-exported at the ~rgdesc_core~ crate root:
   ~cell: CellSpec~, and ~moving_mask: Option<Vec<bool>>~, borrowable as a
   zero-copy ~SystemView~ via ~OwnedSystem::as_view()~.
 - *~system_from_con_frame(frame: &ConFrame) -> Result<OwnedSystem, DescError>~*:
-  reads coordinates (preferring SoA ~frame.positions~ when populated), maps CON
-  element symbols via ~symbol_to_atomic_number~, converts CON header
+  reads coordinates from ~frame.positions~ (one row per ~atom_data~ record, any
+  other shape is ~DescError::InvalidGeometry~), maps CON element symbols via
+  ~symbol_to_atomic_number~, converts CON header
   ~lattice_vectors~ or ~boxl~ + ~angles~ with ~pbc_effective()~ into
   ~CellSpec::Triclinic~ (or ~CellSpec::Free~ for non-periodic / zero-box frames,
   rejecting non-positive lengths or angles outside \((0, 180)\) degrees), and
@@ -490,10 +492,92 @@ copies. Re-exported at the ~rgdesc_core~ crate root:
   converts ~frame~ and evaluates ~desc.compute_with_jacobian(&view)~, returning
   the descriptor vector and dense \([D, 3 N_{\mathrm{mov}}]\) Jacobian.
 
-* Optional ~featomic~ parity and ~metatensor~ export (~rgdesc-metatensor~)
+* Optional ~featomic~ comparison and ~metatensor~ export (~rgdesc-metatensor~)
 
-~rgdesc-metatensor~ has zero default features so CMake / ~libmetatensor~ are
-never built unless opted in:
-- ~--features metatensor-export~: ~to_tensor_map(values, n_samples, n_properties, system_id)~.
-- ~--features featomic-oracle~: differential parity verification against ~featomic~.
-- Always available: ~cosine_similarity(a, b)~ and ~verify_soap_self_consistency(cfg, sys)~.
+~rgdesc-metatensor~ has zero default features, so CMake and ~libmetatensor~ are
+never built unless opted in. ~cosine_similarity(a, b)~ and
+~verify_soap_self_consistency(cfg, sys)~ are always available.
+
+Both features build ~libmetatensor~, and that build starts a second ~cargo~.
+Leave the environment variable ~CARGO_TARGET_DIR~ unset: with it, the two wait
+for the lock of the same directory and never finish. The option ~--target-dir~
+does the same job and works.
+
+** ~TensorMap~ export (~--features metatensor-export~)
+
+~to_tensor_map(values, n_samples, n_properties, system_id)~ copies a row-major
+matrix into a ~TensorMap~ of ~metatensor~ 0.2.3. The map has one block with the
+samples ~(system, atom)~ and the properties ~feature~. A matrix of another size
+is ~DescError::DimensionMismatch~.
+
+** Comparison with ~featomic~ (~--features featomic-oracle~)
+
+- ~power_spectrum_parity(cfg, systems)~ compares the SOAP power spectrum of
+  every atom with ~featomic~ 0.6.0.
+- ~power_spectrum_gradient_parity(cfg, systems)~ compares its derivatives with
+  respect to the positions of the atoms that ~moving_mask~ leaves free.
+
+Both return an ~OracleParityReport~ with the number of compared atoms, the
+smallest cosine similarity, the largest absolute difference, the largest
+difference relative to the largest number of the same atom, and the labels of
+the entry where it occurs: species, ~l~, ~n1~, ~n2~, and for a derivative the
+moved atom and the axis. The comparison is per atom and without normalization.
+~featomic~ has no counterpart for ~auto_scale~, ~Chebyshev~, ~SphericalBessel~,
+~PolynomialC2~ and a switching width above the cutoff. These settings are
+~DescError::Unsupported~.
+
+The tests of the crate, which run in CI, give these largest relative
+differences:
+
+| ~max_radial~ | ~max_angular~ | ~cutoff~ | ~gaussian_width~ | Systems                                  | Values  | Derivatives |
+|--------------+---------------+----------+------------------+------------------------------------------+---------+-------------|
+| 3            | 2             | 4.0      | 0.3              | molecules, crystals                      | 2.9e-14 | 4.9e-13     |
+| 4            | 3             | 4.0      | 0.3              | methanol, options of ~SoapConfig~        | 3.9e-14 | 6.9e-14     |
+| 4            | 3             | 6.0      | 0.25             | methanol, switching width 6.0            | 4.4e-14 | 3.0e-13     |
+| 5            | 3             | 4.0      | 0.3              | slabs, wires, a cluster in a cell        | 3.7e-14 | 7.2e-13     |
+| 5            | 5             | 5.5      | 0.5              | crystals                                 | 2.3e-13 | 1.3e-11     |
+| 6            | 4             | 4.0      | 0.3              | molecules, crystals, atoms at the cutoff | 1.0e-13 | 7.8e-12     |
+| 7            | 4             | 4.0      | 0.3              | hydrogen cyanide                         | 5.1e-13 | 1.6e-12     |
+| 8            | 6             | 4.0      | 0.3              | molecules                                | 7.0e-12 | 3.6e-11     |
+
+The molecules are hydrogen cyanide, methanol, CHFClBr, a molecule with a distant
+atom, and a single atom. The crystals are an orthorhombic and a triclinic one,
+two with cells smaller than the cutoff, and one with a negative edge.
+
+The harmonics up to ~l = 10~ agree one by one within 1.4e-15, their derivatives
+within 5.3e-15. What remains comes from the radial integrals of ~featomic~.
+Compared with a calculation with 50 digits at 199 distances up to the cutoff,
+their errors reach 4.7e-11 for the settings of the tests, and those of their
+derivatives 7.4e-10. The radial integrals of ~rgdesc~ stay within 3.0e-13 and
+1.5e-12.
+
+*** Constants between the two libraries
+
+The orthonormalized orbitals, the real harmonics, the switching function and
+the term of the centre atom are the same. The rest differs as follows, with the
+lines of ~featomic~ 0.6.0 below ~src/calculators/soap~:
+
+| Constant | ~featomic~ | ~rgdesc~ |
+|----------+------------+----------|
+| Number of radial functions | ~max_radial + 1~ (~radial_integral/gto.rs:57-60~) | ~max_radial~ |
+| Factor of the Gaussian density | \((\pi \sigma^2)^{-3/4}\) (~radial_integral/gto.rs:140-146~) | \((2 \pi \sigma^2)^{-3/2}\) |
+| Factor of the sum over \(m\) | \((-1)^l / \sqrt{2 l + 1}\) (~power_spectrum.rs:342-348~ and ~:615~) | \(1 / \sqrt{2 l + 1}\) |
+| Species \(z_1 \ne z_2\) | \((z_1, z_2)\) for \((z_2, z_1)\) too, times \(\sqrt{2}\) (~power_spectrum.rs:604-612~) | the same, times \(\sqrt{2}\) with ~off_diagonal_sqrt2~ |
+| One species, \(n_1 \ne n_2\) | both \((n_1, n_2)\) and \((n_2, n_1)\) | \((n_1, n_2)\) for both, times \(\sqrt{2}\) with ~off_diagonal_sqrt2~ |
+
+With ~off_diagonal_sqrt2~, an entry of ~rgdesc~ is therefore
+\((-1)^l / (8 (\pi \sigma^2)^{3/2})\) times the entry of ~featomic~, and for one
+species and \(n_1 \ne n_2\) another \(\sqrt{2}\) times that.
+
+*** Derivatives that ~featomic~ 0.6.0 gets wrong
+
+The comparison avoids two cases:
+
+- An atom with a neighbour within 5.7 degrees of the z axis
+  (\(\sin\theta \le 0.1\)). A recurrence of the harmonics has the wrong sign there
+  (~src/math/spherical_harmonics.rs:291-297~), and the derivatives of the
+  harmonics up to ~l = 6~ are off by up to 0.3. Such an atom is compared in a
+  turned copy of the system.
+- Position gradients for selected samples. The pairs of the selected atoms are
+  numbered separately and then looked up in the list of all pairs
+  (~spherical_expansion.rs:188~ and ~:499~). The comparison computes all atoms.

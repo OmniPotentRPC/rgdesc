@@ -4,6 +4,12 @@
 //! or `libmetatensor` build cost unless explicitly opting into `featomic-oracle` or
 //! `metatensor-export`.
 
+#[cfg(feature = "featomic-oracle")]
+mod oracle;
+
+#[cfg(feature = "featomic-oracle")]
+pub use oracle::{power_spectrum_gradient_parity, power_spectrum_parity};
+
 use rgdesc_core::{DescError, Descriptor, SoapConfig, SoapDescriptor, SystemView};
 use thiserror::Error;
 
@@ -15,13 +21,51 @@ pub enum MetatensorError {
     Backend(String),
 }
 
-/// Parity report comparing `rgdesc` against an external oracle (such as `featomic`).
-#[derive(Debug, Clone)]
+/// Differences between `rgdesc` and a reference implementation (such as `featomic`).
+///
+/// Every centre atom of the compared systems contributes one row: its feature vector, or all
+/// derivatives of that vector. All numbers are in the order and the normalization of `rgdesc`.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct OracleParityReport {
+    /// Features per centre atom in `rgdesc`.
     pub rgdesc_dim: usize,
+    /// Properties in all blocks of the reference. `featomic` has a block for each centre species
+    /// and stores `(n1, n2)` and `(n2, n1)`, so this number is larger than `rgdesc_dim`.
     pub oracle_dim: usize,
+    /// Number of compared rows.
+    pub centers: usize,
+    /// Smallest cosine similarity of two rows. A row that is zero in both is left out.
     pub cosine_similarity: f64,
+    /// Largest absolute difference.
     pub max_abs_diff: f64,
+    /// Largest difference relative to the largest reference value in the same row. It is infinite
+    /// when the reference row is zero and the `rgdesc` row is not.
+    pub max_rel_diff: f64,
+    /// The entry that has `max_rel_diff`. `None` when both are equal.
+    pub worst: Option<OracleEntry>,
+}
+
+/// Labels of an entry of the power spectrum or of its derivatives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OracleEntry {
+    /// Index of the system in the compared set.
+    pub system: usize,
+    /// Index of the centre atom.
+    pub center: usize,
+    /// Species of the centre atom.
+    pub center_species: u32,
+    /// Species of the two neighbour densities.
+    pub neighbor_species: [u32; 2],
+    /// Angular channel.
+    pub l: usize,
+    /// Radial function of the first neighbour density.
+    pub n1: usize,
+    /// Radial function of the second neighbour density.
+    pub n2: usize,
+    /// Moved atom and Cartesian axis of a derivative. `None` for a value.
+    pub derivative: Option<(usize, usize)>,
 }
 
 /// Compute cosine similarity between two descriptor vectors of equal length.
@@ -59,7 +103,16 @@ pub fn verify_soap_self_consistency(
     Ok(vals)
 }
 
-/// Export an `rgdesc` per-atom or system descriptor matrix into a `metatensor::TensorMap`.
+/// Export a row-major `n_samples x n_properties` descriptor matrix as a `metatensor::TensorMap`.
+///
+/// The map holds one block under the key `_ = 0`. Its samples are `(system, atom)`, with
+/// `system_id` and the row number, its properties are `feature = 0..n_properties`, and it has no
+/// components.
+///
+/// # Errors
+///
+/// `DescError::DimensionMismatch` when `values` does not hold `n_samples * n_properties` entries.
+/// `MetatensorError::Backend` when a count does not fit into the 32-bit labels of metatensor.
 #[cfg(feature = "metatensor-export")]
 pub fn to_tensor_map(
     values: &[f64],
@@ -68,28 +121,36 @@ pub fn to_tensor_map(
     system_id: i32,
 ) -> Result<metatensor::TensorMap, MetatensorError> {
     use metatensor::{Labels, TensorBlock, TensorMap};
-    use ndarray::Array2;
 
-    if values.len() != n_samples * n_properties {
+    // A product that saturates is never the length of a slice.
+    let expected = n_samples.saturating_mul(n_properties);
+    if values.len() != expected {
         return Err(MetatensorError::Core(DescError::DimensionMismatch {
-            expected: n_samples * n_properties,
+            expected,
             got: values.len(),
         }));
     }
-    let arr = Array2::from_shape_vec((n_samples, n_properties), values.to_vec())
+    let samples: Vec<[i32; 2]> = label_range(n_samples)?.map(|i| [system_id, i]).collect();
+    let properties: Vec<[i32; 1]> = label_range(n_properties)?.map(|p| [p]).collect();
+    let array = ndarray::ArrayD::from_shape_vec(vec![n_samples, n_properties], values.to_vec())
         .map_err(|e| MetatensorError::Backend(e.to_string()))?;
+    let block = TensorBlock::new(
+        array,
+        &Labels::new(["system", "atom"], &samples),
+        &[],
+        &Labels::new(["feature"], &properties),
+    )
+    .map_err(|e| MetatensorError::Backend(e.to_string()))?;
+    TensorMap::new(Labels::single(), vec![block])
+        .map_err(|e| MetatensorError::Backend(e.to_string()))
+}
 
-    let sample_rows: Vec<[i32; 2]> = (0..n_samples as i32).map(|i| [system_id, i]).collect();
-    let samples = Labels::new(["system", "atom"], &sample_rows)
-        .map_err(|e| MetatensorError::Backend(e.to_string()))?;
-    let prop_rows: Vec<[i32; 1]> = (0..n_properties as i32).map(|p| [p]).collect();
-    let properties = Labels::new(["feature"], &prop_rows)
-        .map_err(|e| MetatensorError::Backend(e.to_string()))?;
-    let block = TensorBlock::new(arr.into_dyn(), &samples, &[], &properties)
-        .map_err(|e| MetatensorError::Backend(e.to_string()))?;
-    let keys =
-        Labels::new(["_"], &[[0i32]]).map_err(|e| MetatensorError::Backend(e.to_string()))?;
-    TensorMap::new(keys, vec![block]).map_err(|e| MetatensorError::Backend(e.to_string()))
+/// `0..count` as label values.
+#[cfg(feature = "metatensor-export")]
+fn label_range(count: usize) -> Result<std::ops::Range<i32>, MetatensorError> {
+    i32::try_from(count)
+        .map(|end| 0..end)
+        .map_err(|_| MetatensorError::Backend(format!("{count} labels do not fit into 32 bits")))
 }
 
 #[cfg(test)]
