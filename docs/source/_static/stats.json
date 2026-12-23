@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_utc": "2026-12-18T10:42:22Z",
+  "updated_utc": "2026-12-21T14:39:58Z",
   "project": {
     "name": "rgdesc",
     "slug": "rgdesc",
@@ -10,46 +10,59 @@
   "crates": {
     "rgdesc-core": {
       "name": "rgdesc-core",
-      "latest_version": "0.2.0",
-      "downloads": 495,
-      "recent_downloads": 495,
-      "versions": 4,
+      "latest_version": "0.3.0",
+      "downloads": 1135,
+      "recent_downloads": 1135,
+      "versions": 5,
       "url": "https://crates.io/crates/rgdesc-core",
       "status": "ok",
-      "fetched_at": "2026-12-18T10:42:22Z"
+      "fetched_at": "2026-12-21T14:39:58Z"
     },
     "rgdesc-conf": {
       "name": "rgdesc-conf",
-      "latest_version": "0.2.0",
-      "downloads": 118,
-      "recent_downloads": 118,
-      "versions": 4,
+      "latest_version": "0.3.0",
+      "downloads": 256,
+      "recent_downloads": 256,
+      "versions": 5,
       "url": "https://crates.io/crates/rgdesc-conf",
       "status": "ok",
-      "fetched_at": "2026-12-18T10:42:22Z"
+      "fetched_at": "2026-12-21T14:39:58Z"
     },
     "rgdesc-capi": {
       "name": "rgdesc-capi",
-      "latest_version": "0.2.0",
-      "downloads": 8,
-      "recent_downloads": 8,
-      "versions": 4,
+      "latest_version": "0.3.0",
+      "downloads": 13,
+      "recent_downloads": 13,
+      "versions": 5,
       "url": "https://crates.io/crates/rgdesc-capi",
       "status": "ok",
-      "fetched_at": "2026-12-18T10:42:22Z"
+      "fetched_at": "2026-12-21T14:39:58Z"
     },
     "rgdesc-metatensor": {
       "name": "rgdesc-metatensor",
-      "latest_version": "0.2.0",
-      "downloads": 8,
-      "recent_downloads": 8,
-      "versions": 4,
+      "latest_version": "0.3.0",
+      "downloads": 12,
+      "recent_downloads": 12,
+      "versions": 5,
       "url": "https://crates.io/crates/rgdesc-metatensor",
       "status": "ok",
-      "fetched_at": "2026-12-18T10:42:22Z"
+      "fetched_at": "2026-12-21T14:39:58Z"
     }
   },
-  "pypi": {},
+  "pypi": {
+    "rgdesc": {
+      "name": "rgdesc",
+      "url": "https://pypi.org/project/rgdesc/",
+      "latest_version": "0.3.0",
+      "releases": 2,
+      "downloads": 220,
+      "last_month": 0,
+      "last_week": 0,
+      "last_day": 0,
+      "status": "ok",
+      "fetched_at": "2026-12-21T14:39:58Z"
+    }
+  },
   "conda_forge": {},
   "npm": {},
   "cran": {},
@@ -60,12 +73,12 @@
     "forks": 0,
     "watchers": 0,
     "open_issues": 0,
-    "release_count": 3,
-    "latest_tag": "v0.2.0",
-    "release_downloads": 12,
+    "release_count": 4,
+    "latest_tag": "v0.3.0",
+    "release_downloads": 17,
     "contributors": 1,
     "status": "ok",
-    "fetched_at": "2026-12-18T10:42:22Z"
+    "fetched_at": "2026-12-21T14:39:58Z"
   },
   "scholarly": {
     "works": [],
@@ -74,7 +87,7 @@
     "zenodo_downloads": 0,
     "zenodo_views": 0,
     "status": "ok",
-    "fetched_at": "2026-12-18T10:42:22Z"
+    "fetched_at": "2026-12-21T14:39:58Z"
   },
   "antics": {
     "mode": "share",
@@ -83,21 +96,74 @@
     "domain": "rgdesc.rgoswami.me",
     "dashboard_url": "https://antics.turtletech.us/share/45d23c2f-d01c-45cd-afd2-e397b0c63351",
     "title": "rgdesc",
-    "visitor_days": 0,
-    "pageviews": 0,
-    "top_pages": [],
-    "top_sources": [],
-    "top_countries": [],
+    "visitor_days": 29,
+    "pageviews": 53,
+    "top_pages": [
+      {
+        "label": "Crawler",
+        "visitors": 19,
+        "pageviews": 41
+      },
+      {
+        "label": "/",
+        "visitors": 6,
+        "pageviews": 12
+      }
+    ],
+    "top_sources": [
+      {
+        "label": "Direct",
+        "visitors": 28,
+        "pageviews": 53
+      },
+      {
+        "label": "bing.com",
+        "visitors": 1,
+        "pageviews": 2
+      },
+      {
+        "label": "www.aocr.org",
+        "visitors": 1,
+        "pageviews": 2
+      }
+    ],
+    "top_countries": [
+      {
+        "label": "US",
+        "visitors": 16,
+        "pageviews": 32
+      },
+      {
+        "label": "CN",
+        "visitors": 4,
+        "pageviews": 9
+      },
+      {
+        "label": "HK",
+        "visitors": 2,
+        "pageviews": 4
+      },
+      {
+        "label": "SG",
+        "visitors": 2,
+        "pageviews": 4
+      },
+      {
+        "label": "DE",
+        "visitors": 2,
+        "pageviews": 3
+      }
+    ],
     "status": "ok",
-    "fetched_at": "2026-12-18T10:42:22Z"
+    "fetched_at": "2026-12-21T14:39:58Z"
   },
   "ecosystems": [],
   "totals": {
-    "all_downloads": 641,
-    "crates_downloads": 629,
-    "pypi_downloads": 0,
+    "all_downloads": 1653,
+    "crates_downloads": 1416,
+    "pypi_downloads": 220,
     "conda_forge_downloads": 0,
-    "github_release_downloads": 12,
+    "github_release_downloads": 17,
     "zenodo_downloads": 0,
     "citations": 0
   },
@@ -113,6 +179,18 @@
       "citations": 0,
       "antics_visitor_days": 0,
       "antics_pageviews": 0
+    },
+    {
+      "date": "2026-12-21",
+      "all_downloads": 1653,
+      "crates_downloads": 1416,
+      "pypi_downloads": 220,
+      "conda_forge_downloads": 0,
+      "github_releases": 17,
+      "github_stars": 0,
+      "citations": 0,
+      "antics_visitor_days": 29,
+      "antics_pageviews": 53
     }
   ]
 }
