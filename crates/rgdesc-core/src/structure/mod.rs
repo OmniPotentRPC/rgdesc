@@ -47,6 +47,7 @@ pub enum StructureClass {
 mod tests {
     use super::*;
     use crate::system::{CellSpec, SystemView};
+    use std::f64::consts::SQRT_2;
 
     #[test]
     fn a_position_that_is_not_finite_is_refused() {
@@ -64,6 +65,40 @@ mod tests {
                 assert!(polyhedral_template_matching(&sys, 0.1).is_err());
                 assert!(ring_census(&sys, 1.2).is_err());
             }
+        }
+    }
+
+    /// Displacements of 6 % of the nearest distance: the bonds lose more atoms with one cutoff
+    /// than with a cutoff for every atom, and the closest template keeps nearly all of them.
+    #[test]
+    fn the_closest_template_holds_for_larger_displacements() {
+        for class in [
+            StructureClass::Fcc,
+            StructureClass::Hcp,
+            StructureClass::Bcc,
+        ] {
+            let crystal = testing::Crystal::new(class, [8; 3]);
+            let crystal = crystal.displaced(&mut testing::Random::new(5), 0.06);
+            let sys = crystal.view();
+            let share = |classes: Vec<StructureClass>| {
+                let same = classes.iter().filter(|&&c| c == class).count();
+                same as f64 / classes.len() as f64
+            };
+            // Half way between two shells: the first and the second, for bcc the second and the
+            // third.
+            let shell = match class {
+                StructureClass::Bcc => 2.0 / 3.0_f64.sqrt(),
+                _ => 1.0,
+            };
+            let cutoff = 0.5 * (1.0 + SQRT_2) * shell;
+            let fixed = share(common_neighbor_analysis(&sys, cutoff).unwrap().classes);
+            let adaptive = share(adaptive_common_neighbor_analysis(&sys).unwrap().classes);
+            let matches = polyhedral_template_matching(&sys, f64::INFINITY).unwrap();
+            let template = share(matches.iter().map(|m| m.class).collect());
+            let shares = format!("{class:?}: {fixed} {adaptive} {template}");
+            assert!(fixed + 0.02 < adaptive, "{shares}");
+            assert!(adaptive + 0.05 < template, "{shares}");
+            assert!(template > 0.95, "{shares}");
         }
     }
 }
