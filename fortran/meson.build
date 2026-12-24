@@ -19,6 +19,7 @@ rgdesc_fortran_dep = declare_dependency(
 
 tests = {
   'test_rgdesc': [],
+  'test_structure': [],
   'test_systems': [],
 }
 # The layout test reads the C header with a C compiler.

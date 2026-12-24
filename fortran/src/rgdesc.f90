@@ -5,6 +5,7 @@
 !>
 !> Every method that depends on the atoms takes either a `rgdesc_system`, which can hold a cell
 !> and frozen atoms, or bare positions with optional atomic numbers for atoms in free space.
+!> The analysis of the structure takes a `rgdesc_system`.
 module rgdesc
   use, intrinsic :: iso_c_binding
   use rgdesc_ffi
@@ -12,6 +13,7 @@ module rgdesc
   private
 
   public :: rgdesc_system, rgdesc_plan, rgdesc_pullback_metric, rgdesc_sparse_environments
+  public :: rgdesc_common_neighbors, rgdesc_template_matches
   public :: rgdesc_soap_config_t, rgdesc_ace_config_t, rgdesc_pair_config_t
   public :: rgdesc_pair_angular_chiral_config_t, rgdesc_steinhardt_config_t
   public :: rgdesc_pullback_config_t, rgdesc_version_t
@@ -25,8 +27,12 @@ module rgdesc
   public :: RGDESC_AGG_PER_ATOM, RGDESC_AGG_SYSTEM_MEAN, RGDESC_AGG_SYSTEM_SUM
   public :: RGDESC_AGG_SPECIES_MEAN, RGDESC_AGG_SPECIES_LEFTOVER
   public :: RGDESC_NORM_NONE, RGDESC_NORM_L2_UNIT, RGDESC_NORM_CONTRACTIVE_L2
+  public :: RGDESC_STRUCTURE_FCC, RGDESC_STRUCTURE_HCP, RGDESC_STRUCTURE_BCC
+  public :: RGDESC_STRUCTURE_ICOSAHEDRAL, RGDESC_STRUCTURE_SIMPLE_CUBIC, RGDESC_STRUCTURE_OTHER
   public :: rgdesc_abi_version, rgdesc_error_message
   public :: rgdesc_solve_pullback, rgdesc_find_active_atoms, rgdesc_soap_to_capnp
+  public :: rgdesc_common_neighbor_analysis, rgdesc_adaptive_common_neighbor_analysis
+  public :: rgdesc_polyhedral_template_matching, rgdesc_ring_census
 
   !> Atoms with their species, their cell and the choice of the moving ones. The object owns
   !> copies of all arrays.
@@ -67,6 +73,46 @@ module rgdesc
     !> Derivatives, shape `(d_atom, 3, n_blocks)`.
     real(c_double), allocatable :: blocks(:, :, :)
   end type rgdesc_sparse_environments
+
+  !> Structural class of every atom from the bonds around it, and these bonds.
+  !>
+  !> Atom `i` has the bonds `offsets(i)` to `offsets(i + 1) - 1`, nearest first. Bond `b` goes to
+  !> the image of atom `neighbors(b)` that is displaced by `shifts(k, b)` times lattice vector
+  !> `k`. With one cutoff for all atoms every bond is listed at both of its atoms. With a cutoff
+  !> for every atom the bonds go to its 12 or 14 nearest neighbours, and these can have nearer
+  !> ones and no bond to it.
+  type :: rgdesc_common_neighbors
+    !> Class of each atom, one of the constants `RGDESC_STRUCTURE_*`.
+    integer(c_int32_t), allocatable :: classes(:)
+    !> Distance below which two atoms around each atom are bonded.
+    real(c_double), allocatable :: cutoffs(:)
+    !> First bond of each atom, and the number of all bonds plus 1 at the end.
+    integer, allocatable :: offsets(:)
+    !> Atom at the other end of each bond.
+    integer, allocatable :: neighbors(:)
+    !> Lattice shift of the image at the other end of each bond, shape `(3, n_bonds)`.
+    integer, allocatable :: shifts(:, :)
+    !> Signature of each bond, shape `(3, n_bonds)`: the common neighbours of its two atoms, the
+    !> bonds between these, and the bonds in the longest chain of them. The third number is 0
+    !> when the second one is above 12. Numbers above 255 are given as 255.
+    integer, allocatable :: signatures(:, :)
+  end type rgdesc_common_neighbors
+
+  !> Closest template of every atom.
+  type :: rgdesc_template_matches
+    !> Class of each atom, one of the constants `RGDESC_STRUCTURE_*`.
+    integer(c_int32_t), allocatable :: classes(:)
+    !> Root of the mean squared distance between the atoms and the points of the template, in
+    !> units of the mean distance of the neighbours in it. Infinite for an atom that no template
+    !> fits.
+    real(c_double), allocatable :: rmsd(:)
+    !> Unit quaternions in the order `w, x, y, z` of the rotations from the template to the
+    !> atoms, shape `(4, n_atoms)`.
+    real(c_double), allocatable :: quaternions(:, :)
+    !> Distance of the nearest neighbours in the scaled template. NaN for an atom that no
+    !> template fits.
+    real(c_double), allocatable :: nearest_distances(:)
+  end type rgdesc_template_matches
 
   !> Managed descriptor plan handle with deterministic `final` cleanup.
   type :: rgdesc_plan
@@ -1315,5 +1361,122 @@ contains
     active = mask /= 0_c_int8_t
     if (present(scores)) scores = z(:n_atoms)
   end subroutine rgdesc_find_active_atoms
+
+  ! ---------------------------------------------------------------------------------------------
+  ! Structure of crystals and clusters
+  ! ---------------------------------------------------------------------------------------------
+
+  !> Classify every atom by the bonds around it, where two atoms closer than `cutoff` are bonded.
+  !>
+  !> For a close-packed crystal the cutoff belongs between the first and the second shell of
+  !> neighbours, for a body-centred one between the second and the third.
+  subroutine rgdesc_common_neighbor_analysis(system, cutoff, analysis, status)
+    class(rgdesc_system), intent(in), target :: system
+    real(c_double), intent(in) :: cutoff
+    type(rgdesc_common_neighbors), intent(out) :: analysis
+    integer(c_int), intent(out) :: status
+    type(rgdesc_system_t) :: view
+    type(c_ptr) :: handle
+
+    call system%view(view, status)
+    if (status == RGDESC_OK) status = rgdesc_structure_cna(view, cutoff, handle)
+    if (status == RGDESC_OK) call take_common_neighbors(handle, analysis)
+  end subroutine rgdesc_common_neighbor_analysis
+
+  !> Classify every atom by the bonds around it, with a cutoff from the distances of its 12 or 14
+  !> nearest neighbours.
+  !>
+  !> An atom with fewer than 12 neighbours has no bond, the cutoff 0 and the class
+  !> `RGDESC_STRUCTURE_OTHER`.
+  subroutine rgdesc_adaptive_common_neighbor_analysis(system, analysis, status)
+    class(rgdesc_system), intent(in), target :: system
+    type(rgdesc_common_neighbors), intent(out) :: analysis
+    integer(c_int), intent(out) :: status
+    type(rgdesc_system_t) :: view
+    type(c_ptr) :: handle
+
+    call system%view(view, status)
+    if (status == RGDESC_OK) status = rgdesc_structure_adaptive_cna(view, handle)
+    if (status == RGDESC_OK) call take_common_neighbors(handle, analysis)
+  end subroutine rgdesc_adaptive_common_neighbor_analysis
+
+  !> Copy the result of the library and release it.
+  subroutine take_common_neighbors(handle, analysis)
+    type(c_ptr), intent(in) :: handle
+    type(rgdesc_common_neighbors), intent(out) :: analysis
+    type(rgdesc_cna_t), pointer :: raw
+    integer(c_int32_t), pointer :: classes(:), shifts(:, :)
+    integer(c_int8_t), pointer :: signatures(:, :)
+    real(c_double), pointer :: cutoffs(:)
+
+    ! The library gives no address for an array without elements.
+    call c_f_pointer(handle, raw)
+    allocate(analysis%classes(raw%n_atoms), analysis%cutoffs(raw%n_atoms))
+    allocate(analysis%shifts(3, raw%n_bonds), analysis%signatures(3, raw%n_bonds))
+    if (raw%n_atoms > 0) then
+      call c_f_pointer(raw%classes, classes, [raw%n_atoms])
+      call c_f_pointer(raw%cutoffs, cutoffs, [raw%n_atoms])
+      analysis%classes = classes
+      analysis%cutoffs = cutoffs
+    end if
+    if (raw%n_bonds > 0) then
+      call c_f_pointer(raw%shifts, shifts, shape(analysis%shifts))
+      call c_f_pointer(raw%signatures, signatures, shape(analysis%signatures))
+      analysis%shifts = shifts
+      ! The bytes have no sign, and those above 127 are negative numbers in Fortran.
+      analysis%signatures = iand(int(signatures), 255)
+    end if
+    analysis%offsets = one_based(raw%offsets, raw%n_atoms + 1)
+    analysis%neighbors = one_based(raw%neighbors, raw%n_bonds)
+    call rgdesc_cna_free(handle)
+  end subroutine take_common_neighbors
+
+  !> Compare the neighbours of every atom with ideal structures.
+  !>
+  !> An atom gets the class of the closest template when its deviation is at most `rmsd_max`,
+  !> which is not negative and can be infinite. The cubic templates have the axes of the unit
+  !> cell along the coordinates. The layers of the hexagonal one are normal to `z`, with a
+  !> neighbour along `x`.
+  subroutine rgdesc_polyhedral_template_matching(system, rmsd_max, matches, status)
+    class(rgdesc_system), intent(in), target :: system
+    real(c_double), intent(in) :: rmsd_max
+    type(rgdesc_template_matches), intent(out) :: matches
+    integer(c_int), intent(out) :: status
+    type(rgdesc_system_t) :: view
+    integer :: n
+
+    call system%view(view, status)
+    if (status /= RGDESC_OK) return
+    n = system%n_atoms()
+    allocate(matches%classes(n), matches%rmsd(n), matches%quaternions(4, n), &
+        matches%nearest_distances(n))
+    status = rgdesc_structure_ptm(view, rmsd_max, matches%classes, matches%rmsd, &
+        matches%quaternions, matches%nearest_distances)
+  end subroutine rgdesc_polyhedral_template_matching
+
+  !> Count the rings of three, four and five bonded atoms in which no other two atoms are bonded,
+  !> where two atoms closer than `cutoff` are bonded.
+  !>
+  !> `counts` are the numbers of triangles, squares and pentagons, and `atoms(:, i)` those
+  !> through atom `i`. A periodic system gives the status `RGDESC_ERR_INVALID_CONFIG`.
+  subroutine rgdesc_ring_census(system, cutoff, counts, atoms, status)
+    class(rgdesc_system), intent(in), target :: system
+    real(c_double), intent(in) :: cutoff
+    integer, intent(out) :: counts(3)
+    integer, allocatable, intent(out) :: atoms(:, :)
+    integer(c_int), intent(out) :: status
+    type(rgdesc_system_t) :: view
+    integer(c_size_t) :: c_counts(3)
+    integer(c_int32_t), allocatable :: c_atoms(:, :)
+
+    counts = 0
+    call system%view(view, status)
+    if (status /= RGDESC_OK) return
+    allocate(c_atoms(3, system%n_atoms()))
+    status = rgdesc_structure_rings(view, cutoff, c_counts, c_atoms)
+    if (status /= RGDESC_OK) return
+    counts = int(c_counts)
+    atoms = int(c_atoms)
+  end subroutine rgdesc_ring_census
 
 end module rgdesc
