@@ -149,6 +149,15 @@ html.dark .rgdesc-hero-lead {
   color: #1e1b4b;
   white-space: nowrap;
 }
+@media (max-width: 44rem) {
+  .rgdesc-hero-pills span {
+    box-sizing: border-box;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 .rgdesc-hero-pills span::before {
   content: "";
   width: 0.4rem;
