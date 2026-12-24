@@ -2,6 +2,7 @@
 
 use crate::error::DescError;
 use crate::system::{CellSpec, SystemView};
+use crate::vec3::{cross, norm, sub};
 use minimage::PartialCell;
 use rgsafemath_core::{blue_norm2, unit_roundoff};
 
@@ -75,33 +76,27 @@ impl NeighborList {
     }
 }
 
+/// Lattice vectors of `cell`, zero for a free one, and which of them are periodic.
+fn lattice(cell: &CellSpec) -> ([[f64; 3]; 3], [bool; 3]) {
+    match *cell {
+        CellSpec::Free => ([[0.0; 3]; 3], [false; 3]),
+        CellSpec::Orthorhombic {
+            lengths: [a, b, c],
+            periodic,
+        } => ([[a, 0.0, 0.0], [0.0, b, 0.0], [0.0, 0.0, c]], periodic),
+        CellSpec::Triclinic { vectors, periodic } => (vectors, periodic),
+    }
+}
+
 /// Compute minimum-image displacement vector `q - p` under `cell`.
 pub fn mic_displacement(cell: &CellSpec, p: [f64; 3], q: [f64; 3]) -> Result<[f64; 3], DescError> {
-    match *cell {
-        CellSpec::Free => Ok([q[0] - p[0], q[1] - p[1], q[2] - p[2]]),
-        CellSpec::Orthorhombic { lengths, periodic } => {
-            if periodic == [false, false, false] {
-                return Ok([q[0] - p[0], q[1] - p[1], q[2] - p[2]]);
-            }
-            let vectors = [
-                [lengths[0], 0.0, 0.0],
-                [0.0, lengths[1], 0.0],
-                [0.0, 0.0, lengths[2]],
-            ];
-            let pc = PartialCell::from_ase(vectors, periodic)
-                .map_err(|e| DescError::InvalidGeometry(format!("invalid cell: {e:?}")))?;
-            Ok(pc.displacement_euclidean(p, q))
-        }
-        CellSpec::Triclinic { vectors, periodic } => {
-            if periodic == [false, false, false] {
-                return Ok([q[0] - p[0], q[1] - p[1], q[2] - p[2]]);
-            }
-            let pc = PartialCell::from_ase(vectors, periodic).map_err(|e| {
-                DescError::InvalidGeometry(format!("invalid triclinic cell: {e:?}"))
-            })?;
-            Ok(pc.displacement_euclidean(p, q))
-        }
+    let (vectors, periodic) = lattice(cell);
+    if periodic == [false; 3] {
+        return Ok(sub(q, p));
     }
+    let pc = PartialCell::from_ase(vectors, periodic)
+        .map_err(|e| DescError::InvalidGeometry(format!("invalid cell: {e:?}")))?;
+    Ok(pc.displacement_euclidean(p, q))
 }
 
 /// Build a full directed cutoff neighbour list for `sys` within strictly `dist < cutoff`.
@@ -164,12 +159,7 @@ pub fn build_neighbor_list(sys: &SystemView<'_>, cutoff: f64) -> Result<Neighbor
                 .map_err(|e| DescError::InvalidGeometry(format!("invalid ortho cell: {e:?}")))?;
             periodic_pairs(
                 pos,
-                &cell,
-                [
-                    [lengths[0], 0.0, 0.0],
-                    [0.0, lengths[1], 0.0],
-                    [0.0, 0.0, lengths[2]],
-                ],
+                Images::new(cell, lattice(&sys.cell).0),
                 [true; 3],
                 cutoff,
             )
@@ -182,72 +172,77 @@ pub fn build_neighbor_list(sys: &SystemView<'_>, cutoff: f64) -> Result<Neighbor
                 .map_err(|e| {
                 DescError::InvalidGeometry(format!("invalid triclinic cell: {e:?}"))
             })?;
-            periodic_pairs(pos, &cell, vectors, [true; 3], cutoff)
+            periodic_pairs(pos, Images::new(cell, vectors), [true; 3], cutoff)
         }
-        CellSpec::Orthorhombic { lengths, periodic } => {
-            let vectors = [
-                [lengths[0], 0.0, 0.0],
-                [0.0, lengths[1], 0.0],
-                [0.0, 0.0, lengths[2]],
-            ];
-            build_mixed_periodic(pos, vectors, periodic, cutoff)
-        }
-        CellSpec::Triclinic { vectors, periodic } => {
+        CellSpec::Orthorhombic { .. } | CellSpec::Triclinic { .. } => {
+            let (vectors, periodic) = lattice(&sys.cell);
             build_mixed_periodic(pos, vectors, periodic, cutoff)
         }
     }
 }
 
-/// Directed pairs of `cell` whose image lies on the axes that `periodic` marks.
+/// A cell as `linkcell` holds it, next to the lattice vectors of the caller.
 ///
-/// `vectors` are the lattice vectors of the caller, and [`NeighborPair::shift`]
-/// counts them. `linkcell` stores a diagonal cell with a negative edge on the
-/// positive edge and counts its shifts along that one, so those axes change sign.
+/// `linkcell` stores a diagonal cell with a negative edge on the positive edge and
+/// counts its shifts along that one, so those axes change sign.
+struct Images {
+    cell: linkcell::Cell,
+    vectors: [[f64; 3]; 3],
+    sign: [i32; 3],
+}
+
+impl Images {
+    fn new(cell: linkcell::Cell, vectors: [[f64; 3]; 3]) -> Self {
+        let stored = cell.h();
+        let sign = std::array::from_fn(|k| {
+            if stored[k][k] * vectors[k][k] < 0.0 {
+                -1
+            } else {
+                1
+            }
+        });
+        Self {
+            cell,
+            vectors,
+            sign,
+        }
+    }
+
+    /// The pair of `i` and the image of `j` that `linkcell` counts as `shift`.
+    fn pair(&self, pos: &[[f64; 3]], i: usize, j: usize, shift: [i32; 3]) -> NeighborPair {
+        let shift: [i32; 3] = std::array::from_fn(|k| self.sign[k] * shift[k]);
+        let [a, b, c] = self.vectors;
+        let vec: [f64; 3] = std::array::from_fn(|k| {
+            let image = shift[0] as f64 * a[k] + shift[1] as f64 * b[k] + shift[2] as f64 * c[k];
+            pos[j][k] - pos[i][k] + image
+        });
+        NeighborPair {
+            i,
+            j,
+            shift,
+            vec,
+            dist: norm(vec),
+        }
+    }
+}
+
+/// Directed pairs whose image lies on the axes that `periodic` marks.
 fn periodic_pairs(
     pos: &[[f64; 3]],
-    cell: &linkcell::Cell,
-    vectors: [[f64; 3]; 3],
+    images: Images,
     periodic: [bool; 3],
     cutoff: f64,
 ) -> Result<NeighborList, DescError> {
-    let stored = [cell.a(), cell.b(), cell.c()];
-    let sign: [i32; 3] = std::array::from_fn(|k| {
-        if stored[k][k] * vectors[k][k] < 0.0 {
-            -1
-        } else {
-            1
-        }
-    });
-    let raw = linkcell::pairs_within(pos, cell, cutoff, None, None, false)
+    let raw = linkcell::pairs_within(pos, &images.cell, cutoff, None, None, false)
         .map_err(|e| DescError::InvalidGeometry(format!("linkcell pairs_within: {e:?}")))?;
     let mut pairs = Vec::with_capacity(raw.len());
     for p in raw {
         if (0..3).any(|k| !periodic[k] && p.shift[k] != 0) {
             continue;
         }
-        let s: [i32; 3] = std::array::from_fn(|k| sign[k] * p.shift[k]);
-        // Shift vector from ASE row vectors: s0*a + s1*b + s2*c
-        let sx =
-            s[0] as f64 * vectors[0][0] + s[1] as f64 * vectors[1][0] + s[2] as f64 * vectors[2][0];
-        let sy =
-            s[0] as f64 * vectors[0][1] + s[1] as f64 * vectors[1][1] + s[2] as f64 * vectors[2][1];
-        let sz =
-            s[0] as f64 * vectors[0][2] + s[1] as f64 * vectors[1][2] + s[2] as f64 * vectors[2][2];
-        let dv = [
-            pos[p.j][0] - pos[p.i][0] + sx,
-            pos[p.j][1] - pos[p.i][1] + sy,
-            pos[p.j][2] - pos[p.i][2] + sz,
-        ];
-        let d2 = dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2];
-        let d = d2.sqrt();
-        if d > 0.0 && d < cutoff {
-            pairs.push(NeighborPair {
-                i: p.i,
-                j: p.j,
-                shift: s,
-                vec: dv,
-                dist: d,
-            });
+        let pair = images.pair(pos, p.i, p.j, p.shift);
+        if pair.dist > 0.0 && pair.dist < cutoff {
+            pairs.push(pair);
         }
     }
     Ok(NeighborList::from_directed_pairs(pos.len(), pairs))
@@ -289,11 +284,7 @@ fn build_mixed_periodic(
                 [p0, p1] => {
                     let u = vectors[*p0];
                     let v = vectors[*p1];
-                    let cr = [
-                        u[1] * v[2] - u[2] * v[1],
-                        u[2] * v[0] - u[0] * v[2],
-                        u[0] * v[1] - u[1] * v[0],
-                    ];
+                    let cr = cross(u, v);
                     let norm = blue_norm2(&cr);
                     let area_scale = blue_norm2(&u) * blue_norm2(&v);
                     if area_scale == 0.0 || norm <= (2.0 * unit_roundoff()).sqrt() * area_scale {
@@ -315,7 +306,7 @@ fn build_mixed_periodic(
 
     let cell = linkcell::Cell::from_vectors(padded[0], padded[1], padded[2], [0.0; 3])
         .map_err(|e| DescError::InvalidGeometry(format!("invalid padded mixed cell: {e:?}")))?;
-    periodic_pairs(pos, &cell, vectors, periodic, cutoff)
+    periodic_pairs(pos, Images::new(cell, vectors), periodic, cutoff)
 }
 
 /// Compute the median nearest-neighbour distance across all atoms in `sys`.

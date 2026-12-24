@@ -9,6 +9,7 @@ use crate::schema::{Aggregation, DescriptorSchema, Normalization};
 use crate::spherical::CutoffSmoothing;
 use crate::system::SystemView;
 use crate::traits::Descriptor;
+use crate::vec3::dot;
 use ndarray::ArrayViewMut2;
 use rgsafemath_core::{blue_norm2, unit_roundoff};
 use serde::{Deserialize, Serialize};
@@ -72,11 +73,6 @@ impl Dual {
 }
 
 #[inline]
-fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-#[inline]
 fn dual_dot(a: [Dual; 3], b: [Dual; 3]) -> Dual {
     a[0].mul(b[0]).add(a[1].mul(b[1])).add(a[2].mul(b[2]))
 }
@@ -95,7 +91,7 @@ fn dual_cross(a: [Dual; 3], b: [Dual; 3]) -> [Dual; 3] {
 fn radial_hessian_vec(dv: [f64; 3], r: f64, d1: f64, d2: f64, dv_v: [f64; 3]) -> [f64; 3] {
     let inv_r = 1.0 / r;
     let c1 = d1 * inv_r;
-    let c2 = (d2 - c1) * (inv_r * inv_r) * dot3(dv, dv_v);
+    let c2 = (d2 - c1) * (inv_r * inv_r) * dot(dv, dv_v);
     [
         c1 * dv_v[0] + c2 * dv[0],
         c1 * dv_v[1] + c2 * dv[1],
@@ -106,10 +102,10 @@ fn radial_hessian_vec(dv: [f64; 3], r: f64, d1: f64, d2: f64, dv_v: [f64; 3]) ->
 /// Exact Hessian-vector product `(nabla^2 (r^2 + eps)^{-1/2}) dv_v`.
 #[inline]
 fn invdist_hessian_vec(dv: [f64; 3], eps: f64, dv_v: [f64; 3]) -> [f64; 3] {
-    let r2 = dot3(dv, dv) + eps;
+    let r2 = dot(dv, dv) + eps;
     let inv_r = 1.0 / r2.sqrt();
     let inv_r3 = inv_r / r2;
-    let scale_dv = 3.0 * dot3(dv, dv_v) / r2;
+    let scale_dv = 3.0 * dot(dv, dv_v) / r2;
     [
         (-dv_v[0] + scale_dv * dv[0]) * inv_r3,
         (-dv_v[1] + scale_dv * dv[1]) * inv_r3,
@@ -554,7 +550,7 @@ impl Descriptor for InverseDistanceDescriptor {
                     v[3 * mi + 2] - v[3 * mj + 2],
                 ];
                 let hv = invdist_hessian_vec(dv, self.config.eps, dv_v);
-                out[idx] = dot3(dv_u, hv);
+                out[idx] = dot(dv_u, hv);
                 idx += 1;
             }
         }
@@ -566,7 +562,7 @@ impl Descriptor for InverseDistanceDescriptor {
                 for &f_atom in &fro {
                     let dv = mic_displacement(&sys.cell, sys.positions[f_atom], pm)?;
                     let hv = invdist_hessian_vec(dv, self.config.eps, dv_v);
-                    out[idx] = dot3(dv_u, hv);
+                    out[idx] = dot(dv_u, hv);
                     idx += 1;
                 }
             }
@@ -853,7 +849,7 @@ impl Descriptor for MorsePairDescriptor {
                     v_atom[j][2] - v_atom[i][2],
                 ];
                 let hv = radial_hessian_vec(dv, r, dq_dr, d2q_dr2, dv_v);
-                out[idx] = dot3(dv_u, hv);
+                out[idx] = dot(dv_u, hv);
                 idx += 1;
             }
         }
@@ -1328,7 +1324,7 @@ impl Descriptor for PairAngularChiralDescriptor {
                 let dphi = inv_n * (dfc * ex + fc * dg);
                 let d2phi = inv_n * (d2fc * ex + 2.0 * dfc * dg + fc * d2g);
                 let hv = radial_hessian_vec(p.vec, p.dist, dphi, d2phi, dv_v);
-                out[b] += dot3(dv_u, hv);
+                out[b] += dot(dv_u, hv);
             }
         }
 
@@ -1991,7 +1987,7 @@ mod tests {
                             pa.vec[2] * pb.vec[0] - pa.vec[0] * pb.vec[2],
                             pa.vec[0] * pb.vec[1] - pa.vec[1] * pb.vec[0],
                         ];
-                        let term = f(pa) * f(pb) * f(pc) * dot3(cross, pc.vec)
+                        let term = f(pa) * f(pb) * f(pc) * dot(cross, pc.vec)
                             / (pa.dist * pb.dist * pc.dist)
                             * ((pa.dist - pb.dist) * (pb.dist - pc.dist) * (pc.dist - pa.dist));
                         sum += term;

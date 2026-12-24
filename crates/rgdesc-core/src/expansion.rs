@@ -19,6 +19,7 @@ use crate::spherical::{
     CutoffSmoothing, RadialBasis, n_lm, real_spherical_harmonics_and_grad,
     real_spherical_harmonics_and_grad_jet,
 };
+use crate::vec3::{dot, sub};
 use std::ops::Range;
 
 /// Radial functions \(R_{nl}(r)\) of a spherical expansion, cutoff included.
@@ -482,7 +483,7 @@ impl<'a, R: RadialFunctions> ListExpansion<'a, R> {
                 self.expansion.add_second_order(
                     p.vec,
                     p.dist,
-                    [difference(u[p.j], u[i]), difference(v[p.j], v[i])],
+                    [sub(u[p.j], u[i]), sub(v[p.j], v[i])],
                     [
                         &mut coefficients[block.clone()],
                         &mut out.along_u[i][block.clone()],
@@ -529,7 +530,7 @@ impl<'a, R: RadialFunctions> ListExpansion<'a, R> {
                     gradient: &mut gradient,
                     gradient_along: &mut gradient_along,
                 };
-                let direction = difference(v[p.j], v[i]);
+                let direction = sub(v[p.j], v[i]);
                 if self
                     .expansion
                     .add_with_jet(p.vec, p.dist, 1.0, direction, jet)
@@ -546,14 +547,6 @@ impl<'a, R: RadialFunctions> ListExpansion<'a, R> {
 /// Entries of the harmonics of degree `l` in the channel that begins at `start`.
 fn degree(start: usize, l: usize) -> Range<usize> {
     start + l * l..start + (l + 1) * (l + 1)
-}
-
-fn difference(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 fn unit_vector(displacement: [f64; 3], distance: f64) -> [f64; 3] {
@@ -575,6 +568,7 @@ fn product_gradient(rad: f64, drad: f64, unit: [f64; 3], y: f64, dy: [f64; 3]) -
 mod tests {
     use super::*;
     use crate::spherical::RadialBasisKind;
+    use crate::vec3::norm;
     use rgsafemath_core::unit_roundoff;
 
     const CUTOFF: f64 = 4.0;
@@ -637,10 +631,6 @@ mod tests {
             }
             true
         }
-    }
-
-    fn norm(v: [f64; 3]) -> f64 {
-        dot(v, v).sqrt()
     }
 
     /// `v` moved by `step` times `direction`.

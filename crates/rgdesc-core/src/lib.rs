@@ -24,6 +24,7 @@ pub mod soap;
 pub mod spherical;
 pub mod system;
 pub mod traits;
+mod vec3;
 
 pub use ace::{AceConfig, AceDescriptor, ace_triples};
 pub use analysis::{
