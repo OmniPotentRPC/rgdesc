@@ -4,6 +4,7 @@
 
 ## Core Crates
 - `rgdesc-core`: Pure-Rust descriptors (including Steinhardt 2nd-order AD), nonsingular solid-harmonic dual 1-jets, matrix-free 2nd-order AD, `PullbackMetric` isometric-graph Riemannian geometry (`from_descriptor_with_basis` / `from_jacobian_with_basis` with unit-trace shrinkage, `curvature_adaptive_geodesic_retraction`, `ricci_curvature`, `scalar_curvature`, `riemannian_newton_cg`), certified `rgsafemath-core 0.11.0` Gram/Cholesky solvers, PBC via `minimage` + `linkcell`, `fast_gemm`, optional `enzyme` AD, plus optional `eindir` (`PullbackObjective`) and `readcon` (`system_from_con_frame`, `eval_con_frame`, `eval_con_frame_with_jacobian`) feature bridges.
+- `rgdesc_core::structure`: structural class of every atom of a cluster or crystal (`common_neighbor_analysis`, `adaptive_common_neighbor_analysis`, `polyhedral_template_matching`) and rings of a cluster (`ring_census`), in Rust, C, C++, Fortran and Python.
 - `rgdesc-conf`: reads and writes plan configurations as `rgconf` Cap'n Proto messages (`rgconf::descriptor_capnp::rg_desc_config`). INI, TOML and JSON files are not read.
 - `rgdesc-capi`: Stable C11 ABI (`include/rgdesc.h`, including 2nd-order AD and `rgdesc_pullback_metric_t` Riemannian geometry), C++20 RAII (`include/rgdesc.hpp`), Fortran 2008 OOP parity (`fortran/src/{rgdesc_ffi,rgdesc}.f90`), DLPack export, `cargo-c` / Meson / CMake.
 - `rgdesc-python`: PyO3 + maturin `abi3-py310` bindings with NumPy, DLPack, and ASE helpers.
@@ -24,5 +25,5 @@
 - Citation: https://rgdesc.rgoswami.me/citation.html (`CITATION.cff`, `citations.toml`)
 - Tutorials: `docs/orgmode/tutorials/{getting_started_rust,riemannian_pullback_geometry,getting_started_python,getting_started_c_cpp_fortran}.org`
 - How-to guides: `docs/orgmode/howto/{periodic_slabs_and_triclinic,descriptor_space_neb_and_pullback,rgconf_and_ini_toml,enzyme_and_strassen_acceleration,custom_external_provider}.org`
-- Reference: `docs/orgmode/reference/{descriptors,c_abi,configuration}.org`
+- Reference: `docs/orgmode/reference/{descriptors,structure,c_abi,configuration}.org`
 - Explanation: `docs/orgmode/explanation/architecture_and_math.org`

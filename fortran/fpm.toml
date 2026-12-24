@@ -1,5 +1,5 @@
 name = "rgdesc"
-version = "0.4.2"
+version = "0.4.3"
 license = "MIT"
 author = "Rohit Goswami"
 maintainer = "rgoswami@ieee.org"
@@ -27,6 +27,11 @@ main = "test_layout.f90"
 name = "test_rgdesc"
 source-dir = "test"
 main = "test_rgdesc.f90"
+
+[[test]]
+name = "test_structure"
+source-dir = "test"
+main = "test_structure.f90"
 
 [[test]]
 name = "test_systems"

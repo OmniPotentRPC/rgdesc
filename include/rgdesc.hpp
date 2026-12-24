@@ -3,7 +3,7 @@
  * @brief Header-only C++20 RAII wrapper for `rgdesc`.
  *
  * Wraps the stable C ABI (`rgdesc.h`) with move-only RAII handles (`Plan`, `PullbackMetric`,
- * `SparseEnvironments`, `DlpackTensor`), `std::span`-based zero-copy system views
+ * `SparseEnvironments`, `CommonNeighbors`, `DlpackTensor`), `std::span`-based zero-copy system views
  * (`SystemView`), typed exceptions (`Error`), and optional `Eigen::Map`
  * helpers when `<Eigen/Core>` is included prior to this header.
  */
@@ -75,6 +75,10 @@ struct PullbackMetricDeleter {
 
 struct SparseDeleter {
   void operator()(rgdesc_sparse_t *s) const noexcept { rgdesc_sparse_free(s); }
+};
+
+struct CnaDeleter {
+  void operator()(rgdesc_cna_t *c) const noexcept { rgdesc_cna_free(c); }
 };
 
 }  // namespace detail
@@ -332,6 +336,80 @@ class SparseEnvironments {
 
  private:
   std::unique_ptr<rgdesc_sparse_t, detail::SparseDeleter> handle_;
+};
+
+/**
+ * Structural class of every atom from the bonds around it, and these bonds, from
+ * `common_neighbor_analysis` or `adaptive_common_neighbor_analysis`.
+ *
+ * Bond `k` of atom `i` goes to the image of atom `neighbors(i)[k]` that is displaced by
+ * `shift(i, k)` in units of the lattice vectors. The bonds of an atom are listed nearest first.
+ * With one cutoff for all atoms every bond is listed at both of its atoms. With a cutoff for
+ * every atom the bonds go to its 12 or 14 nearest neighbours, and these can have nearer ones and
+ * no bond to it. The spans point into this object, and indices are not checked.
+ */
+class CommonNeighbors {
+ public:
+  CommonNeighbors() noexcept = default;
+  explicit CommonNeighbors(rgdesc_cna_t *raw) noexcept : handle_(raw) {}
+
+  [[nodiscard]] const rgdesc_cna_t *raw() const noexcept { return handle_.get(); }
+  [[nodiscard]] explicit operator bool() const noexcept { return static_cast<bool>(handle_); }
+
+  /** Number of atoms. */
+  [[nodiscard]] size_t n_atoms() const noexcept { return handle_ ? handle_->n_atoms : 0u; }
+
+  /** Class of every atom, a value of `rgdesc_structure_class_t`. */
+  [[nodiscard]] std::span<const uint32_t> classes() const noexcept {
+    return {handle_->classes, handle_->n_atoms};
+  }
+
+  /** Distance below which two atoms around each atom are bonded. */
+  [[nodiscard]] std::span<const double> cutoffs() const noexcept {
+    return {handle_->cutoffs, handle_->n_atoms};
+  }
+
+  /** Atoms at the other ends of the bonds of atom `i`. */
+  [[nodiscard]] std::span<const size_t> neighbors(size_t i) const noexcept {
+    const size_t begin = handle_->offsets[i];
+    return {handle_->neighbors + begin, handle_->offsets[i + 1u] - begin};
+  }
+
+  /** Lattice shift of the image at the other end of bond `k` of atom `i`. */
+  [[nodiscard]] std::span<const int32_t, 3> shift(size_t i, size_t k) const noexcept {
+    return std::span<const int32_t, 3>(handle_->shifts + 3u * (handle_->offsets[i] + k), 3u);
+  }
+
+  /**
+   * Signature of bond `k` of atom `i`: the common neighbours of its two atoms, the bonds between
+   * these, and the bonds in the longest chain of them (0 for more than 12 bonds).
+   */
+  [[nodiscard]] std::span<const uint8_t, 3> signature(size_t i, size_t k) const noexcept {
+    return std::span<const uint8_t, 3>(handle_->signatures + 3u * (handle_->offsets[i] + k), 3u);
+  }
+
+ private:
+  std::unique_ptr<rgdesc_cna_t, detail::CnaDeleter> handle_;
+};
+
+/** Closest ideal structure of every atom, from `polyhedral_template_matching`. */
+struct TemplateMatches {
+  /** Class of every atom, a value of `rgdesc_structure_class_t`. */
+  std::vector<uint32_t> classes;
+  /** Deviation from the template in units of the mean distance of the neighbours in it. */
+  std::vector<double> rmsd;
+  /** Unit quaternion `w, x, y, z` of the rotation from the template to the atoms. */
+  std::vector<std::array<double, 4>> quaternions;
+  /** Distance of the nearest neighbours in the scaled template. */
+  std::vector<double> nearest_distances;
+};
+
+/** Triangles, squares and pentagons of bonded atoms, from `ring_census`. */
+struct RingCensus {
+  /** Their numbers in the whole system. */
+  std::array<size_t, 3> counts{};
+  /** Numbers of those that go through every atom. */
+  std::vector<std::array<uint32_t, 3>> atoms;
 };
 
 /** Result of a constrained weighted Tikhonov Jacobian pullback. */
@@ -1037,6 +1115,72 @@ class PullbackMetric {
     size_t d_atom,
     double k_sigma = 3.0) {
   return active_atoms(per_atom, {}, n_atoms, d_atom, k_sigma);
+}
+
+/** Classify every atom by the bonds around it, where two atoms closer than `cutoff` are bonded. */
+[[nodiscard]] inline CommonNeighbors common_neighbor_analysis(
+    const SystemView &sys,
+    double cutoff) {
+  const rgdesc_system_t c_sys = sys.to_c();
+  rgdesc_cna_t *raw = nullptr;
+  detail::check(rgdesc_structure_cna(&c_sys, cutoff, &raw), "rgdesc_structure_cna");
+  return CommonNeighbors(raw);
+}
+
+/**
+ * Classify every atom by the bonds around it, with a cutoff from the distances of its 12 or 14
+ * nearest neighbours.
+ */
+[[nodiscard]] inline CommonNeighbors adaptive_common_neighbor_analysis(const SystemView &sys) {
+  const rgdesc_system_t c_sys = sys.to_c();
+  rgdesc_cna_t *raw = nullptr;
+  detail::check(rgdesc_structure_adaptive_cna(&c_sys, &raw), "rgdesc_structure_adaptive_cna");
+  return CommonNeighbors(raw);
+}
+
+/**
+ * Compare the neighbours of every atom with ideal structures.
+ *
+ * An atom whose deviation is above `rmsd_max` has the class `RGDESC_STRUCTURE_OTHER` and the
+ * other numbers of the closest template. Without a template the deviation is infinite.
+ */
+[[nodiscard]] inline TemplateMatches polyhedral_template_matching(
+    const SystemView &sys,
+    double rmsd_max) {
+  const rgdesc_system_t c_sys = sys.to_c();
+  TemplateMatches res;
+  res.classes.resize(c_sys.n_atoms);
+  res.rmsd.resize(c_sys.n_atoms);
+  res.quaternions.resize(c_sys.n_atoms);
+  res.nearest_distances.resize(c_sys.n_atoms);
+  detail::check(
+      rgdesc_structure_ptm(
+          &c_sys,
+          rmsd_max,
+          res.classes.data(),
+          res.rmsd.data(),
+          res.quaternions.empty() ? nullptr : res.quaternions.front().data(),
+          res.nearest_distances.data()),
+      "rgdesc_structure_ptm");
+  return res;
+}
+
+/**
+ * Count the rings of three, four and five bonded atoms in which no other two atoms are bonded.
+ * Two atoms closer than `cutoff` are bonded. A periodic system throws.
+ */
+[[nodiscard]] inline RingCensus ring_census(const SystemView &sys, double cutoff) {
+  const rgdesc_system_t c_sys = sys.to_c();
+  RingCensus res;
+  res.atoms.resize(c_sys.n_atoms);
+  detail::check(
+      rgdesc_structure_rings(
+          &c_sys,
+          cutoff,
+          res.counts.data(),
+          res.atoms.empty() ? nullptr : res.atoms.front().data()),
+      "rgdesc_structure_rings");
+  return res;
 }
 
 #ifdef EIGEN_WORLD_VERSION

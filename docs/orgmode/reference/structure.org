@@ -1,0 +1,301 @@
+#+TITLE: Structure of crystals and clusters
+#+OPTIONS: toc:nil num:nil
+
+~rgdesc_core::structure~ says which crystal structure surrounds each atom of a
+cluster, a wire, a slab or a crystal. Its functions take a ~SystemView~ and read the
+positions and the cell. Species and frozen atoms change nothing.
+
+| Function                                       | Result               | Content                                                                  |
+|------------------------------------------------+----------------------+--------------------------------------------------------------------------|
+| ~common_neighbor_analysis(&sys, cutoff)~       | ~CommonNeighbors~    | Class of every atom from the bonds around it, with one cutoff.           |
+| ~adaptive_common_neighbor_analysis(&sys)~      | ~CommonNeighbors~    | The same with a cutoff for every atom.                                   |
+| ~polyhedral_template_matching(&sys, rmsd_max)~ | ~Vec<TemplateMatch>~ | Closest ideal structure of every atom with its orientation and its size. |
+| ~ring_census(&sys, cutoff)~                    | ~RingCensus~         | Rings of three, four and five bonded atoms of a cluster.                 |
+
+A neighbour is an image of an atom, so an atom of a small cell can be a neighbour of
+itself or of another atom several times. The primitive cell is enough for a crystal. A
+position that is not finite is refused.
+
+* Classes
+
+| ~StructureClass~ | Number | Surroundings of the atom                       |
+|------------------+--------+------------------------------------------------|
+| ~Fcc~            | 0      | Face-centred cubic.                            |
+| ~Hcp~            | 1      | Hexagonal close packed.                        |
+| ~Bcc~            | 2      | Body-centred cubic.                            |
+| ~Icosahedral~    | 3      | The 12 corners of an icosahedron around it.    |
+| ~SimpleCubic~    | 4      | Simple cubic, from the template matching only. |
+| ~Other~          | 5      | None of these.                                 |
+
+The numbers are the same in every language.
+
+* Common-neighbour analysis
+
+Two atoms closer than the cutoff are bonded. The signature of a bond has three numbers:
+
+1. the common neighbours of its two atoms,
+2. the bonds between these common neighbours, and
+3. the bonds in the longest chain of them. A chain goes along bonds from atom to atom and
+   uses each bond once.
+
+[[https://doi.org/10.1021/j100303a014][Honeycutt and Andersen (1987)]] introduced such signatures, and
+[[https://doi.org/10.1016/0927-0256(94)90109-0][Faken and Jonsson (1994)]] reduced them to these three numbers. The
+signatures of all bonds of an atom give its class:
+
+| Class         | Bonds with their signature |
+|---------------+----------------------------|
+| ~Fcc~         | 12 (4, 2, 1)               |
+| ~Hcp~         | 6 (4, 2, 1), 6 (4, 2, 2)   |
+| ~Icosahedral~ | 12 (5, 5, 5)               |
+| ~Bcc~         | 8 (6, 6, 6), 6 (4, 4, 4)   |
+
+Every other set of bonds gives ~Other~, also that of a simple cubic crystal.
+
+The longest chain is searched for up to ~CHAIN_BOND_LIMIT~ (12) bonds between the common
+neighbours. The third number is 0 where there are more. Numbers above 255 are given as 255.
+
+** One cutoff
+
+~common_neighbor_analysis~ takes the cutoff from the caller. For a close-packed crystal it
+belongs between the first and the second shell of neighbours, for a body-centred one between
+the second and the third. The middle between the two shells is
+
+- \(\frac{1}{2}(1 + \sqrt{2}) \, r\) for close packing with the nearest distance \(r\), and
+- \(\frac{1}{2}(1 + \sqrt{2}) \, a\) for a body-centred crystal with the lattice constant \(a\).
+
+** A cutoff for every atom
+
+~adaptive_common_neighbor_analysis~ is the method of
+[[https://doi.org/10.1088/0965-0393/20/4/045021][Stukowski (2012)]]. It finds a cutoff from the neighbours of
+each atom, so one call covers phases of different density.
+
+1. The 12 nearest neighbours are compared with ~Fcc~, ~Hcp~ and ~Icosahedral~. The cutoff is
+   \(\frac{1}{2}(1 + \sqrt{2})\) times their mean distance.
+2. Without a match, the 14 nearest are compared with ~Bcc~. The cutoff is
+   \(\frac{1}{2}(1 + \sqrt{2})\) times the lattice constant. The 8 nearest give one estimate of
+   this constant, \(2 / \sqrt{3}\) times their mean distance. The other 6 give a second one,
+   their mean distance. The cutoff uses the mean of both.
+3. An atom of no class keeps the 12 bonds and the cutoff of the first step. With fewer than
+   12 neighbours it has no bond, the cutoff 0 and the class ~Other~.
+
+Equation 7 of the article prints the sum of the two estimates, which is twice the lattice
+constant. A cutoff from it is not between the second and the third shell, where equation 5
+and the text of the article put it.
+
+** ~CommonNeighbors~
+
+| Field        | Type                  | Content                                                             |
+|--------------+-----------------------+---------------------------------------------------------------------|
+| ~classes~    | ~Vec<StructureClass>~ | Class of every atom.                                                |
+| ~cutoffs~    | ~Vec<f64>~            | Distance below which two atoms around every atom are bonded.        |
+| ~offsets~    | ~Vec<usize>~          | Atom ~i~ has the bonds ~offsets[i]..offsets[i + 1]~, nearest first. |
+| ~neighbors~  | ~Vec<usize>~          | Atom at the other end of every bond.                                |
+| ~shifts~     | ~Vec<[i32; 3]>~       | Lattice shift of the image at the other end.                        |
+| ~signatures~ | ~Vec<[u8; 3]>~        | Signature of every bond.                                            |
+
+With one cutoff every bond is listed at both of its atoms. With a cutoff for every atom the
+bonds of an atom go to its 12 or 14 nearest neighbours. These can have nearer ones and no bond
+to it.
+
+* Polyhedral template matching
+
+~polyhedral_template_matching~ compares the neighbours of an atom with ideal structures. The
+method is that of [[https://doi.org/10.1088/0965-0393/24/5/055007][Larsen, Schmidt and Schiotz (2016)]].
+
+| Template                       | Nearest neighbours |
+|--------------------------------+--------------------|
+| ~SimpleCubic~                  | 6                  |
+| ~Fcc~, ~Hcp~ and ~Icosahedral~ | 12                 |
+| ~Bcc~                          | 14                 |
+
+The convex hull of the neighbours says which neighbour takes the place of which point of a
+template. The template is then turned and scaled to the atoms, and the one with the smallest
+deviation gives the class.
+
+| Field of ~TemplateMatch~ | Content                                                                                                                                                                                   |
+|--------------------------+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| ~class~                  | Class of the closest template, or ~Other~ when ~rmsd~ is above ~rmsd_max~.                                                                                                                |
+| ~rmsd~                   | Root of the mean squared distance between the atoms and the points of the template, the central atom included, in units of the mean distance of the neighbours in the template.           |
+| ~quaternion~             | Rotation from the template to the atoms as ~[w, x, y, z]~ of unit length with ~w >= 0~. Of the rotations that differ by a symmetry of the template it is the one with the smallest angle. |
+| ~nearest_distance~       | Distance of the nearest neighbours in the scaled template.                                                                                                                                |
+
+- ~rmsd_max~ changes the class only. It can be infinite. A negative limit is refused, and so
+  is NaN.
+- An atom outside the hull of its neighbours, as at a surface, matches no template. Its class
+  is ~Other~, ~rmsd~ is infinite, ~nearest_distance~ is NaN, and ~quaternion~ is
+  ~[1, 0, 0, 0]~.
+- The cubic templates have the axes of the unit cell along the coordinates.
+- The layers of the hexagonal template are normal to \(z\), with a neighbour along \(x\). In a
+  hexagonal crystal every other layer is turned by 60 degrees about the normal, and so are the
+  rotations of its atoms.
+- The icosahedron has its corners in the directions
+  \((0, \pm 1, \pm \frac{1}{2}(1 + \sqrt{5}))\) and their cyclic permutations.
+
+* Rings of a cluster
+
+~ring_census~ counts the triangles, squares and pentagons of bonded atoms, each of them once.
+Two atoms closer than the cutoff are bonded. Only rings without a bond across them count. Such
+a ring of at most five atoms is a shortest-path ring of
+[[https://doi.org/10.1103/PhysRevB.44.4925][Franzblau (1991)]].
+
+| Field of ~RingCensus~ | Content                                        |
+|-----------------------+------------------------------------------------|
+| ~counts~              | Number of triangles, squares and pentagons.    |
+| ~atoms~               | The number of them that go through every atom. |
+
+A periodic system is refused with ~DescError::Unsupported~: a ring through images of an atom
+is not a ring of bonded atoms.
+
+* Which analysis
+
+The analyses differ in speed and in the displacements that they tolerate. The table gives
+thousand atoms per second on one core of an Intel Xeon Platinum 8358 at 2.6 GHz, for a
+face-centred cubic crystal with normally distributed displacements of 5 % of the nearest
+distance (~cargo bench -p rgdesc-core --bench structure~). The rings are those of the same
+atoms as a cluster.
+
+| Function                            | 10 976 atoms | 108 000 atoms |
+|-------------------------------------+--------------+---------------|
+| ~common_neighbor_analysis~          | 317          | 313           |
+| ~adaptive_common_neighbor_analysis~ | 159          | 178           |
+| ~polyhedral_template_matching~      | 28.3         | 28.9          |
+| ~ring_census~                       | 330          | 289           |
+
+The next table gives the share of atoms, in percent, that get the class of their crystal when
+every coordinate is displaced by a normally distributed distance. Its standard deviation is
+given in percent of the nearest distance. The crystals have about 11 000 atoms, and the one
+cutoff is half way between the two shells. The last three columns belong to the template
+matching without a limit and with ~rmsd_max~ 0.15 and 0.1.
+
+| Crystal | Displacement | One cutoff | Cutoff for every atom | No limit | Limit 0.15 | Limit 0.1 |
+|---------+--------------+------------+-----------------------+----------+------------+-----------|
+| ~Fcc~   | 4            | 98.8       | 99.5                  | 100.0    | 100.0      | 100.0     |
+| ~Fcc~   | 5            | 90.9       | 95.0                  | 99.5     | 99.5       | 98.5      |
+| ~Fcc~   | 6            | 67.0       | 78.8                  | 97.1     | 97.1       | 72.7      |
+| ~Fcc~   | 7            | 37.5       | 52.8                  | 90.5     | 90.3       | 26.4      |
+| ~Fcc~   | 8            | 15.9       | 27.5                  | 80.0     | 77.1       | 4.8       |
+| ~Fcc~   | 10           | 1.9        | 4.3                   | 54.0     | 27.2       | 0.1       |
+| ~Hcp~   | 4            | 99.4       | 99.8                  | 100.0    | 100.0      | 100.0     |
+| ~Hcp~   | 5            | 92.0       | 95.9                  | 99.8     | 99.7       | 98.5      |
+| ~Hcp~   | 6            | 68.9       | 80.5                  | 98.4     | 97.6       | 72.9      |
+| ~Hcp~   | 7            | 38.3       | 53.9                  | 94.2     | 91.3       | 26.5      |
+| ~Hcp~   | 8            | 16.4       | 28.3                  | 86.8     | 77.8       | 5.7       |
+| ~Hcp~   | 10           | 2.1        | 4.6                   | 68.1     | 26.9       | 0.1       |
+| ~Bcc~   | 4            | 99.9       | 100.0                 | 100.0    | 100.0      | 100.0     |
+| ~Bcc~   | 5            | 98.1       | 99.0                  | 100.0    | 100.0      | 99.8      |
+| ~Bcc~   | 6            | 87.9       | 92.2                  | 99.3     | 99.3       | 87.0      |
+| ~Bcc~   | 7            | 66.4       | 75.3                  | 96.5     | 96.4       | 39.4      |
+| ~Bcc~   | 8            | 41.1       | 50.8                  | 91.0     | 90.0       | 8.6       |
+| ~Bcc~   | 10           | 8.8        | 13.6                  | 70.9     | 45.0       | 0.2       |
+
+Up to 3 % every column is 100.0. From 6 % on, the template matching with a limit of 0.1 finds
+fewer atoms than the bonds with a cutoff for every atom. A limit of 0.15 costs at most 3 points
+up to 7 %. At 8 % it costs at most 3 in the cubic crystals and 9 in the hexagonal one.
+
+* Comparison with other programs
+
+The test ~structure_reference~ holds the results for 398 atoms from two other programs: OVITO
+3.18.0 for the bonds, and the library of the authors of the template matching for the
+templates. The atoms belong to displaced crystals and to an icosahedron.
+
+- With one cutoff all classes agree, and so do the common neighbours of every bond and the
+  bonds between them.
+- All classes of the template matching agree. Its deviations, rotations and distances agree
+  within the ten decimals of the file.
+- With a cutoff for every atom two atoms of a body-centred crystal differ. The other program
+  weighs the two estimates of the lattice constant in another way.
+
+* Names in other languages
+
+| Rust, C++ and Python                | C                               | Fortran                                    |
+|-------------------------------------+---------------------------------+--------------------------------------------|
+| ~common_neighbor_analysis~          | ~rgdesc_structure_cna~          | ~rgdesc_common_neighbor_analysis~          |
+| ~adaptive_common_neighbor_analysis~ | ~rgdesc_structure_adaptive_cna~ | ~rgdesc_adaptive_common_neighbor_analysis~ |
+| ~polyhedral_template_matching~      | ~rgdesc_structure_ptm~          | ~rgdesc_polyhedral_template_matching~      |
+| ~ring_census~                       | ~rgdesc_structure_rings~        | ~rgdesc_ring_census~                       |
+
+The Python functions take ~positions~ of shape ~(N, 3)~, then ~cutoff~ or ~rmsd_max~, and the
+optional arguments ~cell~ and ~pbc~. They return named tuples of NumPy arrays. A cell is
+periodic along every vector unless ~pbc~ says otherwise. The C ABI and C++20 reference
+describes the results in C, C++ and Fortran.
+
+* Example: a twin boundary
+
+Close-packed layers have three places, A, B and C. A layer between two unlike layers is
+face-centred cubic, and a layer between two like ones is hexagonal. In the sequence A B C A C B
+the two layers A are twin boundaries. One atom for each layer describes the crystal.
+
+#+begin_src rust
+use rgdesc_core::StructureClass::{Fcc, Hcp};
+use rgdesc_core::{CellSpec, SystemView, common_neighbor_analysis, polyhedral_template_matching};
+
+let height = (2.0_f64 / 3.0).sqrt();
+let positions: Vec<[f64; 3]> = [0.0, 1.0, 2.0, 0.0, 2.0, 1.0]
+    .iter()
+    .enumerate()
+    .map(|(layer, place)| [0.5 * place, place / 12.0_f64.sqrt(), layer as f64 * height])
+    .collect();
+let cell = CellSpec::Triclinic {
+    vectors: [
+        [1.0, 0.0, 0.0],
+        [0.5, 0.75_f64.sqrt(), 0.0],
+        [0.0, 0.0, 6.0 * height],
+    ],
+    periodic: [true; 3],
+};
+let system = SystemView::new(&positions, None, cell, None)?;
+
+let bonds = common_neighbor_analysis(&system, 1.2)?;
+assert_eq!(bonds.classes, [Hcp, Fcc, Fcc, Hcp, Fcc, Fcc]);
+
+// Of the 12 bonds of the first atom, the 6 within its layer have the signature (4, 2, 2).
+let first = &bonds.signatures[bonds.offsets[0]..bonds.offsets[1]];
+assert_eq!(first.len(), 12);
+assert_eq!(first.iter().filter(|s| **s == [4, 2, 2]).count(), 6);
+
+let matches = polyhedral_template_matching(&system, 0.1)?;
+for (found, class) in matches.iter().zip(&bonds.classes) {
+    assert_eq!(found.class, *class);
+    assert!(found.rmsd < 1e-12);
+    assert!((found.nearest_distance - 1.0).abs() < 1e-12);
+}
+#+end_src
+
+The same crystal in Python, and an icosahedron of 13 atoms. Its 50 triangles are the 20 faces
+and the 30 that an edge forms with the centre. The 5 neighbours of every corner form a pentagon.
+
+#+begin_src python
+import numpy as np
+import rgdesc
+from rgdesc import StructureClass
+
+place = np.array([0, 1, 2, 0, 2, 1])
+height = np.sqrt(2 / 3)
+positions = np.column_stack((0.5 * place, place / np.sqrt(12), height * np.arange(6)))
+cell = [[1, 0, 0], [0.5, np.sqrt(0.75), 0], [0, 0, 6 * height]]
+
+bonds = rgdesc.common_neighbor_analysis(positions, 1.2, cell=cell)
+names = [StructureClass(c).name for c in bonds.classes]
+assert names == ["HCP", "FCC", "FCC", "HCP", "FCC", "FCC"]
+
+matches = rgdesc.polyhedral_template_matching(positions, 0.1, cell=cell)
+assert (matches.classes == bonds.classes).all()
+np.testing.assert_allclose(matches.nearest_distances, 1.0)
+
+golden = (1 + np.sqrt(5)) / 2
+corners = [
+    np.roll((0, y, golden * z), turn) / 2
+    for turn in range(3)
+    for y in (-1, 1)
+    for z in (-1, 1)
+]
+cluster = np.vstack((np.zeros(3), corners))
+
+classes = rgdesc.common_neighbor_analysis(cluster, 1.2).classes
+assert classes[0] == StructureClass.ICOSAHEDRAL
+assert (classes[1:] == StructureClass.OTHER).all()
+
+rings = rgdesc.ring_census(cluster, 1.2)
+assert rings.counts.tolist() == [50, 0, 12]
+assert rings.atoms[0].tolist() == [30, 0, 0]
+#+end_src

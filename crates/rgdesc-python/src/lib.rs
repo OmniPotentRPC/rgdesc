@@ -16,7 +16,7 @@ use rgdesc_core::{
     PullbackConfig, PullbackConstraints, PullbackMetric as CorePullbackMetric, RadialBasisKind,
     SoapConfig, SoapDescriptor, SteinhardtConfig, SteinhardtDescriptor, SystemView,
     certified_weighted_gram as core_certified_weighted_gram, regularized_pullback,
-    select_active_atoms,
+    select_active_atoms, structure,
 };
 use std::sync::Arc;
 
@@ -1538,6 +1538,111 @@ fn is_enzyme_enabled() -> bool {
     rgdesc_core::enzyme::is_enzyme_enabled()
 }
 
+/// Arrays of `common_neighbors` in the order of the fields of `rgdesc.CommonNeighbors`.
+type BondArrays = (
+    Py<PyArray1<u32>>,
+    Py<PyArray1<f64>>,
+    Py<PyArray1<isize>>,
+    Py<PyArray1<isize>>,
+    Py<PyArray2<i32>>,
+    Py<PyArray2<i32>>,
+);
+
+/// Arrays of `polyhedral_template_matching` in the order of the fields of
+/// `rgdesc.TemplateMatches`.
+type TemplateArrays = (
+    Py<PyArray1<u32>>,
+    Py<PyArray1<f64>>,
+    Py<PyArray2<f64>>,
+    Py<PyArray1<f64>>,
+);
+
+/// Classify every atom by the bonds around it, with a cutoff for each atom when none is given.
+#[pyfunction]
+#[pyo3(signature = (positions, cutoff = None, cell = None, pbc = None))]
+fn common_neighbors(
+    py: Python<'_>,
+    positions: PyReadonlyArray2<'_, f64>,
+    cutoff: Option<f64>,
+    cell: Option<PyReadonlyArray2<'_, f64>>,
+    pbc: Option<[bool; 3]>,
+) -> PyResult<BondArrays> {
+    let owned = extract_system(positions, None, cell, pbc, None)?;
+    let all = py
+        .allow_threads(|| {
+            let sys = owned.as_view()?;
+            match cutoff {
+                Some(cutoff) => structure::common_neighbor_analysis(&sys, cutoff),
+                None => structure::adaptive_common_neighbor_analysis(&sys),
+            }
+        })
+        .map_err(desc_err_to_py)?;
+    let n_bonds = all.neighbors.len();
+    // Bytes would wrap around when a caller combines the numbers of a signature.
+    let signatures = all.signatures.as_flattened().iter().copied();
+    Ok((
+        PyArray1::from_iter(py, all.classes.iter().map(|&c| c as u32)).unbind(),
+        PyArray1::from_vec(py, all.cutoffs).unbind(),
+        indices_to_py(py, all.offsets),
+        indices_to_py(py, all.neighbors),
+        PyArray1::from_iter(py, all.shifts.into_iter().flatten())
+            .reshape([n_bonds, 3])?
+            .unbind(),
+        PyArray1::from_iter(py, signatures.map(i32::from))
+            .reshape([n_bonds, 3])?
+            .unbind(),
+    ))
+}
+
+/// Compare the neighbours of every atom with ideal structures.
+#[pyfunction]
+#[pyo3(signature = (positions, rmsd_max, cell = None, pbc = None))]
+fn polyhedral_template_matching(
+    py: Python<'_>,
+    positions: PyReadonlyArray2<'_, f64>,
+    rmsd_max: f64,
+    cell: Option<PyReadonlyArray2<'_, f64>>,
+    pbc: Option<[bool; 3]>,
+) -> PyResult<TemplateArrays> {
+    let owned = extract_system(positions, None, cell, pbc, None)?;
+    let matched = py
+        .allow_threads(|| structure::polyhedral_template_matching(&owned.as_view()?, rmsd_max))
+        .map_err(desc_err_to_py)?;
+    let atoms = || matched.iter();
+    Ok((
+        PyArray1::from_iter(py, atoms().map(|m| m.class as u32)).unbind(),
+        PyArray1::from_iter(py, atoms().map(|m| m.rmsd)).unbind(),
+        PyArray1::from_iter(py, atoms().flat_map(|m| m.quaternion))
+            .reshape([matched.len(), 4])?
+            .unbind(),
+        PyArray1::from_iter(py, atoms().map(|m| m.nearest_distance)).unbind(),
+    ))
+}
+
+/// Count the rings of three, four and five atoms: `(counts, atoms)`.
+#[pyfunction]
+#[pyo3(signature = (positions, cutoff, cell = None, pbc = None))]
+fn ring_census(
+    py: Python<'_>,
+    positions: PyReadonlyArray2<'_, f64>,
+    cutoff: f64,
+    cell: Option<PyReadonlyArray2<'_, f64>>,
+    pbc: Option<[bool; 3]>,
+) -> PyResult<(Py<PyArray1<isize>>, Py<PyArray2<isize>>)> {
+    let owned = extract_system(positions, None, cell, pbc, None)?;
+    let census = py
+        .allow_threads(|| structure::ring_census(&owned.as_view()?, cutoff))
+        .map_err(desc_err_to_py)?;
+    let n_atoms = census.atoms.len();
+    let atoms = census.atoms.into_iter().flatten();
+    Ok((
+        indices_to_py(py, census.counts.to_vec()),
+        PyArray1::from_iter(py, atoms.map(|k| k as isize))
+            .reshape([n_atoms, 3])?
+            .unbind(),
+    ))
+}
+
 #[pymodule]
 fn _rgdesc(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyPlan>()?;
@@ -1547,5 +1652,8 @@ fn _rgdesc(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(active_atoms, m)?)?;
     m.add_function(wrap_pyfunction!(fast_matmul, m)?)?;
     m.add_function(wrap_pyfunction!(is_enzyme_enabled, m)?)?;
+    m.add_function(wrap_pyfunction!(common_neighbors, m)?)?;
+    m.add_function(wrap_pyfunction!(polyhedral_template_matching, m)?)?;
+    m.add_function(wrap_pyfunction!(ring_census, m)?)?;
     Ok(())
 }

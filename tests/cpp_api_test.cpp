@@ -875,6 +875,99 @@ void test_second_order_and_pullback_metric() {
   verify_second_order_and_metric(st_qbar, pos, {}, "steinhardt_qbar");
 }
 
+void test_structure() {
+  /* A hexagonal close-packed crystal with the nearest distance 1 and two atoms in its cell. */
+  const std::vector<double> pos = {
+      0.0, 0.0, 0.0,
+      0.0, std::sqrt(1.0 / 3.0), std::sqrt(2.0 / 3.0),
+  };
+  const std::array<double, 9> cell = {
+      1.0, 0.0, 0.0,
+      -0.5, std::sqrt(0.75), 0.0,
+      0.0, 0.0, std::sqrt(8.0 / 3.0),
+  };
+  const auto crystal = rgdesc::SystemView::triclinic(pos, cell);
+
+  const auto fixed = rgdesc::common_neighbor_analysis(crystal, 1.2);
+  auto temporary = rgdesc::adaptive_common_neighbor_analysis(crystal);
+  const rgdesc::CommonNeighbors adaptive = std::move(temporary);
+  require_cond(!temporary && temporary.n_atoms() == 0u, "moved from", "structure");
+  for (const auto *all : {&fixed, &adaptive}) {
+    require_cond(static_cast<bool>(*all) && all->n_atoms() == 2u, "atoms", "structure");
+    for (size_t i = 0; i < all->n_atoms(); ++i) {
+      require_cond(all->classes()[i] == RGDESC_STRUCTURE_HCP, "class", "structure");
+      const auto neighbors = all->neighbors(i);
+      require_cond(neighbors.size() == 12u, "number of bonds", "structure");
+      size_t in_line = 0;
+      for (size_t k = 0; k < neighbors.size(); ++k) {
+        const auto shift = all->shift(i, k);
+        double squared = 0.0;
+        for (size_t xyz = 0; xyz < 3u; ++xyz) {
+          double r = pos[3u * neighbors[k] + xyz] - pos[3u * i + xyz];
+          for (size_t row = 0; row < 3u; ++row) {
+            r += shift[row] * cell[3u * row + xyz];
+          }
+          squared += r * r;
+        }
+        require_cond(std::abs(squared - 1.0) < 1e-12, "length of a bond", "structure");
+        const auto signature = all->signature(i, k);
+        require_cond(signature[0] == 4u && signature[1] == 2u, "signature", "structure");
+        in_line += signature[2] == 1u ? 1u : 0u;
+      }
+      require_cond(in_line == 6u, "six bonds of each kind", "structure");
+    }
+  }
+  require_cond(std::abs(fixed.cutoffs()[1] - 1.2) < 1e-12, "one cutoff", "structure");
+  const double between_shells = 0.5 * (1.0 + std::sqrt(2.0));
+  require_cond(
+      std::abs(adaptive.cutoffs()[1] - between_shells) < 1e-12, "cutoff of an atom", "structure");
+
+  /* The neighbours of the two atoms are turned by 60 degrees about z against each other. */
+  const auto matches = rgdesc::polyhedral_template_matching(crystal, 0.1);
+  require_cond(matches.classes.size() == 2u, "number of matches", "structure");
+  for (size_t i = 0; i < 2u; ++i) {
+    const auto &q = matches.quaternions[i];
+    require_cond(matches.classes[i] == RGDESC_STRUCTURE_HCP, "class of the template", "structure");
+    require_cond(matches.rmsd[i] < 1e-12, "deviation", "structure");
+    require_cond(
+        std::abs(matches.nearest_distances[i] - 1.0) < 1e-12, "nearest distance", "structure");
+    require_cond(std::abs(q[1]) < 1e-12 && std::abs(q[2]) < 1e-12, "axis", "structure");
+    require_cond(
+        std::abs(q[0] * q[0] + q[3] * q[3] - 1.0) < 1e-12, "unit quaternion", "structure");
+  }
+  const double cosines = matches.quaternions[0][0] + matches.quaternions[1][0];
+  require_cond(std::abs(cosines - 1.0 - std::sqrt(0.75)) < 1e-12, "angles", "structure");
+
+  /* Two triangles share an edge, and a square is far away from them. */
+  const std::vector<double> planar = {
+      0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.5, 0.8, 0.0, -0.5, 0.8, 0.0,
+      9.0, 0.0, 0.0, 10.0, 0.0, 0.0, 10.0, 1.0, 0.0, 9.0, 1.0, 0.0,
+  };
+  const auto census = rgdesc::ring_census(rgdesc::SystemView::free(planar), 1.2);
+  require_cond(census.counts == std::array<size_t, 3>{2u, 1u, 0u}, "rings", "structure");
+  require_cond(census.atoms.size() == 8u, "atoms of the census", "structure");
+  for (size_t i = 0; i < 8u; ++i) {
+    const std::array<uint32_t, 3> of_triangles = {i % 2u == 0u ? 2u : 1u, 0u, 0u};
+    const std::array<uint32_t, 3> of_square = {0u, 1u, 0u};
+    require_cond(
+        census.atoms[i] == (i < 4u ? of_triangles : of_square), "rings of an atom", "structure");
+  }
+
+  bool refused = false;
+  try {
+    (void)rgdesc::ring_census(crystal, 1.2);
+  } catch (const rgdesc::Error &e) {
+    refused = e.status() == RGDESC_ERR_INVALID_CONFIG;
+  }
+  require_cond(refused, "rings of a crystal", "structure");
+
+  const auto nothing = rgdesc::SystemView::free({});
+  require_cond(rgdesc::common_neighbor_analysis(nothing, 1.2).n_atoms() == 0u, "empty", "structure");
+  require_cond(
+      rgdesc::polyhedral_template_matching(nothing, 0.1).classes.empty(), "empty", "structure");
+  require_cond(rgdesc::ring_census(nothing, 1.2).atoms.empty(), "empty", "structure");
+}
+
 }  // namespace
 
 int main() {
@@ -887,6 +980,7 @@ int main() {
   test_periodic_and_config_parsers();
   test_pullback_and_active_atoms();
   test_second_order_and_pullback_metric();
+  test_structure();
 
   std::cout << "cpp_api_test: ALL PASSED\n";
   return 0;

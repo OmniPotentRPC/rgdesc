@@ -177,8 +177,8 @@ This documentation follows the [[https://diataxis.fr/][Diataxis]] framework:
   NEB and exact Riemannian pullback geometry (~PullbackMetric~), ~rgconf~ configuration
   messages, Strassen-Winograd and Enzyme acceleration, and wrapping custom external providers.
 - *Reference* documents every descriptor family (including second-order support),
-  ~PullbackMetric~ and certified Gram APIs, the C ABI wire discipline, and the
-  configuration structure.
+  ~PullbackMetric~ and certified Gram APIs, the structure of crystals and clusters, the C ABI
+  wire discipline, and the configuration structure.
 - *Explanation* covers the mathematical formulations (nonsingular homogeneous solid harmonics
   and dual 1-jets, Miller scaled modified Bessel recurrence and ODE, analytic Lowdin GTO
   orthogonalization, Exact Isometric Graph Immersion Theorem and Gauss sectional curvature,
@@ -211,6 +211,7 @@ This documentation follows the [[https://diataxis.fr/][Diataxis]] framework:
    :caption: Reference
 
    reference/descriptors
+   reference/structure
    reference/c_abi
    reference/configuration
 

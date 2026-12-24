@@ -25,14 +25,22 @@ use std::cell::RefCell;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::panic::AssertUnwindSafe;
 
+mod owned;
 mod sparse;
+mod structure;
 
 pub use sparse::{rgdesc_eval_sparse, rgdesc_sparse_free, rgdesc_sparse_t};
+pub use structure::{
+    RGDESC_STRUCTURE_BCC, RGDESC_STRUCTURE_FCC, RGDESC_STRUCTURE_HCP, RGDESC_STRUCTURE_ICOSAHEDRAL,
+    RGDESC_STRUCTURE_OTHER, RGDESC_STRUCTURE_SIMPLE_CUBIC, rgdesc_cna_free, rgdesc_cna_t,
+    rgdesc_structure_adaptive_cna, rgdesc_structure_cna, rgdesc_structure_ptm,
+    rgdesc_structure_rings,
+};
 
 /// Major ABI version matching `RGDESC_ABI_MAJOR` in `include/rgdesc_version.h`.
 pub const RGDESC_ABI_MAJOR: u32 = 1;
 /// Minor ABI version matching `RGDESC_ABI_MINOR` in `include/rgdesc_version.h`.
-pub const RGDESC_ABI_MINOR: u32 = 2;
+pub const RGDESC_ABI_MINOR: u32 = 3;
 
 pub const RGDESC_CELL_FREE: u32 = 0;
 pub const RGDESC_CELL_ORTHO: u32 = 1;

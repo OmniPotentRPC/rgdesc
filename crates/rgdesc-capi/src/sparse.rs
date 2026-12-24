@@ -1,11 +1,11 @@
 //! Per-atom features with sparse derivative blocks in memory that the library owns.
 
+use crate::owned::{Owning, address};
 use crate::{
-    OwnedSystemBuffers, RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR, borrow_plan, ffi_guard, map_core_error,
-    prepare_out, rgdesc_plan_t, rgdesc_status_t, rgdesc_system_t, rgdesc_version_t,
+    OwnedSystemBuffers, borrow_plan, ffi_guard, map_core_error, prepare_out, rgdesc_abi_version,
+    rgdesc_plan_t, rgdesc_status_t, rgdesc_system_t, rgdesc_version_t,
 };
 use rgdesc_core::PackedAtomEnvironments;
-use std::panic::AssertUnwindSafe;
 
 /// C-compatible per-atom features with sparse derivatives matching `rgdesc_sparse_t`.
 #[repr(C)]
@@ -24,46 +24,23 @@ pub struct rgdesc_sparse_t {
     pub blocks: *const f64,
 }
 
-/// `public` together with the arrays that it points to.
-///
-/// `public` is the first field, so that its address is the address of the allocation.
-/// Callers see only `public`; new fields can follow it in a minor version.
-#[repr(C)]
-struct OwnedSparse {
-    public: rgdesc_sparse_t,
-    _arrays: PackedAtomEnvironments,
-}
+impl Owning for rgdesc_sparse_t {
+    type Arrays = PackedAtomEnvironments;
 
-impl OwnedSparse {
-    fn new(arrays: PackedAtomEnvironments) -> Self {
+    fn pointing_to(arrays: &PackedAtomEnvironments) -> Self {
         Self {
-            public: rgdesc_sparse_t {
-                version: rgdesc_version_t {
-                    major: RGDESC_ABI_MAJOR,
-                    minor: RGDESC_ABI_MINOR,
-                },
-                flags: 0,
-                n_centers: arrays.center_indices.len(),
-                d_atom: arrays.d_atom,
-                n_blocks: arrays.support.len(),
-                features: address(&arrays.features),
-                center_indices: address(&arrays.center_indices),
-                center_species: address(&arrays.center_species),
-                support_offsets: address(&arrays.support_offsets),
-                support: address(&arrays.support),
-                blocks: address(&arrays.blocks),
-            },
-            _arrays: arrays,
+            version: rgdesc_abi_version(),
+            flags: 0,
+            n_centers: arrays.center_indices.len(),
+            d_atom: arrays.d_atom,
+            n_blocks: arrays.support.len(),
+            features: address(&arrays.features),
+            center_indices: address(&arrays.center_indices),
+            center_species: address(&arrays.center_species),
+            support_offsets: address(&arrays.support_offsets),
+            support: address(&arrays.support),
+            blocks: address(&arrays.blocks),
         }
-    }
-}
-
-/// Address of the first element, or null for an array without elements.
-fn address<T>(values: &[T]) -> *const T {
-    if values.is_empty() {
-        std::ptr::null()
-    } else {
-        values.as_ptr()
     }
 }
 
@@ -83,9 +60,8 @@ pub extern "C" fn rgdesc_eval_sparse(
             .inner
             .eval_sparse_environments(&view)
             .map_err(map_core_error)?;
-        let owned = Box::into_raw(Box::new(OwnedSparse::new(env.into_packed())));
         unsafe {
-            *out_sparse = owned.cast::<rgdesc_sparse_t>();
+            *out_sparse = rgdesc_sparse_t::allocate(env.into_packed());
         }
         Ok(())
     })
@@ -94,11 +70,7 @@ pub extern "C" fn rgdesc_eval_sparse(
 /// Release the result of [`rgdesc_eval_sparse`] (`NULL` is a safe no-op).
 #[unsafe(no_mangle)]
 pub extern "C" fn rgdesc_sparse_free(sparse: *mut rgdesc_sparse_t) {
-    let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        if !sparse.is_null() {
-            drop(unsafe { Box::from_raw(sparse.cast::<OwnedSparse>()) });
-        }
-    }));
+    rgdesc_sparse_t::release(sparse);
 }
 
 #[cfg(test)]
@@ -106,7 +78,7 @@ mod tests {
     use super::*;
     use crate::tests::{default_pair_cfg, default_soap_cfg, default_sys};
     use crate::{
-        RGDESC_AGG_PER_ATOM, RGDESC_AGG_SYSTEM_MEAN, rgdesc_eval_jacobian,
+        RGDESC_ABI_MAJOR, RGDESC_AGG_PER_ATOM, RGDESC_AGG_SYSTEM_MEAN, rgdesc_eval_jacobian,
         rgdesc_plan_create_morse, rgdesc_plan_create_soap, rgdesc_plan_destroy, rgdesc_plan_dim,
     };
     use rgdesc_status_t::{RGDESC_ERR_INVALID_CONFIG, RGDESC_ERR_NULL, RGDESC_OK};

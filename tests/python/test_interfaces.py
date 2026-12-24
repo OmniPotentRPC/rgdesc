@@ -13,10 +13,12 @@ import re
 import pytest
 
 ROOT = Path(__file__).parents[2]
+LIBRARY = [str(path) for path in sorted(ROOT.glob("crates/rgdesc-capi/src/*.rs"))]
 C_TYPES = {
     "char": "c_char",
     "double": "f64",
     "int": "c_int",
+    "int32_t": "i32",
     "rgdesc_cell_kind_t": "u32",
     "size_t": "usize",
     "uint8_t": "u8",
@@ -30,6 +32,7 @@ FORTRAN_TYPES = {
     "f64": "real(c_double)",
     "rgdesc_status_t": "integer(c_int)",
     "u8": "integer(c_int8_t)",
+    "u32": "integer(c_int32_t)",
     "usize": "integer(c_size_t)",
 }
 
@@ -70,11 +73,10 @@ def c_functions() -> Functions:
 
 
 def rust_functions() -> Functions:
-    source = read("crates/rgdesc-capi/src/lib.rs", "crates/rgdesc-capi/src/sparse.rs")
     functions: Functions = {}
     for name, arguments, result in re.findall(
         r"^#\[unsafe\(no_mangle\)\]\npub (?:unsafe )?extern \"C\" fn (\w+)\((.*?)\)(?: -> ([^{]+))? \{",
-        source,
+        read(*LIBRARY),
         re.S | re.M,
     ):
         pairs = [tuple(a.strip().split(": ")) for a in arguments.split(",") if a.strip()]
@@ -114,7 +116,7 @@ def fortran_arguments(kind: str) -> set[str]:
 
 def test_the_library_exports_the_functions_of_the_header() -> None:
     declared, exported = c_functions(), rust_functions()
-    assert len(declared) >= 45
+    assert len(declared) >= 50
     assert sorted(declared) == sorted(exported)
     for name in declared:
         assert declared[name] == exported[name], name
@@ -145,7 +147,7 @@ def test_the_structs_have_the_same_fields() -> None:
         name: re.findall(r"^    pub (\w+): (.+),$", body, re.M)
         for name, body in re.findall(
             r"^#\[repr\(C\)\]\n(?:#\[derive[^\]]*\]\n)?pub struct (\w+) \{\n(.*?)^\}",
-            read("crates/rgdesc-capi/src/lib.rs", "crates/rgdesc-capi/src/sparse.rs"),
+            read(*LIBRARY),
             re.S | re.M,
         )
     }
@@ -155,21 +157,21 @@ def test_the_structs_have_the_same_fields() -> None:
     }
     # The struct of DLPack comes from its own header.
     library.pop("DLManagedTensor")
-    assert len(declared) >= 9
+    assert len(declared) >= 10
     assert declared == library
 
 
 @pytest.mark.parametrize(
-    ("name", "pattern"),
+    ("names", "pattern"),
     [
-        ("crates/rgdesc-capi/src/lib.rs", r"^(?:pub const |    )(RGDESC_\w+)(?:: u32)? = (-?\d+)[;,]$"),
-        ("fortran/src/rgdesc_ffi.f90", r"parameter :: (RGDESC_\w+) = (-?\d+)_c_int(?:32_t)?$"),
+        (LIBRARY, r"^(?:pub const |    )(RGDESC_\w+)(?:: u32)? = (-?\d+)[;,]$"),
+        (["fortran/src/rgdesc_ffi.f90"], r"parameter :: (RGDESC_\w+) = (-?\d+)_c_int(?:32_t)?$"),
     ],
     ids=["library", "Fortran"],
 )
-def test_the_constants_have_the_same_values(name: str, pattern: str) -> None:
+def test_the_constants_have_the_same_values(names: list[str], pattern: str) -> None:
     declared = dict(re.findall(r"^#define (RGDESC_ABI_\w+) (\d+)u$", header(), re.M))
     for body in re.findall(r"^typedef enum \w+ \{(.*?)^\}", header(), re.S | re.M):
         declared |= dict(re.findall(r"^\s*(RGDESC_\w+) = (-?\d+)", body, re.M))
-    assert len(declared) >= 27
-    assert dict(re.findall(pattern, read(name), re.M)) == declared
+    assert len(declared) >= 33
+    assert dict(re.findall(pattern, read(*names), re.M)) == declared

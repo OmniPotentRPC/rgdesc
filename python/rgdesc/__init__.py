@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from enum import IntEnum
 import json
 from typing import Any, NamedTuple, Sequence
 
@@ -10,23 +11,31 @@ import numpy as np
 from . import _rgdesc
 from ._rgdesc import PyPlan, PyPullbackMetric
 
-__version__ = "0.4.2"
+__version__ = "0.4.3"
 
 __all__ = [
     "__version__",
+    "CommonNeighbors",
     "DLPackTensor",
     "Plan",
     "PullbackMetric",
     "PyPlan",
     "PyPullbackMetric",
+    "RingCensus",
     "SparseEnvironments",
+    "StructureClass",
+    "TemplateMatches",
     "active_atoms",
+    "adaptive_common_neighbor_analysis",
     "certified_weighted_gram",
+    "common_neighbor_analysis",
     "eval_atoms",
     "fast_matmul",
     "from_ase",
     "is_enzyme_enabled",
+    "polyhedral_template_matching",
     "pullback",
+    "ring_census",
     "to_dlpack",
 ]
 
@@ -119,6 +128,81 @@ class SparseEnvironments(NamedTuple):
     """Index of each block's atom among the moving atoms, shape ``(n_blocks,)``."""
     blocks: np.ndarray
     """Derivative blocks, shape ``(n_blocks, 3, d_atom)``."""
+
+
+class StructureClass(IntEnum):
+    """Structural class of an atom."""
+
+    FCC = 0
+    """Face-centred cubic."""
+    HCP = 1
+    """Hexagonal close packed."""
+    BCC = 2
+    """Body-centred cubic."""
+    ICOSAHEDRAL = 3
+    """Centre of an icosahedron."""
+    SIMPLE_CUBIC = 4
+    """Simple cubic, a class of the template matching only."""
+    OTHER = 5
+    """None of these."""
+
+
+class CommonNeighbors(NamedTuple):
+    """Structural class of every atom from the bonds around it, and these bonds.
+
+    Atom ``i`` has the bonds ``offsets[i]`` to ``offsets[i + 1] - 1``, nearest first. Bond ``b``
+    goes to the image of atom ``neighbors[b]`` that is displaced by ``shifts[b] @ cell``. With one
+    cutoff for all atoms every bond is listed at both of its atoms. With a cutoff for every atom
+    the bonds go to its 12 or 14 nearest neighbours, and these can have nearer ones and no bond to
+    it.
+    """
+
+    classes: np.ndarray
+    """Class of each atom, shape ``(n_atoms,)``, a value of :class:`StructureClass`."""
+    cutoffs: np.ndarray
+    """Distance below which two atoms around each atom are bonded, shape ``(n_atoms,)``."""
+    offsets: np.ndarray
+    """First bond of each atom and the number of all bonds, shape ``(n_atoms + 1,)``."""
+    neighbors: np.ndarray
+    """Atom at the other end of each bond, shape ``(n_bonds,)``."""
+    shifts: np.ndarray
+    """Lattice shift of the image at the other end of each bond, shape ``(n_bonds, 3)``."""
+    signatures: np.ndarray
+    """Signature of each bond, shape ``(n_bonds, 3)``.
+
+    The numbers are the common neighbours of the two atoms, the bonds between these, and the
+    bonds in the longest chain of them. The third number is 0 when the second one is above 12.
+    Numbers above 255 are given as 255.
+    """
+
+
+class TemplateMatches(NamedTuple):
+    """Closest ideal structure of every atom."""
+
+    classes: np.ndarray
+    """Class of each atom, shape ``(n_atoms,)``, a value of :class:`StructureClass`."""
+    rmsd: np.ndarray
+    """Deviation of each atom, shape ``(n_atoms,)``.
+
+    It is the root of the mean squared distance between the atoms and the points of the template,
+    in units of the mean distance of the neighbours in it, and infinite for an atom that no
+    template fits.
+    """
+    quaternions: np.ndarray
+    """Unit quaternions ``w, x, y, z`` of the rotations from the template to the atoms, shape
+    ``(n_atoms, 4)``."""
+    nearest_distances: np.ndarray
+    """Distance of the nearest neighbours in the scaled template, shape ``(n_atoms,)``, NaN for
+    an atom that no template fits."""
+
+
+class RingCensus(NamedTuple):
+    """Triangles, squares and pentagons of bonded atoms in which no other two are bonded."""
+
+    counts: np.ndarray
+    """Their numbers in the whole system, shape ``(3,)``."""
+    atoms: np.ndarray
+    """Numbers of those that go through each atom, shape ``(n_atoms, 3)``."""
 
 
 class Plan:
@@ -780,3 +864,74 @@ def fast_matmul(
 def is_enzyme_enabled() -> bool:
     """Return ``True`` when compiled with LLVM Enzyme ``autodiff`` support."""
     return _rgdesc.is_enzyme_enabled()
+
+
+def common_neighbor_analysis(
+    positions: Any,
+    cutoff: float,
+    cell: Any | None = None,
+    pbc: Sequence[bool] | bool | None = None,
+) -> CommonNeighbors:
+    """Classify every atom by the bonds around it, where atoms closer than ``cutoff`` are bonded.
+
+    For a close-packed crystal the cutoff belongs between the first and the second shell of
+    neighbours, for a body-centred one between the second and the third.
+    """
+    return CommonNeighbors(
+        *_rgdesc.common_neighbors(
+            _as_positions(positions), float(cutoff), cell=_as_cell(cell), pbc=_as_pbc(pbc)
+        )
+    )
+
+
+def adaptive_common_neighbor_analysis(
+    positions: Any,
+    cell: Any | None = None,
+    pbc: Sequence[bool] | bool | None = None,
+) -> CommonNeighbors:
+    """Classify every atom by the bonds around it, with a cutoff from its nearest neighbours.
+
+    The cutoff of an atom follows from the distances of its 12 or 14 nearest neighbours. An atom
+    with fewer than 12 neighbours has no bond, the cutoff 0 and the class
+    :attr:`StructureClass.OTHER`.
+    """
+    return CommonNeighbors(
+        *_rgdesc.common_neighbors(_as_positions(positions), cell=_as_cell(cell), pbc=_as_pbc(pbc))
+    )
+
+
+def polyhedral_template_matching(
+    positions: Any,
+    rmsd_max: float,
+    cell: Any | None = None,
+    pbc: Sequence[bool] | bool | None = None,
+) -> TemplateMatches:
+    """Compare the neighbours of every atom with ideal structures.
+
+    An atom gets the class of the closest template when its deviation is at most ``rmsd_max``,
+    which is not negative and can be infinite. The cubic templates have the axes of the unit cell
+    along the coordinates. The layers of the hexagonal one are normal to ``z``, with a neighbour
+    along ``x``.
+    """
+    return TemplateMatches(
+        *_rgdesc.polyhedral_template_matching(
+            _as_positions(positions), float(rmsd_max), cell=_as_cell(cell), pbc=_as_pbc(pbc)
+        )
+    )
+
+
+def ring_census(
+    positions: Any,
+    cutoff: float,
+    cell: Any | None = None,
+    pbc: Sequence[bool] | bool | None = None,
+) -> RingCensus:
+    """Count the rings of three, four and five bonded atoms in which no other two are bonded.
+
+    Two atoms closer than ``cutoff`` are bonded. A periodic system raises ``ValueError``.
+    """
+    return RingCensus(
+        *_rgdesc.ring_census(
+            _as_positions(positions), float(cutoff), cell=_as_cell(cell), pbc=_as_pbc(pbc)
+        )
+    )

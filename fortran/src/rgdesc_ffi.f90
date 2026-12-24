@@ -5,7 +5,7 @@ module rgdesc_ffi
   public
 
   integer(c_int32_t), parameter :: RGDESC_ABI_MAJOR = 1_c_int32_t
-  integer(c_int32_t), parameter :: RGDESC_ABI_MINOR = 2_c_int32_t
+  integer(c_int32_t), parameter :: RGDESC_ABI_MINOR = 3_c_int32_t
 
   integer(c_int), parameter :: RGDESC_OK = 0_c_int
   integer(c_int), parameter :: RGDESC_ERR_NULL = -1_c_int
@@ -37,6 +37,13 @@ module rgdesc_ffi
   integer(c_int32_t), parameter :: RGDESC_NORM_NONE = 0_c_int32_t
   integer(c_int32_t), parameter :: RGDESC_NORM_L2_UNIT = 1_c_int32_t
   integer(c_int32_t), parameter :: RGDESC_NORM_CONTRACTIVE_L2 = 2_c_int32_t
+
+  integer(c_int32_t), parameter :: RGDESC_STRUCTURE_FCC = 0_c_int32_t
+  integer(c_int32_t), parameter :: RGDESC_STRUCTURE_HCP = 1_c_int32_t
+  integer(c_int32_t), parameter :: RGDESC_STRUCTURE_BCC = 2_c_int32_t
+  integer(c_int32_t), parameter :: RGDESC_STRUCTURE_ICOSAHEDRAL = 3_c_int32_t
+  integer(c_int32_t), parameter :: RGDESC_STRUCTURE_SIMPLE_CUBIC = 4_c_int32_t
+  integer(c_int32_t), parameter :: RGDESC_STRUCTURE_OTHER = 5_c_int32_t
 
   type, bind(c) :: rgdesc_version_t
     integer(c_int32_t) :: major = RGDESC_ABI_MAJOR
@@ -155,6 +162,21 @@ module rgdesc_ffi
     type(c_ptr) :: support = c_null_ptr
     type(c_ptr) :: blocks = c_null_ptr
   end type rgdesc_sparse_t
+
+  !> Result of a common-neighbour analysis. The library owns it with its arrays, whose indices
+  !> start at 0.
+  type, bind(c) :: rgdesc_cna_t
+    type(rgdesc_version_t) :: version = rgdesc_version_t(RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR)
+    integer(c_int64_t) :: flags = 0_c_int64_t
+    integer(c_size_t) :: n_atoms = 0_c_size_t
+    integer(c_size_t) :: n_bonds = 0_c_size_t
+    type(c_ptr) :: classes = c_null_ptr
+    type(c_ptr) :: cutoffs = c_null_ptr
+    type(c_ptr) :: offsets = c_null_ptr
+    type(c_ptr) :: neighbors = c_null_ptr
+    type(c_ptr) :: shifts = c_null_ptr
+    type(c_ptr) :: signatures = c_null_ptr
+  end type rgdesc_cna_t
 
   interface
     function rgdesc_abi_version() bind(c, name="rgdesc_abi_version")
@@ -619,5 +641,54 @@ module rgdesc_ffi
       type(c_ptr), value :: mean_sectional_curvature_out
       integer(c_int) :: rgdesc_pullback_metric_scalar_curvature
     end function rgdesc_pullback_metric_scalar_curvature
+
+    ! Structure of crystals and clusters
+
+    !> Address of a `rgdesc_cna_t`, to be released with `rgdesc_cna_free`.
+    function rgdesc_structure_cna(sys, cutoff, out_cna) bind(c, name="rgdesc_structure_cna")
+      import :: c_double, c_int, c_ptr, rgdesc_system_t
+      type(rgdesc_system_t), intent(in) :: sys
+      real(c_double), value :: cutoff
+      type(c_ptr), intent(out) :: out_cna
+      integer(c_int) :: rgdesc_structure_cna
+    end function rgdesc_structure_cna
+
+    !> Address of a `rgdesc_cna_t`, to be released with `rgdesc_cna_free`.
+    function rgdesc_structure_adaptive_cna(sys, out_cna) &
+        bind(c, name="rgdesc_structure_adaptive_cna")
+      import :: c_int, c_ptr, rgdesc_system_t
+      type(rgdesc_system_t), intent(in) :: sys
+      type(c_ptr), intent(out) :: out_cna
+      integer(c_int) :: rgdesc_structure_adaptive_cna
+    end function rgdesc_structure_adaptive_cna
+
+    subroutine rgdesc_cna_free(cna) bind(c, name="rgdesc_cna_free")
+      import :: c_ptr
+      type(c_ptr), value :: cna
+    end subroutine rgdesc_cna_free
+
+    !> Every array has one entry for each atom, and `out_quaternions` four of them.
+    function rgdesc_structure_ptm(sys, rmsd_max, out_classes, out_rmsd, out_quaternions, &
+        out_nearest_distances) bind(c, name="rgdesc_structure_ptm")
+      import :: c_double, c_int, c_int32_t, rgdesc_system_t
+      type(rgdesc_system_t), intent(in) :: sys
+      real(c_double), value :: rmsd_max
+      integer(c_int32_t), intent(out) :: out_classes(*)
+      real(c_double), intent(out) :: out_rmsd(*)
+      real(c_double), intent(out) :: out_quaternions(*)
+      real(c_double), intent(out) :: out_nearest_distances(*)
+      integer(c_int) :: rgdesc_structure_ptm
+    end function rgdesc_structure_ptm
+
+    !> `out_atoms` has three entries for each atom.
+    function rgdesc_structure_rings(sys, cutoff, out_counts, out_atoms) &
+        bind(c, name="rgdesc_structure_rings")
+      import :: c_double, c_int, c_int32_t, c_size_t, rgdesc_system_t
+      type(rgdesc_system_t), intent(in) :: sys
+      real(c_double), value :: cutoff
+      integer(c_size_t), intent(out) :: out_counts(3)
+      integer(c_int32_t), intent(out) :: out_atoms(*)
+      integer(c_int) :: rgdesc_structure_rings
+    end function rgdesc_structure_rings
   end interface
 end module rgdesc_ffi

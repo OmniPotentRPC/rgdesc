@@ -10,7 +10,7 @@ authors:
 repository-code: "https://github.com/OmniPotentRPC/rgdesc"
 url: "https://rgdesc.rgoswami.me"
 license: MIT
-version: 0.4.2
+version: 0.4.3
 date-released: "2026-12-23"
 keywords:
   - atomistic descriptors

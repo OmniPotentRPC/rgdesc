@@ -44,6 +44,9 @@ NUMBERED(rgdesc_pullback_config_t, 6, {1, 2}, 3, 4, 5, 6)
 NUMBERED(rgdesc_sparse_t, 12, {1, 2}, 3, 4, 5, 6, ADDRESS(double, 7), ADDRESS(size_t, 8),
          ADDRESS(uint32_t, 9), ADDRESS(size_t, 10), ADDRESS(size_t, 11), ADDRESS(double, 12))
 
+NUMBERED(rgdesc_cna_t, 11, {1, 2}, 3, 4, 5, ADDRESS(uint32_t, 6), ADDRESS(double, 7),
+         ADDRESS(size_t, 8), ADDRESS(size_t, 9), ADDRESS(int32_t, 10), ADDRESS(uint8_t, 11))
+
 #define DEFAULTS(type, value) \
   void default_##type(type *x) { *x = (value); }
 

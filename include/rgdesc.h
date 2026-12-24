@@ -107,6 +107,22 @@ typedef enum rgdesc_normalization_t {
   RGDESC_NORM_CONTRACTIVE_L2 = 2
 } rgdesc_normalization_t;
 
+/** Structural class of an atom. */
+typedef enum rgdesc_structure_class_t {
+  /** Face-centred cubic. */
+  RGDESC_STRUCTURE_FCC = 0,
+  /** Hexagonal close packed. */
+  RGDESC_STRUCTURE_HCP = 1,
+  /** Body-centred cubic. */
+  RGDESC_STRUCTURE_BCC = 2,
+  /** Centre of an icosahedron. */
+  RGDESC_STRUCTURE_ICOSAHEDRAL = 3,
+  /** Simple cubic, a class of the template matching only. */
+  RGDESC_STRUCTURE_SIMPLE_CUBIC = 4,
+  /** None of these. */
+  RGDESC_STRUCTURE_OTHER = 5
+} rgdesc_structure_class_t;
+
 /**
  * Borrowed view of an atomistic configuration.
  *
@@ -281,6 +297,46 @@ typedef struct rgdesc_sparse_t {
   /** Derivatives `[n_blocks, 3, d_atom]`. */
   const double *blocks;
 } rgdesc_sparse_t;
+
+/**
+ * Structural class of every atom from the bonds around it, and these bonds.
+ *
+ * `rgdesc_structure_cna` and `rgdesc_structure_adaptive_cna` allocate the struct together
+ * with its arrays, and `rgdesc_cna_free` releases both. The arrays are contiguous and
+ * row-major. An array without elements is `NULL`.
+ *
+ * The bonds of atom `i` are `offsets[i] <= b < offsets[i + 1]`, nearest first. Bond `b` goes to
+ * the image of atom `neighbors[b]` that is displaced by `shifts[3 * b + k]` times lattice vector
+ * `k`, for `k` from 0 to 2. With one cutoff for all atoms every bond is listed at both of its
+ * atoms. With a cutoff for every atom the bonds go to its 12 or 14 nearest neighbours, and these
+ * can have nearer ones and no bond to it.
+ */
+typedef struct rgdesc_cna_t {
+  /** ABI version of the library that filled the struct. */
+  rgdesc_version_t version;
+  /** Reserved bitmask flags (`0`). */
+  uint64_t flags;
+  /** Number of atoms. */
+  size_t n_atoms;
+  /** Number of bonds of all atoms together. */
+  size_t n_bonds;
+  /** Class of each atom `[n_atoms]`, a value of `rgdesc_structure_class_t`. */
+  const uint32_t *classes;
+  /** Distance below which two atoms around each atom are bonded `[n_atoms]`. */
+  const double *cutoffs;
+  /** First bond of each atom, and `n_bonds` as the last entry `[n_atoms + 1]`. */
+  const size_t *offsets;
+  /** Atom at the other end of each bond `[n_bonds]`. */
+  const size_t *neighbors;
+  /** Lattice shift of the image at the other end of each bond `[n_bonds, 3]`. */
+  const int32_t *shifts;
+  /**
+   * Signature of each bond `[n_bonds, 3]`: the common neighbours of its two atoms, the bonds
+   * between these, and the bonds in the longest chain of them. The third number is 0 when the
+   * second one is above 12. Numbers above 255 are given as 255.
+   */
+  const uint8_t *signatures;
+} rgdesc_cna_t;
 
 /** Opaque precomputed descriptor evaluation plan. */
 typedef struct rgdesc_plan_t rgdesc_plan_t;
@@ -947,6 +1003,86 @@ rgdesc_status_t rgdesc_pullback_metric_scalar_curvature(
     double *mean_curvature_norm_out,
     double *frobenius_ii_sq_out,
     double *mean_sectional_curvature_out);
+
+/* ========================================================================= *
+ * Structure of Crystals and Clusters                                        *
+ * ========================================================================= */
+
+/**
+ * Classify every atom by the bonds around it, where two atoms closer than `cutoff` are bonded.
+ *
+ * For a close-packed crystal the cutoff belongs between the first and the second shell of
+ * neighbours, for a body-centred one between the second and the third.
+ *
+ * The caller releases `*out_cna` with `rgdesc_cna_free`. After an error it is `NULL`.
+ */
+rgdesc_status_t rgdesc_structure_cna(
+    const rgdesc_system_t *sys,
+    double cutoff,
+    rgdesc_cna_t **out_cna);
+
+/**
+ * Classify every atom by the bonds around it, with a cutoff from the distances of its 12 or 14
+ * nearest neighbours.
+ *
+ * An atom with fewer than 12 neighbours has no bond, the cutoff 0 and the class
+ * `RGDESC_STRUCTURE_OTHER`.
+ *
+ * The caller releases `*out_cna` with `rgdesc_cna_free`. After an error it is `NULL`.
+ */
+rgdesc_status_t rgdesc_structure_adaptive_cna(
+    const rgdesc_system_t *sys,
+    rgdesc_cna_t **out_cna);
+
+/** Release the result of a common-neighbour analysis (`NULL` is a safe no-op). */
+void rgdesc_cna_free(rgdesc_cna_t *cna);
+
+/**
+ * Compare the neighbours of every atom with ideal structures (polyhedral template matching).
+ *
+ * The cubic templates have the axes of the unit cell along the coordinates. The layers of the
+ * hexagonal one are normal to `z`, with a neighbour along `x`.
+ *
+ * All four output pointers are optional (may be `NULL`).
+ *
+ * @param sys                   Atomic system.
+ * @param rmsd_max              Largest deviation at which an atom gets the class of the closest
+ *                              template, not negative. It can be infinite.
+ * @param out_classes           Classes `[n_atoms]`, values of `rgdesc_structure_class_t`.
+ * @param out_rmsd              Deviations `[n_atoms]`: the root of the mean squared distance
+ *                              between the atoms and the points of the closest template, in
+ *                              units of the mean distance of the neighbours in it. Infinite for
+ *                              an atom that no template fits.
+ * @param out_quaternions       Unit quaternions `[n_atoms, 4]` in the order `w, x, y, z` of the
+ *                              rotations from the template to the atoms.
+ * @param out_nearest_distances Distances of the nearest neighbours in the scaled template
+ *                              `[n_atoms]`. NaN for an atom that no template fits.
+ */
+rgdesc_status_t rgdesc_structure_ptm(
+    const rgdesc_system_t *sys,
+    double rmsd_max,
+    uint32_t *out_classes,
+    double *out_rmsd,
+    double *out_quaternions,
+    double *out_nearest_distances);
+
+/**
+ * Count the rings of three, four and five bonded atoms in which no other two atoms are bonded.
+ *
+ * A periodic system returns `RGDESC_ERR_INVALID_CONFIG`. Both output pointers are optional (may
+ * be `NULL`).
+ *
+ * @param sys        Atomic system without a periodic axis.
+ * @param cutoff     Distance below which two atoms are bonded.
+ * @param out_counts Numbers of triangles, squares and pentagons.
+ * @param out_atoms  Numbers of triangles, squares and pentagons through each atom
+ *                   `[n_atoms, 3]`.
+ */
+rgdesc_status_t rgdesc_structure_rings(
+    const rgdesc_system_t *sys,
+    double cutoff,
+    size_t out_counts[3],
+    uint32_t *out_atoms);
 
 #ifdef __cplusplus
 }

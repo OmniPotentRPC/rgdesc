@@ -1,5 +1,5 @@
 project('rgdesc-fortran', 'fortran',
-  version: '0.4.2',
+  version: '0.4.3',
   license: 'MIT',
   default_options: ['warning_level=2', 'buildtype=release']
 )
@@ -19,6 +19,7 @@ rgdesc_fortran_dep = declare_dependency(
 
 tests = {
   'test_rgdesc': [],
+  'test_structure': [],
   'test_systems': [],
 }
 # The layout test reads the C header with a C compiler.

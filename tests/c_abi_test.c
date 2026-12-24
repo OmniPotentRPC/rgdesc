@@ -1303,6 +1303,103 @@ static void test_second_order_and_pullback_metric(void) {
   rgdesc_plan_destroy(st_qbar);
 }
 
+static void test_structure(void) {
+  /* A hexagonal close-packed crystal with the nearest distance 1 and two atoms in its cell. */
+  const double pos[6] = {0.0, 0.0, 0.0, 0.0, sqrt(1.0 / 3.0), sqrt(2.0 / 3.0)};
+  const double cell[9] = {
+      1.0, 0.0, 0.0,
+      -0.5, sqrt(0.75), 0.0,
+      0.0, 0.0, sqrt(8.0 / 3.0),
+  };
+  rgdesc_system_t crystal = rgdesc_system_default();
+  crystal.n_atoms = 2u;
+  crystal.positions = pos;
+  crystal.cell_kind = RGDESC_CELL_TRICLINIC;
+  memcpy(crystal.cell, cell, sizeof cell);
+  memset(crystal.periodic, 1, sizeof crystal.periodic);
+
+  rgdesc_cna_t *results[2] = {NULL, NULL};
+  check_ok(rgdesc_structure_cna(&crystal, 1.2, &results[0]), "structure_cna");
+  check_ok(rgdesc_structure_adaptive_cna(&crystal, &results[1]), "structure_adaptive_cna");
+  const double cutoffs[2] = {1.2, 0.5 * (1.0 + sqrt(2.0))};
+  for (size_t m = 0; m < 2u; ++m) {
+    const rgdesc_cna_t *cna = results[m];
+    require_cond(cna->version.major == RGDESC_ABI_MAJOR, "version", "structure");
+    require_cond(cna->n_atoms == 2u && cna->n_bonds == 24u, "number of bonds", "structure");
+    require_cond(cna->offsets[0] == 0u, "first offset", "structure");
+    for (size_t i = 0; i < 2u; ++i) {
+      require_cond(cna->classes[i] == RGDESC_STRUCTURE_HCP, "class", "structure");
+      require_cond(fabs(cna->cutoffs[i] - cutoffs[m]) < 1e-12, "cutoff", "structure");
+      require_cond(cna->offsets[i + 1u] == 12u * (i + 1u), "offset", "structure");
+      size_t in_line = 0u;
+      for (size_t b = cna->offsets[i]; b < cna->offsets[i + 1u]; ++b) {
+        double squared = 0.0;
+        for (size_t xyz = 0; xyz < 3u; ++xyz) {
+          double r = pos[3u * cna->neighbors[b] + xyz] - pos[3u * i + xyz];
+          for (size_t k = 0; k < 3u; ++k) {
+            r += cna->shifts[3u * b + k] * cell[3u * k + xyz];
+          }
+          squared += r * r;
+        }
+        require_cond(fabs(squared - 1.0) < 1e-12, "length of a bond", "structure");
+        const uint8_t *signature = cna->signatures + 3u * b;
+        require_cond(signature[0] == 4u && signature[1] == 2u, "signature", "structure");
+        require_cond(signature[2] == 1u || signature[2] == 2u, "longest chain", "structure");
+        in_line += signature[2] == 1u;
+      }
+      require_cond(in_line == 6u, "six bonds of each kind", "structure");
+    }
+    rgdesc_cna_free(results[m]);
+  }
+  rgdesc_cna_free(NULL);
+  require_cond(
+      rgdesc_structure_cna(&crystal, -1.0, &results[0]) == RGDESC_ERR_INVALID_CONFIG &&
+          results[0] == NULL,
+      "NULL after an error",
+      "structure");
+
+  /* The neighbours of the two atoms are turned by 60 degrees about z against each other. */
+  uint32_t classes[2];
+  double rmsd[2];
+  double quaternions[8];
+  double nearest[2];
+  check_ok(
+      rgdesc_structure_ptm(&crystal, 0.1, classes, rmsd, quaternions, nearest), "structure_ptm");
+  for (size_t i = 0; i < 2u; ++i) {
+    const double *q = quaternions + 4u * i;
+    require_cond(classes[i] == RGDESC_STRUCTURE_HCP, "class of the template", "structure");
+    require_cond(rmsd[i] < 1e-12, "deviation", "structure");
+    require_cond(fabs(nearest[i] - 1.0) < 1e-12, "nearest distance", "structure");
+    require_cond(fabs(q[1]) < 1e-12 && fabs(q[2]) < 1e-12, "axis", "structure");
+    require_cond(fabs(q[0] * q[0] + q[3] * q[3] - 1.0) < 1e-12, "unit quaternion", "structure");
+  }
+  require_cond(
+      fabs(quaternions[0] + quaternions[4] - 1.0 - sqrt(0.75)) < 1e-12, "angles", "structure");
+
+  /* Two triangles share an edge, and a square is far away from them. */
+  const double planar[24] = {
+      0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.5, 0.8, 0.0, -0.5, 0.8, 0.0,
+      9.0, 0.0, 0.0, 10.0, 0.0, 0.0, 10.0, 1.0, 0.0, 9.0, 1.0, 0.0,
+  };
+  const size_t expected_counts[3] = {2u, 1u, 0u};
+  const uint32_t expected_atoms[24] = {
+      2u, 0u, 0u, 1u, 0u, 0u, 2u, 0u, 0u, 1u, 0u, 0u,
+      0u, 1u, 0u, 0u, 1u, 0u, 0u, 1u, 0u, 0u, 1u, 0u,
+  };
+  rgdesc_system_t cluster = rgdesc_system_default();
+  cluster.n_atoms = 8u;
+  cluster.positions = planar;
+  size_t counts[3];
+  uint32_t atoms[24];
+  check_ok(rgdesc_structure_rings(&cluster, 1.2, counts, atoms), "structure_rings");
+  require_cond(memcmp(counts, expected_counts, sizeof counts) == 0, "rings", "structure");
+  require_cond(memcmp(atoms, expected_atoms, sizeof atoms) == 0, "rings of an atom", "structure");
+  require_cond(
+      rgdesc_structure_rings(&crystal, 1.2, counts, NULL) == RGDESC_ERR_INVALID_CONFIG,
+      "rings of a crystal",
+      "structure");
+}
+
 int main(void) {
   test_oas_sample_count();
   test_abi_and_errors();
@@ -1312,6 +1409,7 @@ int main(void) {
   test_ini_and_toml_parsers();
   test_pullback_and_active_atoms();
   test_second_order_and_pullback_metric();
+  test_structure();
   printf("c_abi_test: ALL PASSED\n");
   return 0;
 }

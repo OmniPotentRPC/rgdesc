@@ -2,7 +2,7 @@
 #+OPTIONS: toc:nil num:nil
 
 ~include/rgdesc.h~ defines the stable C99/C11 Application Binary Interface
-(major ~1~, minor ~2~) exported by ~crates/rgdesc-capi~ (~librgdesc~).
+(major ~1~, minor ~3~) exported by ~crates/rgdesc-capi~ (~librgdesc~).
 ~include/rgdesc.hpp~ layers a header-only C++20 RAII wrapper over it.
 
 * Wire discipline and ABI versioning
@@ -61,6 +61,10 @@ a thread-local NUL-terminated UTF-8 diagnostic string (valid until the next
   ~RGDESC_AGG_SPECIES_MEAN~ (3), ~RGDESC_AGG_SPECIES_LEFTOVER~ (4).
 - *~rgdesc_normalization_t~*: ~RGDESC_NORM_NONE~ (0),
   ~RGDESC_NORM_L2_UNIT~ (1), ~RGDESC_NORM_CONTRACTIVE_L2~ (2).
+- *~rgdesc_structure_class_t~*: ~RGDESC_STRUCTURE_FCC~ (0),
+  ~RGDESC_STRUCTURE_HCP~ (1), ~RGDESC_STRUCTURE_BCC~ (2),
+  ~RGDESC_STRUCTURE_ICOSAHEDRAL~ (3), ~RGDESC_STRUCTURE_SIMPLE_CUBIC~ (4),
+  ~RGDESC_STRUCTURE_OTHER~ (5).
 
 * Wire structs and default initializers
 
@@ -88,6 +92,19 @@ array without elements is ~NULL~.
 | ~blocks~          | ~[n_blocks, 3, d_atom]~   | ~blocks[(3 * b + xyz) * d_atom + f]~ is the derivative of feature ~f~ of centre ~c~ with respect to coordinate ~xyz~ of moving atom ~support[b]~. |
 
 A derivative without a block is zero.
+
+~rgdesc_cna_t~ is a result as well. ~rgdesc_structure_cna~ and
+~rgdesc_structure_adaptive_cna~ allocate it, and ~rgdesc_cna_free~ releases it. It
+holds the numbers ~n_atoms~ and ~n_bonds~ and these arrays:
+
+| Field        | Shape           | Content                                                                                   |
+|--------------+-----------------+-------------------------------------------------------------------------------------------|
+| ~classes~    | ~[n_atoms]~     | Class of every atom, a value of ~rgdesc_structure_class_t~.                               |
+| ~cutoffs~    | ~[n_atoms]~     | Distance below which two atoms around every atom are bonded.                              |
+| ~offsets~    | ~[n_atoms + 1]~ | Atom ~i~ has the bonds ~offsets[i]~ to ~offsets[i + 1] - 1~, nearest first.               |
+| ~neighbors~  | ~[n_bonds]~     | Index of the atom at the other end of every bond.                                         |
+| ~shifts~     | ~[n_bonds, 3]~  | Lattice shift of the image at the other end.                                              |
+| ~signatures~ | ~[n_bonds, 3]~  | Common neighbours of the two atoms, bonds between them, and bonds in their longest chain. |
 
 Opaque handles:
 - ~rgdesc_plan_t~: precomputed descriptor evaluation plan.
@@ -231,6 +248,24 @@ shrinkage when ~damping == 0.0~):
   (pass ~per_atom_b = NULL~ for single-frame median-deviation screening, or
   non-NULL for endpoint difference ~per_atom_a - per_atom_b~).
 
+** Structure of crystals and clusters
+
+- ~rgdesc_structure_cna(sys, cutoff, &out_cna)~: common-neighbour analysis with
+  one cutoff.
+- ~rgdesc_structure_adaptive_cna(sys, &out_cna)~: the same with a cutoff for
+  every atom.
+- ~rgdesc_cna_free(cna)~ (safe no-op on ~NULL~)
+- ~rgdesc_structure_ptm(sys, rmsd_max, out_classes, out_rmsd, out_quaternions, out_nearest_distances)~:
+  polyhedral template matching. ~out_quaternions~ takes ~4 * n_atoms~ numbers and
+  the others take ~n_atoms~. Each of the four may be ~NULL~.
+- ~rgdesc_structure_rings(sys, cutoff, out_counts, out_atoms)~: the number of
+  triangles, squares and pentagons in ~out_counts[3]~, and the number of them
+  through every atom in ~out_atoms~ (~3 * n_atoms~). Both may be ~NULL~. A
+  periodic system returns ~RGDESC_ERR_INVALID_CONFIG~.
+
+The page on the structure of crystals and clusters describes the analyses and
+their results.
+
 * Zero-copy DLPack export
 
 ~rgdesc_eval_dlpack(plan, sys, &out_tensor)~ evaluates the descriptor vector and
@@ -270,7 +305,16 @@ Namespace ~rgdesc~ provides:
   exposing ~ndim()~, ~shape()~, ~size()~, ~data()~, ~span()~, ~release()~).
 - ~rgdesc::SystemView~ (~free~, ~orthorhombic~, ~triclinic~ constructors using
   ~std::span~).
-- Free functions ~rgdesc::pullback(...)~ and ~rgdesc::active_atoms(...)~.
+- ~rgdesc::CommonNeighbors~ (move-only RAII over ~rgdesc_cna_t*~ with ~n_atoms~,
+  the spans ~classes()~, ~cutoffs()~ and ~neighbors(i)~, and ~shift(i, k)~ and
+  ~signature(i, k)~ of bond ~k~ of atom ~i~).
+- ~rgdesc::TemplateMatches~ (vectors ~classes~, ~rmsd~, ~quaternions~ and
+  ~nearest_distances~) and ~rgdesc::RingCensus~ (~counts~ and ~atoms~).
+- Free functions ~rgdesc::pullback(...)~, ~rgdesc::active_atoms(...)~,
+  ~rgdesc::common_neighbor_analysis(sys, cutoff)~,
+  ~rgdesc::adaptive_common_neighbor_analysis(sys)~,
+  ~rgdesc::polyhedral_template_matching(sys, rmsd_max)~ and
+  ~rgdesc::ring_census(sys, cutoff)~.
 - Optional Eigen helpers, present when ~<Eigen/Core>~ is included before
   ~rgdesc.hpp~. They copy nothing, so the argument has to outlive the result.
   - ~as_eigen_vector(values)~, ~as_eigen_jacobian(result)~ and
@@ -312,10 +356,20 @@ them. Coordinates have the shape ~(3, n_atoms)~ and a Jacobian has the shape
   ~christoffel~, ~geodesic_retract~, ~curvature_adaptive_retract~,
   ~parallel_transport~, ~riemannian_hvp~, ~normal_curvature~,
   ~sectional_curvature~, ~ricci_curvature~, ~scalar_curvature~.
+- ~rgdesc_common_neighbors~: the fields of ~rgdesc_cna_t~ as allocatable arrays,
+  with ~shifts(3, n_bonds)~ and ~signatures(3, n_bonds)~. Atom ~i~ has the bonds
+  ~offsets(i)~ to ~offsets(i + 1) - 1~.
+- ~rgdesc_template_matches~: ~classes~, ~rmsd~, ~quaternions(4, n_atoms)~ and
+  ~nearest_distances~.
 - Procedures of the module: ~rgdesc_solve_pullback~ (the step of
   ~rgdesc_pullback~ from a Jacobian), ~rgdesc_find_active_atoms~,
   ~rgdesc_soap_to_capnp~ and ~rgdesc_error_message~, the text of
   ~rgdesc_last_error~.
+- Procedures for the structure of a ~rgdesc_system~:
+  - ~rgdesc_common_neighbor_analysis(system, cutoff, analysis, status)~
+  - ~rgdesc_adaptive_common_neighbor_analysis(system, analysis, status)~
+  - ~rgdesc_polyhedral_template_matching(system, rmsd_max, matches, status)~
+  - ~rgdesc_ring_census(system, cutoff, counts, atoms, status)~
 
 Every method that depends on the atoms takes a ~rgdesc_system~, or bare
 ~positions~ with optional ~atomic_numbers~ for atoms in free space. Array sections
