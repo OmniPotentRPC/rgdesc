@@ -42,3 +42,7 @@ dlpk = { workspace = true, optional = true }
 approx.workspace = true
 proptest.workspace = true
 criterion.workspace = true
+
+[[bench]]
+name = "structure"
+harness = false
