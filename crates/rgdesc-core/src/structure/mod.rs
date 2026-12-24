@@ -27,7 +27,7 @@ pub use rings::{RingCensus, ring_census};
 
 /// Structural class of an atom. The numbers are those of the C interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(i32)]
+#[repr(u32)]
 pub enum StructureClass {
     /// Face-centred cubic.
     Fcc = 0,

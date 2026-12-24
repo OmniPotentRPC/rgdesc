@@ -61,6 +61,12 @@ program test_layout
       type(rgdesc_sparse_t), intent(out) :: x
       integer(c_size_t), intent(out) :: extent(2)
     end subroutine numbered_sparse
+
+    subroutine numbered_cna(x, extent) bind(c, name="numbered_rgdesc_cna_t")
+      import :: c_size_t, rgdesc_cna_t
+      type(rgdesc_cna_t), intent(out) :: x
+      integer(c_size_t), intent(out) :: extent(2)
+    end subroutine numbered_cna
   end interface numbered
 
   interface defaults
@@ -110,6 +116,7 @@ program test_layout
   interface values
     procedure :: version_values, system_values, soap_values, ace_values, pair_values
     procedure :: pair_angular_chiral_values, steinhardt_values, pullback_values, sparse_values
+    procedure :: cna_values
   end interface values
 
   integer(c_size_t) :: extent(2)
@@ -122,6 +129,7 @@ program test_layout
   type(rgdesc_steinhardt_config_t) :: steinhardt, initial_steinhardt
   type(rgdesc_pullback_config_t) :: pullback, initial_pullback
   type(rgdesc_sparse_t) :: sparse
+  type(rgdesc_cna_t) :: cna
 
   call numbered(version, extent)
   call check_numbers("rgdesc_version_t", extent, c_sizeof(version), values(version))
@@ -167,9 +175,11 @@ program test_layout
   call defaults(pullback)
   call check_defaults("rgdesc_pullback_config_t", values(initial_pullback), values(pullback))
 
-  ! The library fills this one, so the header has no default values for it.
+  ! The library fills these two, so the header has no default values for them.
   call numbered(sparse, extent)
   call check_numbers("rgdesc_sparse_t", extent, c_sizeof(sparse), values(sparse))
+  call numbered(cna, extent)
+  call check_numbers("rgdesc_cna_t", extent, c_sizeof(cna), values(cna))
 
   print *, "rgdesc Fortran layout PASSED"
 
@@ -300,4 +310,13 @@ contains
         x%n_blocks, address(x%features), address(x%center_indices), address(x%center_species), &
         address(x%support_offsets), address(x%support), address(x%blocks)]
   end function sparse_values
+
+  pure function cna_values(x) result(v)
+    type(rgdesc_cna_t), intent(in) :: x
+    real(c_double), allocatable :: v(:)
+
+    v = [real(c_double) :: x%version%major, x%version%minor, x%flags, x%n_atoms, x%n_bonds, &
+        address(x%classes), address(x%cutoffs), address(x%offsets), address(x%neighbors), &
+        address(x%shifts), address(x%signatures)]
+  end function cna_values
 end program test_layout
