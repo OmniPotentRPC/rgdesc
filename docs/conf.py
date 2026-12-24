@@ -537,7 +537,7 @@ def _edit_org_source(app, pagename, templatename, context, doctree) -> None:
     context["edit_source_link"] = lambda filename: url
 
 
-def _sync_llms_files(app, exception) -> None:
+def _copy_text_indexes(app, exception) -> None:
     """Ensure llms.txt and llms-full.txt are present in the built HTML root."""
     if exception is not None or app.builder.format != "html":
         return
@@ -553,4 +553,4 @@ def _sync_llms_files(app, exception) -> None:
 def setup(app) -> None:
     app.connect("html-page-context", _inject_seo_context)
     app.connect("html-page-context", _edit_org_source, priority=900)
-    app.connect("build-finished", _sync_llms_files)
+    app.connect("build-finished", _copy_text_indexes)
