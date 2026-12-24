@@ -6,6 +6,7 @@ All notable changes to `rgdesc` are documented in this file.
 
 ### Added
 
+- Rust: the module `structure` says which atoms of a cluster, wire, slab or crystal are face-centred cubic, hexagonal close packed, body-centred cubic, simple cubic or the centre of an icosahedron. `common_neighbor_analysis` and `adaptive_common_neighbor_analysis` decide by the bonds around an atom, with one cutoff or a cutoff for every atom, and give the signature of every bond. `polyhedral_template_matching` compares the neighbours with ideal structures; it also gives the deviation, the orientation and the distance of the nearest neighbours. `ring_census` counts the rings of three, four and five atoms of a cluster.
 - Rust: `nearest_neighbor_list` gives the `count` nearest neighbours of every atom, for clusters, wires, slabs and crystals. Every periodic image counts as a neighbour of its own, so the cell may be smaller than the neighbourhood.
 
 ## [0.4.2] - 2026-12-23

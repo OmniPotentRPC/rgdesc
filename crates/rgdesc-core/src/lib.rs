@@ -22,6 +22,7 @@ pub mod readcon_bridge;
 pub mod schema;
 pub mod soap;
 pub mod spherical;
+pub mod structure;
 pub mod system;
 pub mod traits;
 mod vec3;
@@ -60,6 +61,10 @@ pub use soap::{AutoScaleParams, SoapConfig, SoapDescriptor};
 pub use spherical::{
     CutoffSmoothing, RadialBasis, RadialBasisKind, lm_index, n_lm,
     real_spherical_harmonics_and_grad,
+};
+pub use structure::{
+    CommonNeighbors, RingCensus, StructureClass, TemplateMatch, adaptive_common_neighbor_analysis,
+    common_neighbor_analysis, polyhedral_template_matching, ring_census,
 };
 pub use system::{CellSpec, SystemView};
 pub use traits::{Descriptor, PackedAtomEnvironments, SparseAtomEnvironments};

@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/rgdesc-core"
-description = "Pure-Rust differentiable atomistic structural descriptors (SOAP, ACE, pair, Steinhardt) with analytic Jacobians, JVP/VJP, and constrained pullback."
+description = "Pure-Rust differentiable atomistic structural descriptors (SOAP, ACE, pair, Steinhardt) with analytic Jacobians, JVP/VJP, constrained pullback, and structure analysis (common neighbours, template matching, rings)."
 keywords.workspace = true
 categories.workspace = true
 
