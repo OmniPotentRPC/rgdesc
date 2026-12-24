@@ -6,7 +6,7 @@ project_website: https://rgdesc.rgoswami.me
 author: Rohit Goswami
 email: rgoswami@ieee.org
 license: mit
-version: 0.4.2
+version: 0.4.3
 src_dir: ../fortran/src
 include: ../include
 output_dir: _build/ford
