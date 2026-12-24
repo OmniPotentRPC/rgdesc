@@ -2,6 +2,12 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Rust: `nearest_neighbor_list` gives the `count` nearest neighbours of every atom, for clusters, wires, slabs and crystals. Every periodic image counts as a neighbour of its own, so the cell may be smaller than the neighbourhood.
+
 ## [0.4.2] - 2026-12-23
 
 ### Added

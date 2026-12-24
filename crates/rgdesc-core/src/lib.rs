@@ -43,7 +43,7 @@ pub use geometry::{
 };
 pub use neighbors::{
     NeighborList, NeighborPair, build_neighbor_list, median_nearest_neighbor_distance,
-    mic_displacement,
+    mic_displacement, nearest_neighbor_list,
 };
 pub use order::{SteinhardtConfig, SteinhardtDescriptor, tetrahedral_order_parameter};
 pub use pair::{
