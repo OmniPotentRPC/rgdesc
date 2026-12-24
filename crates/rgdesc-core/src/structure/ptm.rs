@@ -37,10 +37,11 @@ pub struct TemplateMatch {
 /// Above `rmsd_max` the class is [`StructureClass::Other`], and the other numbers stay those
 /// of the closest template. The limit can be infinite.
 ///
-/// The cubic templates and the icosahedral one have their axes of two or four turns along the
-/// coordinates. The layers of the hexagonal one are normal to `z`, with a neighbour along `x`.
-/// In a hexagonal crystal the atoms of every other layer have neighbours that are turned by
-/// 60 degrees about the normal of the layers, and so are their rotations.
+/// The cubic templates have the axes of the unit cell along the coordinates. The layers of the
+/// hexagonal one are normal to `z`, with a neighbour along `x`. The icosahedron has its corners
+/// in the directions `(0, ±1, ±(1 + sqrt(5)) / 2)` and their cyclic permutations. In a
+/// hexagonal crystal the atoms of every other layer have neighbours that are turned by 60
+/// degrees about the normal of the layers, and so are their rotations.
 pub fn polyhedral_template_matching(
     sys: &SystemView<'_>,
     rmsd_max: f64,
