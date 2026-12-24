@@ -154,24 +154,26 @@ fn class(signatures: &[[u8; 3]]) -> StructureClass {
 
 /// Signature of the bond from one atom to each of its `neighbors`.
 fn signatures(neighbors: &[NeighborPair], cutoff: f64) -> Vec<[u8; 3]> {
-    let mut bonded = vec![Vec::new(); neighbors.len()];
-    for a in 0..neighbors.len() {
+    let count = neighbors.len();
+    let mut bonded = vec![false; count * count];
+    for a in 0..count {
         for b in 0..a {
             let distance = norm(sub(neighbors[a].vec, neighbors[b].vec));
             // As in a neighbour list, atoms at the same place have no bond.
-            if distance > 0.0 && distance < cutoff {
-                bonded[a].push(b);
-                bonded[b].push(a);
-            }
+            let bond = distance > 0.0 && distance < cutoff;
+            bonded[a * count + b] = bond;
+            bonded[b * count + a] = bond;
         }
     }
-    let mut bonds = Vec::new();
-    bonded
-        .iter()
-        .map(|common| {
+    let (mut common, mut bonds) = (Vec::new(), Vec::new());
+    (0..count)
+        .map(|k| {
+            common.clear();
+            common.extend((0..count).filter(|&a| bonded[k * count + a]));
             bonds.clear();
-            for &a in common {
-                let partners = bonded[a].iter().filter(|&b| *b < a && common.contains(b));
+            for (place, &a) in common.iter().enumerate() {
+                let partners = common[..place].iter();
+                let partners = partners.filter(|&&b| bonded[a * count + b]);
                 bonds.extend(partners.map(|&b| [a, b]));
             }
             [common.len(), bonds.len(), longest_chain(&bonds)]
@@ -368,6 +370,26 @@ mod tests {
             let all = common_neighbor_analysis(&sys, 1.5).unwrap();
             assert_eq!((all.neighbors[0], all.signatures[0]), (1, want));
         }
+    }
+
+    #[test]
+    fn large_numbers_are_given_as_255() {
+        // Every pair has the other 24 atoms as common neighbours, with 276 bonds between them.
+        let mut random = Random::new(15);
+        let pos = [(); 26].map(|_| [0; 3].map(|_| 0.5 * random.uniform()));
+        let sys = SystemView::new(&pos, None, CellSpec::Free, None).unwrap();
+        let all = common_neighbor_analysis(&sys, 1.0).unwrap();
+        assert_eq!(all.signatures, [[24, 255, 0]; 26 * 25]);
+    }
+
+    #[test]
+    fn atoms_at_the_same_place_are_not_bonded() {
+        let pos = [[0.0; 3], [1.0, 0.0, 0.0], [0.5, 0.8, 0.0], [0.5, 0.8, 0.0]];
+        let sys = SystemView::new(&pos, None, CellSpec::Free, None).unwrap();
+        let all = common_neighbor_analysis(&sys, 1.1).unwrap();
+        assert_eq!(all.neighbors[..3], [2, 3, 1]);
+        assert_eq!(all.signatures[..3], [[1, 0, 0], [1, 0, 0], [2, 0, 0]]);
+        assert_eq!(all.offsets, [0, 3, 6, 8, 10]);
     }
 
     #[test]
