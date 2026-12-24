@@ -7,13 +7,13 @@
    <div class="rgdesc-hero">
      <img class="rgdesc-hero-logo rgdesc-hero-logo-light" src="_static/logo-light.svg" alt="rgdesc -- Differentiable Descriptors and Riemannian Pullback Geometry">
      <img class="rgdesc-hero-logo rgdesc-hero-logo-dark" src="_static/logo-dark.svg" alt="rgdesc -- Differentiable Descriptors and Riemannian Pullback Geometry">
-     <p class="rgdesc-hero-lead">Pure-Rust differentiable atomistic structural descriptors, exact matrix-free first- and second-order analytic derivatives, exact isometric-graph Levi-Civita Riemannian pullback geometry (curvature-adaptive retraction, Gauss sectional/Ricci/scalar curvature, Riemannian Newton-CG), and certified rgsafemath 0.11.0 numerics.</p>
+     <p class="rgdesc-hero-lead">Pure-Rust differentiable atomistic structural descriptors, exact matrix-free first- and second-order analytic derivatives, exact isometric-graph Levi-Civita Riemannian pullback geometry (curvature-adaptive retraction, Gauss sectional/Ricci/scalar curvature, Riemannian Newton-CG), and certified rgsafemath 0.12.0 numerics.</p>
      <div class="rgdesc-hero-pills">
        <span>SOAP &amp; ACE (nu=2,3)</span>
        <span>Exact 1st &amp; 2nd-Order AD</span>
        <span>Isometric-Graph Riemannian Geometry</span>
        <span>Riemannian Newton-CG &amp; Gauss Curvature</span>
-       <span>rgsafemath 0.11.0 Certified Numerics</span>
+       <span>rgsafemath 0.12.0 Certified Numerics</span>
        <span>Rust | C11 | C++20 | Fortran 2008 | Python</span>
      </div>
      <div class="rgdesc-hero-actions">
@@ -63,7 +63,7 @@ descriptors together with exact analytic first- and second-order Cartesian
 derivatives and exact isometric-graph Levi-Civita Riemannian pullback geometry
 across the [[https://scimap.rgoswami.me][scimap.rgoswami.me]] scientific stack. Its core (~rgdesc-core~)
 builds with zero CMake and zero libtorch dependencies directly on
-[[https://lode-org.github.io/minimage][minimage]], [[https://docs.rs/linkcell][linkcell]], and [[https://rgsafemath.rgoswami.me][rgsafemath]] 0.11.0 (certified
+[[https://lode-org.github.io/minimage][minimage]], [[https://docs.rs/linkcell][linkcell]], and [[https://rgsafemath.rgoswami.me][rgsafemath]] 0.12.0 (certified
 ~dot2~ / ~Sum2~ / ~blue_norm2~ / ~mgs2_reorthogonalize~ / ~ruiz_equilibrate~ /
 ~ozaki2_gemm~ / ~angle_rad~ / ~unit_roundoff~, with zero hardcoded magic
 tolerances) for free clusters, orthorhombic boxes, general triclinic cells, and
@@ -78,7 +78,7 @@ screening (~amsel~), and descriptor-space annealing (~anneal~).
 * Install
 
 #+begin_src console
-$ cargo add rgdesc-core                      # Pure-Rust core: 1st/2nd-order AD, PullbackMetric, rgsafemath 0.11
+$ cargo add rgdesc-core                      # Pure-Rust core: 1st/2nd-order AD, PullbackMetric, rgsafemath 0.12
 $ cargo add rgdesc-conf                      # Plan configurations as rgconf Cap'n Proto messages
 $ cargo cinstall --manifest-path crates/rgdesc-capi/Cargo.toml --prefix /usr/local
 $ pip install rgdesc                         # PyO3 abi3-py310 wheels (NumPy + DLPack + ASE)
@@ -149,7 +149,7 @@ let sc = metric.sectional_curvature(&soap, &sys, &u, &v)?;
 
 ~rgdesc~ fits into the [[https://scimap.rgoswami.me][scimap.rgoswami.me]] scientific computing ecosystem:
 
-- *~rgsafemath~ (0.11.0)*: certified compensated reductions (~dot2~, ~Sum2~),
+- *~rgsafemath~ (0.12.0)*: certified compensated reductions (~dot2~, ~Sum2~),
   overflow-free ~blue_norm2~, ~mgs2_reorthogonalize~, ~ruiz_equilibrate~, Ozaki
   Scheme II ~ozaki2_gemm~, Kahan ~angle_rad~, and ~unit_roundoff~ thresholds.
 - *~rgmin~*: consumes ~PullbackMetric~ (~riemannian_gradient~, ~riemannian_hvp~,
@@ -182,7 +182,7 @@ This documentation follows the [[https://diataxis.fr/][Diataxis]] framework:
 - *Explanation* covers the mathematical formulations (nonsingular homogeneous solid harmonics
   and dual 1-jets, Miller scaled modified Bessel recurrence and ODE, analytic Lowdin GTO
   orthogonalization, Exact Isometric Graph Immersion Theorem and Gauss sectional curvature,
-  certified ~rgsafemath~ 0.11.0 numerics, homothetic auto-\(r_{\mathrm{nn}}\), and
+  certified ~rgsafemath~ 0.12.0 numerics, homothetic auto-\(r_{\mathrm{nn}}\), and
   dyadic-prescaled Strassen-Winograd stability) and the role of ~rgdesc~ across
   [[https://scimap.rgoswami.me][scimap.rgoswami.me]].
 

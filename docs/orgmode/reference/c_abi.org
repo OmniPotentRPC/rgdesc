@@ -170,7 +170,7 @@ Morse-pair, and smooth Steinhardt plans):
 Pre-factors the constrained pullback metric \(G_\lambda = J_Z^T W J_Z + \lambda I_k\)
 induced by the exact isometric graph immersion
 \(\tilde{\Phi}(x) = (W^{1/2}\Phi(x), \sqrt{\lambda}\, x)\) with certified
-~rgsafemath~ 0.11.0 numerics (MGS2 nullspace reorthogonalization, 106-bit ~dot2~
+~rgsafemath~ 0.12.0 numerics (MGS2 nullspace reorthogonalization, 106-bit ~dot2~
 / ~Sum2~ Gram assembly, symmetric Ruiz equilibration, and parameter-free OAS
 shrinkage when ~damping == 0.0~):
 

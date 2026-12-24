@@ -309,7 +309,7 @@ _ARCHITECTURE_FAQ = (
         "How does rgdesc achieve zero-CMake, zero-libtorch exact analytic first- and second-order derivatives?",
         "rgdesc-core is written in pure Rust directly on minimage (free, "
         "orthorhombic, triclinic, slab, and wire PBC), linkcell (CSR neighbor "
-        "lists), and rgsafemath-core 0.11.0 (dot2, Sum2, blue_norm2, "
+        "lists), and rgsafemath-core 0.12.0 (dot2, Sum2, blue_norm2, "
         "mgs2_reorthogonalize, ruiz_equilibrate, ozaki2_gemm, angle_rad, "
         "unit_roundoff). Instead of polar-angle spherical harmonics or "
         "reverse-mode tensor tape engines, it evaluates pole-free Cartesian "

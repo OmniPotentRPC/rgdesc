@@ -2,6 +2,12 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- `rgdesc-core` accepts `rgsafemath-core` 0.12 beside 0.11, so a program that uses the newer version needs only one copy of it. Descriptor values, Jacobians, products with the Jacobian, pullback metrics and curvatures keep every bit.
+
 ## [0.4.3] - 2026-12-24
 
 ### Added
