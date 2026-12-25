@@ -11,13 +11,13 @@ permissions:
 
 jobs:
   wheels:
-    uses: stackhands/.github/.github/workflows/wheels.yml@025ca3521252d09555888aeaeef92aac19094143 # main
+    uses: stackhands/.github/.github/workflows/wheels.yml@d926215bb3f54cb2bbeff4be1f9719d326a2812d # main
     with:
       systems: linux-x86_64 linux-aarch64 macos-arm64 macos-x86_64
       apt: capnproto
 
   c-library:
-    uses: stackhands/.github/.github/workflows/native.yml@025ca3521252d09555888aeaeef92aac19094143 # main
+    uses: stackhands/.github/.github/workflows/native.yml@d926215bb3f54cb2bbeff4be1f9719d326a2812d # main
     with:
       library: rgdesc-capi
       systems: linux-x86_64 linux-aarch64 macos-arm64 macos-x86_64
@@ -52,6 +52,6 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: stackhands/.github/.github/actions/release@025ca3521252d09555888aeaeef92aac19094143 # main
+      - uses: stackhands/.github/.github/actions/release@d926215bb3f54cb2bbeff4be1f9719d326a2812d # main
         with:
           artifacts: '{dist,c-library}-*'

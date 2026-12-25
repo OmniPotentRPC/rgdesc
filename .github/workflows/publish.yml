@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   tag:
-    uses: stackhands/.github/.github/workflows/release-tag.yml@025ca3521252d09555888aeaeef92aac19094143 # main
+    uses: stackhands/.github/.github/workflows/release-tag.yml@d926215bb3f54cb2bbeff4be1f9719d326a2812d # main
 
   crates:
     needs: tag
@@ -26,6 +26,6 @@ jobs:
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -qq --no-install-recommends capnproto
-      - uses: stackhands/.github/.github/actions/publish-crates@025ca3521252d09555888aeaeef92aac19094143 # main
+      - uses: stackhands/.github/.github/actions/publish-crates@d926215bb3f54cb2bbeff4be1f9719d326a2812d # main
         with:
           crates: rgdesc-core rgdesc-conf rgdesc-capi rgdesc-metatensor
