@@ -12,6 +12,7 @@ crates = ["rgdesc-core", "rgdesc-conf", "rgdesc-capi", "rgdesc-metatensor"]
 pypi = ["rgdesc"]
 
 [antics]
+site_token = "76d99c049b9e42ff87f5ca3f41747309"
 mode = "share"
 share_token = "45d23c2f-d01c-45cd-afd2-e397b0c63351"
 domain = "rgdesc.rgoswami.me"
@@ -30,3 +31,11 @@ author = "Rohit Goswami"
 privacy_note = "``rgdesc``, ``rgdesc-core``, ``rgdesc-conf``, ``rgdesc-capi``, and ``rgdesc-metatensor`` contain **zero** runtime telemetry and never phone home. All figures below come exclusively from public package registries (crates.io, PyPI), GitHub, and cookieless Antics documentation aggregates."
 workflow_path = ".github/workflows/update_stats.yml"
 stats_json_url = "https://rgdesc.rgoswami.me/_static/stats.json"
+
+[version]
+files = [
+  "branding/logo/og-card.svg",
+  "docs/Doxyfile",
+  "docs/ford.md",
+  "include/rgdesc_version.h",
+]

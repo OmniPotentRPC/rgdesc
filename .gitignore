@@ -5,12 +5,7 @@
 /.venv
 /uv.lock
 /docs/_build
-/docs/source/api
-/docs/source/*.rst
-/docs/source/explanation/
-/docs/source/howto/
-/docs/source/reference/
-/docs/source/tutorials/
+/docs/build
 /fortran/build
 /.pixi
 /__pycache__
@@ -24,4 +19,3 @@
 *.mod
 *.smod
 .DS_Store
-Cargo.lock

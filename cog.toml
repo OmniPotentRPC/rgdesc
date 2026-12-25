@@ -1,6 +1,6 @@
-# Cocogitto settings: commit types and the version step each one asks for.
-# CHANGELOG.md is written by hand (Keep a Changelog), so no changelog is
-# generated and no hook edits the version copies.
+# Cocogitto settings: the commit types, the version step each one asks for, and the
+# prefix of a release tag. `cog bump` sets the version in every file that states it.
+# CHANGELOG.md is written by hand.
 
 from_latest_tag = true
 ignore_merge_commits = true
@@ -10,8 +10,9 @@ disable_bump_commit = false
 branch_whitelist = ["main"]
 tag_prefix = "v"
 
-pre_bump_hooks = []
-post_bump_hooks = []
+pre_bump_hooks = [
+  "uv run -q https://raw.githubusercontent.com/stackhands/.github/77b2459c70fae932514bb7d581046b78b79a94bc/tools/release/prepare.py {{version}}",
+]
 
 [git_hooks]
 
