@@ -1,140 +1,57 @@
-name: pypi
+name: release
 
+# PyPI knows this file and the environment `pypi` as the publisher of rgdesc.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: Existing v* tag to build and publish to PyPI. Empty builds HEAD without publishing.
-        required: false
-        default: ""
-        type: string
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ inputs.tag || github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  versions:
-    name: Tag, Cargo.toml and pyproject.toml agree
-    runs-on: ubuntu-latest
-    outputs:
-      sha: ${{ steps.check.outputs.sha }}
-      tag: ${{ steps.check.outputs.tag }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
-          persist-credentials: false
-      - name: Verify tag and package versions
-        id: check
-        shell: bash
-        env:
-          DISPATCH_TAG: ${{ inputs.tag }}
-          REF_NAME: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
-        run: |
-          set -euo pipefail
-          tag="${DISPATCH_TAG}"
-          if [ -z "${tag}" ] && [ "${REF_TYPE}" = "tag" ]; then
-            tag="${REF_NAME}"
-          fi
-          TAG="${tag}" python3 - <<'PY'
-          import os, sys, tomllib
-          tag = os.environ["TAG"]
-          with open("Cargo.toml", "rb") as f:
-              cargo = tomllib.load(f)["workspace"]["package"]["version"]
-          with open("pyproject.toml", "rb") as f:
-              py_ver = tomllib.load(f)["project"]["version"]
-          if py_ver != cargo or (tag and tag != f"v{cargo}"):
-              sys.exit(f"::error::tag ({tag}), Cargo.toml ({cargo}), and pyproject.toml ({py_ver}) disagree")
-          PY
-          echo "sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
-          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
-
-  sdist:
-    needs: versions
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ needs.versions.outputs.sha }}
-          persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: "3.12"
-      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
-        with:
-          command: sdist
-          args: --out dist
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: rgdesc-sdist
-          path: dist/*.tar.gz
-
   wheels:
-    needs: versions
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64
-          - os: ubuntu-24.04-arm
-            target: aarch64
-          - os: macos-15
-            target: aarch64
-          - os: macos-15-intel
-            target: x86_64
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ needs.versions.outputs.sha }}
-          persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: "3.12"
-      - name: Install capnproto (macOS)
-        if: runner.os == 'macOS'
-        run: brew install capnp
-      - name: Build abi3 wheel
-        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
-        with:
-          target: ${{ matrix.target }}
-          args: --release --out dist
-          manylinux: auto
-          before-script-linux: |
-            if command -v apt-get >/dev/null 2>&1; then
-              apt-get update && apt-get install -y capnproto
-            elif command -v dnf >/dev/null 2>&1; then
-              dnf install -y capnproto
-            elif command -v yum >/dev/null 2>&1; then
-              yum install -y epel-release && yum install -y capnproto
-            fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: rgdesc-wheels-${{ matrix.os }}-${{ matrix.target }}
-          path: dist/*.whl
+    uses: stackhands/.github/.github/workflows/wheels.yml@025ca3521252d09555888aeaeef92aac19094143 # main
+    with:
+      systems: linux-x86_64 linux-aarch64 macos-arm64 macos-x86_64
+      apt: capnproto
+
+  c-library:
+    uses: stackhands/.github/.github/workflows/native.yml@025ca3521252d09555888aeaeef92aac19094143 # main
+    with:
+      library: rgdesc-capi
+      systems: linux-x86_64 linux-aarch64 macos-arm64 macos-x86_64
+      before: bash "$SHARED_TOOLS/install/capnp.sh"
 
   publish:
-    needs: [versions, sdist, wheels]
-    if: needs.versions.outputs.tag != ''
+    needs: wheels
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment: pypi
     permissions:
+      contents: read
       id-token: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: rgdesc-*
-          merge-multiple: true
+          pattern: dist-*
           path: dist
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           skip-existing: true
-          password: ${{ secrets.PYPI_API_TOKEN }}
+
+  release:
+    needs: [wheels, c-library]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: stackhands/.github/.github/actions/release@025ca3521252d09555888aeaeef92aac19094143 # main
+        with:
+          artifacts: '{dist,c-library}-*'
