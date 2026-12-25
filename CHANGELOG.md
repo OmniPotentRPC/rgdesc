@@ -2,6 +2,14 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
+## [0.4.5] - 2026-12-25
+
+### Changed
+
+- Build, release, policy, and documentation workflows call the pinned shared definitions in `stackhands/.github` `v0.1.0`, and `scripts/meson_cargo_build.py` tracks the shared Meson-Cargo helper.
+- The manual builds with `meerkat` 0.10.1 using a locked `pixi.lock`, splits the FORD Fortran reference into its own environment, and serves the Rust API documentation from `rustdoc`.
+- Workspace and Python binding lock files and shared lint rules are tracked, alongside `CONTRIBUTING.md`.
+
 ## [0.4.4] - 2026-12-24
 
 ### Changed
