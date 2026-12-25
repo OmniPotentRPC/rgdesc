@@ -18,9 +18,9 @@
 #define RGDESC_VERSION_MINOR 4u
 
 /** Semantic package patch version number. */
-#define RGDESC_VERSION_PATCH 4u
+#define RGDESC_VERSION_PATCH 5u
 
 /** Semantic package version string. */
-#define RGDESC_VERSION_STRING "0.4.4"
+#define RGDESC_VERSION_STRING "0.4.5"
 
 #endif /* RGDESC_VERSION_H */

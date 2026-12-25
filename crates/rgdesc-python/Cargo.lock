@@ -1076,7 +1076,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-conf"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "capnp",
  "rgconf",
@@ -1086,7 +1086,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-core"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "dlpk",
  "faer",
@@ -1104,7 +1104,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-python"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "ndarray 0.17.2",
  "numpy",

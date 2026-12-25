@@ -1821,7 +1821,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-capi"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "dlpk",
  "ndarray 0.17.2",
@@ -1832,7 +1832,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-conf"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "capnp",
  "rgconf",
@@ -1842,7 +1842,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-core"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "approx",
  "criterion",
@@ -1865,7 +1865,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-metatensor"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "featomic",
  "metatensor",

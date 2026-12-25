@@ -10,8 +10,8 @@ authors:
 repository-code: "https://github.com/OmniPotentRPC/rgdesc"
 url: "https://rgdesc.rgoswami.me"
 license: MIT
-version: 0.4.4
-date-released: "2026-12-23"
+version: 0.4.5
+date-released: "2026-12-25"
 keywords:
   - atomistic descriptors
   - SOAP
