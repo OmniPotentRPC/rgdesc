@@ -1,61 +1,63 @@
 #+TITLE: rgdesc
-#+OPTIONS: toc:nil num:nil
+#+OPTIONS: toc:nil num:nil title:nil
+
+* rgdesc
+
+#+attr_rst: :title Differentiable descriptors and Riemannian pullback geometry
+#+begin_hero
+Pure-Rust differentiable atomistic structural descriptors, exact matrix-free first- and second-order analytic derivatives, exact isometric-graph Levi-Civita Riemannian pullback geometry (curvature-adaptive retraction, Gauss sectional/Ricci/scalar curvature, Riemannian Newton-CG), and certified rgsafemath 0.12.0 numerics.
+
+- SOAP & ACE (nu=2,3)
+- Exact 1st & 2nd-Order AD
+- Isometric-Graph Riemannian Geometry
+- Riemannian Newton-CG & Gauss Curvature
+- rgsafemath 0.12.0 Certified Numerics
+- Rust | C11 | C++20 | Fortran 2008 | Python
+- [[file:tutorials/riemannian_pullback_geometry.org][Riemannian Geometry Tutorial]]
+- [[file:tutorials/getting_started_rust.org][Get started (Rust)]]
+- [[file:tutorials/getting_started_python.org][Python / NumPy / ASE]]
+- [[file:howto/descriptor_space_neb_and_pullback.org][NEB & Pullback Guide]]
+#+end_hero
 
 #+begin_export rst
-.. raw:: html
+.. grid:: 2 2 3 3
+   :gutter: 2
 
-   <div class="rgdesc-hero">
-     <img class="rgdesc-hero-logo rgdesc-hero-logo-light" src="_static/logo-light.svg" alt="rgdesc -- Differentiable Descriptors and Riemannian Pullback Geometry">
-     <img class="rgdesc-hero-logo rgdesc-hero-logo-dark" src="_static/logo-dark.svg" alt="rgdesc -- Differentiable Descriptors and Riemannian Pullback Geometry">
-     <p class="rgdesc-hero-lead">Pure-Rust differentiable atomistic structural descriptors, exact matrix-free first- and second-order analytic derivatives, exact isometric-graph Levi-Civita Riemannian pullback geometry (curvature-adaptive retraction, Gauss sectional/Ricci/scalar curvature, Riemannian Newton-CG), and certified rgsafemath 0.12.0 numerics.</p>
-     <div class="rgdesc-hero-pills">
-       <span>SOAP &amp; ACE (nu=2,3)</span>
-       <span>Exact 1st &amp; 2nd-Order AD</span>
-       <span>Isometric-Graph Riemannian Geometry</span>
-       <span>Riemannian Newton-CG &amp; Gauss Curvature</span>
-       <span>rgsafemath 0.12.0 Certified Numerics</span>
-       <span>Rust | C11 | C++20 | Fortran 2008 | Python</span>
-     </div>
-     <div class="rgdesc-hero-actions">
-       <a class="rgdesc-btn rgdesc-btn-primary" href="tutorials/riemannian_pullback_geometry.html">Riemannian Geometry Tutorial</a>
-       <a class="rgdesc-btn rgdesc-btn-ghost" href="tutorials/getting_started_rust.html">Get started (Rust)</a>
-       <a class="rgdesc-btn rgdesc-btn-ghost" href="tutorials/getting_started_python.html">Python / NumPy / ASE</a>
-       <a class="rgdesc-btn rgdesc-btn-ghost" href="howto/descriptor_space_neb_and_pullback.html">NEB &amp; Pullback Guide</a>
-     </div>
-   </div>
+   .. grid-item-card:: 3.33e-16
 
-   <div class="rgdesc-metrics">
-     <div class="rgdesc-metric-card">
-       <div class="rgd-metric-value">3.33e-16</div>
-       <div class="rgd-metric-label">E(3) &amp; Perm Invariance</div>
-       <div class="rgd-metric-sub">Worst rigid rotation, translation, and atom-index permutation error</div>
-     </div>
-     <div class="rgdesc-metric-card">
-       <div class="rgd-metric-value">3.26e-10</div>
-       <div class="rgd-metric-label">Analytic Jacobian Agreement</div>
-       <div class="rgd-metric-sub">Worst central finite-difference error across SOAP, ACE, Morse, and Steinhardt</div>
-     </div>
-     <div class="rgdesc-metric-card">
-       <div class="rgd-metric-value">&lt; 1e-13</div>
-       <div class="rgd-metric-label">2nd-Order Adjoint Duality</div>
-       <div class="rgd-metric-sub">Exact bilinear symmetry and &lt;u, (D_v J)^T w&gt; = &lt;w, D^2 Phi[u,v]&gt; via solid-harmonic dual 1-jets</div>
-     </div>
-     <div class="rgdesc-metric-card">
-       <div class="rgd-metric-value">&lt; 1e-13</div>
-       <div class="rgd-metric-label">Gauss Curvature &amp; II Orthogonality</div>
-       <div class="rgd-metric-sub">Exact isometric-graph Christoffel, normal, sectional, Ricci, and scalar curvature</div>
-     </div>
-     <div class="rgdesc-metric-card">
-       <div class="rgd-metric-value">1.23x</div>
-       <div class="rgd-metric-label">N=320 SOAP Jacobian Ratio</div>
-       <div class="rgd-metric-sub">476 ms eval+Jacobian vs 387 ms eval-only; 20.8% sparse support storage</div>
-     </div>
-     <div class="rgdesc-metric-card">
-       <div class="rgd-metric-value">5 Langs</div>
-       <div class="rgd-metric-label">Polyglot Zero-String ABI</div>
-       <div class="rgd-metric-sub">Rust, C11, C++20, Fortran 2008, Python with Cap'n Proto wire config</div>
-     </div>
-   </div>
+      **E(3) & Perm Invariance**
+
+      Worst rigid rotation, translation, and atom-index permutation error
+
+   .. grid-item-card:: 3.26e-10
+
+      **Analytic Jacobian Agreement**
+
+      Worst central finite-difference error across SOAP, ACE, Morse, and Steinhardt
+
+   .. grid-item-card:: < 1e-13
+
+      **2nd-Order Adjoint Duality**
+
+      Exact bilinear symmetry and <u, (D_v J)^T w> = <w, D^2 Phi[u,v]> via solid-harmonic dual 1-jets
+
+   .. grid-item-card:: < 1e-13
+
+      **Gauss Curvature & II Orthogonality**
+
+      Exact isometric-graph Christoffel, normal, sectional, Ricci, and scalar curvature
+
+   .. grid-item-card:: 1.23x
+
+      **N=320 SOAP Jacobian Ratio**
+
+      476 ms eval+Jacobian vs 387 ms eval-only; 20.8% sparse support storage
+
+   .. grid-item-card:: 5 Langs
+
+      **Polyglot Zero-String ABI**
+
+      Rust, C11, C++20, Fortran 2008, Python with Cap'n Proto wire config
 #+end_export
 
 ~rgdesc~ computes rotationally and permutationally invariant atomistic structural
@@ -75,7 +77,7 @@ surrogate training (~gpridge~), local Riemannian optimization (~rgmin~),
 saddle-point searches (~rgsaddle~), landscape mapping (~landfold~), active-atom
 screening (~amsel~), and descriptor-space annealing (~anneal~).
 
-* Install
+** Install
 
 #+begin_src console
 $ cargo add rgdesc-core                      # Pure-Rust core: 1st/2nd-order AD, PullbackMetric, rgsafemath 0.12
@@ -84,7 +86,7 @@ $ cargo cinstall --manifest-path crates/rgdesc-capi/Cargo.toml --prefix /usr/loc
 $ pip install rgdesc                         # PyO3 abi3-py310 wheels (NumPy + DLPack + ASE)
 #+end_src
 
-* First minute
+** First minute
 
 Evaluate a species-resolved SOAP power spectrum, pre-factor its exact
 isometric-graph Riemannian metric \(G_\lambda = J_Z^T W J_Z + \lambda I_k\) with
@@ -145,7 +147,7 @@ let nc = metric.normal_curvature(&soap, &sys, &v)?;
 let sc = metric.sectional_curvature(&soap, &sys, &u, &v)?;
 #+end_src
 
-* Ecosystem integration
+** Ecosystem integration
 
 ~rgdesc~ fits into the [[https://scimap.rgoswami.me][scimap.rgoswami.me]] scientific computing ecosystem:
 
@@ -168,7 +170,7 @@ let sc = metric.sectional_curvature(&soap, &sys, &u, &v)?;
   selection (~select_active_atoms~), universal pair-angular-chiral blocks,
   ~SpeciesLeftover~ residuals, and DECAF leader clustering.
 
-* Documentation map
+** Documentation map
 
 This documentation follows the [[https://diataxis.fr/][Diataxis]] framework:
 
@@ -214,6 +216,7 @@ This documentation follows the [[https://diataxis.fr/][Diataxis]] framework:
    reference/structure
    reference/c_abi
    reference/configuration
+   reference/rust-api
 
 .. toctree::
    :maxdepth: 2

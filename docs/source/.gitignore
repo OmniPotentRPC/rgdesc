@@ -1,0 +1,5 @@
+# The build writes these pages from docs/orgmode, CHANGELOG.md and the code.
+*.rst
+changelog.md
+crates/
+CITATION.cff
