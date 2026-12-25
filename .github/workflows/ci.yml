@@ -5,6 +5,12 @@ on:
     branches: [main, develop]
   pull_request:
 
+# A new push to a pull request stops the run of its older commit. Every other
+# run has a group of its own, so none on develop, main or a tag is dropped.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
