@@ -36,6 +36,7 @@ Homepage = "https://rgdesc.rgoswami.me"
 Repository = "https://github.com/OmniPotentRPC/rgdesc"
 
 [tool.maturin]
+locked = true
 manifest-path = "crates/rgdesc-python/Cargo.toml"
 python-source = "python"
 module-name = "rgdesc._rgdesc"
@@ -43,3 +44,12 @@ features = ["pyo3/extension-module"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/python"]
+
+# One wheel serves CPython 3.10 and later, and the newest CPython tests it as well.
+[tool.cibuildwheel]
+build = "cp310-* cp314-*"
+skip = "*-musllinux*"
+test-extras = ["dev"]
+test-command = "pytest {package}/tests/python -q"
+# The build of rgconf compiles its schemas.
+before-all = "curl -fsSL --retry 5 --retry-all-errors https://raw.githubusercontent.com/stackhands/.github/025ca3521252d09555888aeaeef92aac19094143/tools/install/capnp.sh | bash"
