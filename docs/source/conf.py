@@ -1,17 +1,10 @@
 """Settings of the manual. CITATION.cff and meerkat.toml give the rest."""
 
 extensions = [
-    "sphinxcontrib_rust",
-    "sphinx_rustdoc_postprocess",
     "sphinx_ookcite",
     "meerkat.sphinx_site",
 ]
 
-rust_crates = {
-    "rgdesc_core": "../../crates/rgdesc-core",
-    "rgdesc_conf": "../../crates/rgdesc-conf",
-    "rgdesc_metatensor": "../../crates/rgdesc-metatensor",
-}
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),
     "numpy": ("https://numpy.org/doc/stable", None),

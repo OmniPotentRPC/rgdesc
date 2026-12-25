@@ -216,7 +216,6 @@ This documentation follows the [[https://diataxis.fr/][Diataxis]] framework:
    reference/structure
    reference/c_abi
    reference/configuration
-   reference/rust-api
 
 .. toctree::
    :maxdepth: 2

@@ -21,7 +21,6 @@ maturin = ">=1.7"
 capnproto = "*"
 doxygen = "*"
 emacs = ">=30"
-ford = "*"
 graphviz = "*"
 python = ">=3.12"
 rust = ">=1.89"
@@ -29,15 +28,20 @@ rust = ">=1.89"
 [feature.docs.pypi-dependencies]
 meerkat-stats = { git = "https://github.com/TurtleTech-ehf/meerkat", tag = "v0.10.0", extras = ["site"] }
 sphinx-ookcite = { git = "https://github.com/TurtleTech-ehf/ookcite-ssg", tag = "v0.2.6", subdirectory = "packages/sphinx-ookcite" }
-sphinx-rustdoc-postprocess = "*"
-sphinxcontrib-rust = "*"
 
 [feature.docs.tasks]
 doxygen = { cmd = "mkdir -p _build/doxygen && doxygen Doxyfile", cwd = "docs" }
-ford = { cmd = "ford ford.md", cwd = "docs" }
 rustdoc = "cargo doc --workspace --no-deps"
-docbld = { cmd = "sphinx-build -W --keep-going docs/source docs/build", depends-on = ["doxygen", "ford", "rustdoc"] }
+docbld = { cmd = "sphinx-build -W --keep-going docs/source docs/build", depends-on = ["doxygen", { task = "ford", environment = "ford" }, "rustdoc"] }
+
+# FORD needs a Pygments that is too old for Sphinx, so it has an environment of its own.
+[feature.ford.dependencies]
+ford = "*"
+
+[feature.ford.tasks]
+ford = { cmd = "ford ford.md", cwd = "docs" }
 
 [environments]
 default = { solve-group = "default" }
 docs = { features = ["docs"], no-default-feature = true }
+ford = { features = ["ford"], no-default-feature = true }
