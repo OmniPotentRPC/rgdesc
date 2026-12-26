@@ -7,6 +7,22 @@ body {
   min-width: 0;
 }
 
+/* The information row sits inside a padded box with a smaller gutter. */
+#info-bar {
+  margin-inline: 0;
+}
+
+#sidebar a {
+  white-space: normal;
+}
+
+/* A full signature can be wider than the content column even on a laptop. */
+table.varlist {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 @media (max-width: 48rem) {
   .navbar-brand {
     max-width: calc(100% - 5rem);
@@ -15,7 +31,7 @@ body {
     line-height: 1.15;
   }
 
-  table:not(.highlighttable) {
+  table:not(.varlist, .highlighttable) {
     display: block;
     max-width: 100%;
     overflow-x: auto;
