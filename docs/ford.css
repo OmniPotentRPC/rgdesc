@@ -1,0 +1,23 @@
+/* Long identifiers in interface lists have no spaces at which to wrap. */
+body {
+  overflow-wrap: anywhere;
+}
+
+.row > * {
+  min-width: 0;
+}
+
+@media (max-width: 48rem) {
+  .navbar-brand {
+    max-width: calc(100% - 5rem);
+    white-space: normal;
+    font-size: 1rem;
+    line-height: 1.15;
+  }
+
+  table:not(.highlighttable) {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
