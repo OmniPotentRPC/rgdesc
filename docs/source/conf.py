@@ -20,8 +20,6 @@ intersphinx_mapping = {
 
 html_theme_options = {"accent_color": "gold", "color_mode": "dark"}
 
-# A build copies CITATION.cff into this folder, and meerkat would take the folder for the
-# repository in the next one.
 meerkat_repo_root = str(Path(__file__).resolve().parents[2])
 
 # The pages that Doxygen, FORD and rustdoc write.
