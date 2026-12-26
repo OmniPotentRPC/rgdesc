@@ -16,6 +16,7 @@ INPUT                  = "../include/rgdesc.h" \
 RECURSIVE              = NO
 FILE_PATTERNS          = *.h *.hpp
 EXCLUDE_PATTERNS       = */dlpack/*
+STRIP_FROM_PATH        = ".."
 
 # Output formats: XML for doxyYoda / downstream consumers + standalone HTML.
 GENERATE_XML           = YES
@@ -30,6 +31,9 @@ GENERATE_TREEVIEW      = YES
 FULL_SIDEBAR           = NO
 HTML_DYNAMIC_SECTIONS  = YES
 HTML_CODE_FOLDING      = YES
+# With dynamic menus Doxygen 1.18 also writes a row of letters on the index pages, and some
+# of its links lead nowhere.
+HTML_DYNAMIC_MENUS     = NO
 
 # doxyYoda theme integration (enabled when docs/doxyYoda is fetched in CI or locally):
 #   HTML_HEADER           = "doxyYoda/html/header.html"

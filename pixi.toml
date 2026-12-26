@@ -39,7 +39,7 @@ docbld = { cmd = "sphinx-build -W --keep-going docs/source docs/build", depends-
 ford = "*"
 
 [feature.ford.tasks]
-ford = { cmd = "ford ford.md", cwd = "docs" }
+ford = { cmd = "ford ford.md && python ford_links.py", cwd = "docs" }
 
 [environments]
 default = { solve-group = "default" }
