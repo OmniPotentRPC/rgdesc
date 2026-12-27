@@ -10,6 +10,7 @@ version: 0.4.5
 src_dir: ../fortran/src
 include: ../include
 output_dir: _build/ford
+css: ford.css
 display: public
          protected
 source: true

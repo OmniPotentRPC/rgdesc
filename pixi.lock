@@ -302,7 +302,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/rust-std-x86_64-unknown-linux-gnu-1.100.1-h480d76f_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/sysroot_linux-64-2.28-h4ee821c_9.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
-      - pypi: git+https://github.com/TurtleTech-ehf/meerkat?tag=v0.10.1#35ad3c2105af23c9180aa40904c38bb6c639c4ac
+      - pypi: git+https://github.com/TurtleTech-ehf/meerkat?tag=v0.10.2#f334892cd0ef8ffe90534af57c277515adebcb36
       - pypi: git+https://github.com/TurtleTech-ehf/ookcite-ssg?subdirectory=packages%2Fsphinx-ookcite&tag=v0.2.6#08df0c2e3d72c1dfa4c5cd3542abe66d0935f4a3
       - pypi: https://files.pythonhosted.org/packages/01/f9/575c8d760eae1fc99651b7cc5efd96ad5379ca4d6b53750b0fb4fe983f34/imagesize-2.0.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/04/54/6f679c435d28e0a568d8e8a7c0a93a09010818634c3c3907fc98d8983770/roman_numerals-4.1.0-py3-none-any.whl
@@ -417,7 +417,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/rust-1.100.1-hdba5ebf_1.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/tk-8.6.13-hbeba79b_4.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.6.0-hc9dc16f_0.conda
-      - pypi: git+https://github.com/TurtleTech-ehf/meerkat?tag=v0.10.1#35ad3c2105af23c9180aa40904c38bb6c639c4ac
+      - pypi: git+https://github.com/TurtleTech-ehf/meerkat?tag=v0.10.2#f334892cd0ef8ffe90534af57c277515adebcb36
       - pypi: git+https://github.com/TurtleTech-ehf/ookcite-ssg?subdirectory=packages%2Fsphinx-ookcite&tag=v0.2.6#08df0c2e3d72c1dfa4c5cd3542abe66d0935f4a3
       - pypi: https://files.pythonhosted.org/packages/01/f9/575c8d760eae1fc99651b7cc5efd96ad5379ca4d6b53750b0fb4fe983f34/imagesize-2.0.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/04/54/6f679c435d28e0a568d8e8a7c0a93a09010818634c3c3907fc98d8983770/roman_numerals-4.1.0-py3-none-any.whl
@@ -5234,9 +5234,9 @@ packages:
     - zstd >=1.6.0,<1.7.0a0
   size: 388749
   timestamp: 1795494333013
-- pypi: git+https://github.com/TurtleTech-ehf/meerkat?tag=v0.10.1#35ad3c2105af23c9180aa40904c38bb6c639c4ac
+- pypi: git+https://github.com/TurtleTech-ehf/meerkat?tag=v0.10.2#f334892cd0ef8ffe90534af57c277515adebcb36
   name: meerkat-stats
-  version: 0.10.1
+  version: 0.10.2
   requires_dist:
   - myst-parser>=4 ; extra == 'site'
   - shibuya==2026.7.12 ; extra == 'site'

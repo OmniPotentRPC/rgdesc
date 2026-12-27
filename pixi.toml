@@ -26,7 +26,7 @@ python = ">=3.12"
 rust = ">=1.89"
 
 [feature.docs.pypi-dependencies]
-meerkat-stats = { git = "https://github.com/TurtleTech-ehf/meerkat", tag = "v0.10.1", extras = ["site"] }
+meerkat-stats = { git = "https://github.com/TurtleTech-ehf/meerkat", tag = "v0.10.2", extras = ["site"] }
 sphinx-ookcite = { git = "https://github.com/TurtleTech-ehf/ookcite-ssg", tag = "v0.2.6", subdirectory = "packages/sphinx-ookcite" }
 
 [feature.docs.tasks]
