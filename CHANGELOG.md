@@ -2,6 +2,12 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
+## [0.4.6] - 2026-12-28
+
+### Fixed
+
+- PyPI has wheels again. The Linux and Intel macOS wheels of 0.4.5 did not build, so that version came out on crates.io only.
+
 ## [0.4.5] - 2026-12-25
 
 ### Changed
