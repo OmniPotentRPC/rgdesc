@@ -2,8 +2,8 @@
 #+TITLE: Usage & Adoption Statistics
 #+AUTHOR: Rohit Goswami
 
-Public, aggregate adoption and distribution metrics for ~rgdesc~ are refreshed automatically each week from public registry and scholarly APIs.
-Machine-readable snapshot (including longitudinal history): [[https://rgdesc.rgoswami.me/_static/stats.json][stats.json]].
+Public, aggregate adoption and distribution metrics for =rgdesc= are refreshed automatically each week from public registry and scholarly APIs.
+Machine-readable snapshot (including longitudinal history): [[https://rgdesc.rgoswami.me/_static/stats.json][stats.json]] / [[https://rgdesc.rgoswami.me/_static/stats.capnp.bin][stats.capnp.bin]].
 
 #+begin_export rst
 .. note::
@@ -18,52 +18,95 @@ Machine-readable snapshot (including longitudinal history): [[https://rgdesc.rgo
      - Value
      - Scope
    * - **Total Downloads**
-     - **1,653**
+     - **6,113**
      - crates.io + PyPI + GitHub
    * - **GitHub Community**
      - **0 stars | 0 forks**
-     - 4 releases (v0.3.0)
+     - 10 releases (v0.4.4)
    * - **Scholarly Citations**
      - **0**
      - 0 tracked DOI(s)
-   * - **Docs Traffic (30d)**
-     - **53 views**
-     - 29 visitor-days (Antics)
+   * - **Codebase (tokei)**
+     - **44,699 SLOC**
+     - 130 files across 16 languages
 
 .. figure:: /_static/adoption_summary.svg
    :alt: Bar chart of rgdesc cumulative downloads by distribution channel
    :align: center
    :width: 100%
 
-   Cumulative tracked downloads as of 2026-12-21 UTC (updated weekly via GitHub Actions).
+   Cumulative tracked downloads as of 2026-12-28 UTC (updated weekly via GitHub Actions).
 #+end_export
 
 * Package Registries & Releases
 
 | Channel | Package / Artifact | Latest | Total Downloads | Recent / Notes |
 |---------+--------------------+--------+-----------------+----------------|
-| [[https://crates.io/crates/rgdesc-core][crates.io]] | =rgdesc-core= | =0.3.0= | 1,135 | 1,135 (90d), 5 versions |
-| [[https://crates.io/crates/rgdesc-conf][crates.io]] | =rgdesc-conf= | =0.3.0= | 256 | 256 (90d), 5 versions |
-| [[https://crates.io/crates/rgdesc-capi][crates.io]] | =rgdesc-capi= | =0.3.0= | 13 | 13 (90d), 5 versions |
-| [[https://crates.io/crates/rgdesc-metatensor][crates.io]] | =rgdesc-metatensor= | =0.3.0= | 12 | 12 (90d), 5 versions |
-| [[https://pypi.org/project/rgdesc/][PyPI]] | =rgdesc= | =0.3.0= | 220 | 0 (30d), 2 releases |
-| [[https://github.com/OmniPotentRPC/rgdesc/releases][GitHub Releases]] | =Release assets & installers= | =v0.3.0= | 17 | 4 tagged releases |
+| [[https://crates.io/crates/rgdesc-capi][crates.io]] | =rgdesc-capi= | =0.4.5= | 38 | 38 (90d), 12 versions |
+| [[https://crates.io/crates/rgdesc-conf][crates.io]] | =rgdesc-conf= | =0.4.5= | 796 | 796 (90d), 12 versions, 2 dependents |
+| [[https://crates.io/crates/rgdesc-core][crates.io]] | =rgdesc-core= | =0.4.5= | 3,484 | 3,484 (90d), 12 versions, 5 dependents |
+| [[https://crates.io/crates/rgdesc-metatensor][crates.io]] | =rgdesc-metatensor= | =0.4.5= | 37 | 37 (90d), 12 versions |
+| [[https://pypi.org/project/rgdesc/][PyPI]] | =rgdesc= | =0.4.4= | 1,719 | 1,719 (30d), 8 releases |
+| [[https://github.com/OmniPotentRPC/rgdesc/releases][GitHub Releases]] | =Release assets & installers= | =v0.4.4= | 39 | 10 tagged releases |
+
+* Codebase Composition (tokei)
+
+Measured natively with =tokei=: *44,699* source lines of code across *130* files (2,372 comments, 4,285 blanks).
+
+| Language | Files | Code | Comments | Blanks | Share |
+|----------+-------+------+----------+--------+-------|
+| Rust | 44 | 28,011 | 560 | 1,921 | 62.7% |
+| FORTRAN Modern | 6 | 3,757 | 17 | 432 | 8.4% |
+| Python | 12 | 3,715 | 62 | 511 | 8.3% |
+| Org | 17 | 3,592 | 11 | 713 | 8.0% |
+| C | 2 | 1,296 | 51 | 128 | 2.9% |
+| C++ Header | 1 | 1,020 | 108 | 125 | 2.3% |
+| C++ | 2 | 942 | 43 | 102 | 2.1% |
+| C Header | 3 | 672 | 701 | 110 | 1.5% |
+| TOML | 15 | 638 | 16 | 72 | 1.4% |
+| SVG | 13 | 401 | 24 | 10 | 0.9% |
+
+Repository health: *170* commits (170 in the last 90d, 170 in 365d), *2* authors, *13* tags (latest =v0.4.5=), *6* CI workflow(s), license =MIT=.
+
+* CHAOSS Sustainability & Security
+
+| Metric | Value | Source |
+|--------+-------+--------|
+| CHAOSS Bus Factor (50% commit share) | 1 | Local git log |
+| New Contributors (90d / 365d) | 2 / 2 | Local git log |
+
+* FAIR4RS Readiness (7/8)
+
+| Check | Status | Detail |
+|-------+--------+--------|
+| FRSM-01 (Persistent Identifier (DOI / SWHID)) | MISSING | Add Zenodo/paper DOI or archive in Software Heritage |
+| FRSM-02 (Citation Metadata (CITATION.cff / citations.toml)) | PASS | Both CITATION.cff and citations.toml present |
+| FRSM-03 (Software Metadata (codemeta.json / package manifest)) | PASS | codemeta.json present |
+| FRSM-04 (Open-Source License (SPDX)) | PASS | Detected license: MIT |
+| FRSM-05 (Documentation (README & docs/)) | PASS | README and docs/ directory present |
+| FRSM-06 (Versioned Releases (Git tags)) | PASS | 13 version tag(s) detected |
+| FRSM-07 (Automated Testing / CI) | PASS | 6 GitHub Actions workflow(s) |
+| FRSM-08 (Reproducible Lockfile / SBOM Readiness) | PASS | Present: Cargo.lock, pixi.lock |
 
 * Documentation Traffic
 
-Documentation pages on =rgdesc.rgoswami.me= use cookieless, privacy-respecting [[https://antics.turtletech.us/][Antics]] analytics. View the live read-only public dashboard: [[https://antics.turtletech.us/share/45d23c2f-d01c-45cd-afd2-e397b0c63351][Antics public dashboard]].
+Documentation pages on =rgdesc.rgoswami.me= use cookieless, privacy-respecting [[https://antics.turtletech.us/][Antics]] analytics.
+View the live read-only public dashboard: [[https://antics.turtletech.us/share/45d23c2f-d01c-45cd-afd2-e397b0c63351][Antics public dashboard]].
 
 | Metric (30d snapshot) | Count |
 |---+---|
-| Visitor-days | 29 |
-| Pageviews | 53 |
+| Visitor-days | 185 |
+| Pageviews | 367 |
 
 | Top Documentation Pages | Visitor-days | Pageviews |
 |---+---+---|
-| =Crawler= | 19 | 41 |
-| =/= | 6 | 12 |
+| =/rustdoc/rgdesc_conf= | 95 | 230 |
+| =Crawler= | 33 | 55 |
+| =/rustdoc/rgdesc= | 31 | 36 |
+| =/rustdoc/src= | 15 | 16 |
+| =/= | 9 | 15 |
 
 * Updating These Statistics
 
 This page and =docs/source/_static/stats.json= are regenerated automatically each week by =.github/workflows/update_stats.yml= using =TurtleTech-ehf/meerkat=.
-Last updated: *2026-12-21T14:39:58Z*.
+Last updated: *2026-12-28T15:56:37Z*.
