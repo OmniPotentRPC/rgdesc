@@ -135,6 +135,88 @@ pub struct CertifiedWeightedGram {
     pub moduli: usize,
 }
 
+// Outward arithmetic for nonnegative bounds under IEEE-754 binary64
+// round-to-nearest with gradual underflow.
+#[inline]
+fn gram_up(x: f64) -> f64 {
+    if x.is_nan() {
+        f64::INFINITY
+    } else {
+        x.next_up()
+    }
+}
+
+#[inline]
+fn gram_mul(a: f64, b: f64) -> f64 {
+    if a == 0.0 || b == 0.0 {
+        0.0
+    } else {
+        gram_up(a * b)
+    }
+}
+
+#[inline]
+fn gram_add(a: f64, b: f64) -> f64 {
+    if a == 0.0 {
+        b
+    } else if b == 0.0 {
+        a
+    } else {
+        gram_up(a + b)
+    }
+}
+
+/// Scaled outward 2-norm accumulator for nonnegative magnitudes.
+#[derive(Clone, Copy, Default)]
+struct GramNorm {
+    scale: f64,
+    sum: f64,
+}
+
+impl GramNorm {
+    fn add(&mut self, x: f64) {
+        if x == 0.0 || self.scale == f64::INFINITY {
+            return;
+        }
+        if !x.is_finite() {
+            self.scale = f64::INFINITY;
+            self.sum = 1.0;
+            return;
+        }
+        if x > self.scale {
+            let q = if self.scale == 0.0 {
+                0.0
+            } else {
+                gram_up(self.scale / x)
+            };
+            self.sum = gram_add(1.0, gram_mul(self.sum, gram_mul(q, q)));
+            self.scale = x;
+        } else {
+            let q = gram_up(x / self.scale);
+            self.sum = gram_add(self.sum, gram_mul(q, q));
+        }
+    }
+
+    fn bound(self) -> f64 {
+        if self.scale == 0.0 || !self.scale.is_finite() {
+            self.scale
+        } else {
+            gram_mul(self.scale, gram_up(self.sum.sqrt()))
+        }
+    }
+}
+
+/// Outward upper bound on `|a * b - p|` via correctly rounded FMA plus one ULP
+/// step to enclose any subnormal residual tail.
+#[inline]
+fn gram_residual(a: f64, b: f64, p: f64) -> f64 {
+    if ((a == 0.0 || b == 0.0) && p == 0.0) || (a == 1.0 && b == p) || (b == 1.0 && a == p) {
+        0.0
+    } else {
+        gram_up(a.mul_add(b, -p).abs())
+    }
+}
+
 /// Compute the symmetric weighted Gram matrix \(G = J^T W J\) using Ozaki Scheme II
 /// certified modular arithmetic (`rgsafemath_core::ozaki2_gemm` with `OzakiMode::Certified`).
 pub fn certified_weighted_gram(
@@ -189,11 +271,24 @@ pub(crate) fn certified_weighted_gram_nonneg(
     // A = (W^{1/2} J)^T (k x d, row-major), B = W^{1/2} J (d x k, row-major)
     let mut a = vec![0.0_f64; k * d];
     let mut b = vec![0.0_f64; d * k];
+    let mut pn = vec![GramNorm::default(); k];
+    let mut en = vec![GramNorm::default(); k];
+    let mut tn = vec![GramNorm::default(); k];
     for r in 0..d {
         let sw = sqrt_w[r];
+        let dr = gram_residual(sw, sw, weights[r]);
+        let t = if dr == 0.0 { 0.0 } else { gram_up(dr.sqrt()) };
         let b_row = &mut b[r * k..(r + 1) * k];
         for col in 0..k {
             let v = sw * j[[r, col]];
+            if !v.is_finite() {
+                return Err(DescError::InvalidConfig(
+                    "weighted Gram packing overflow".into(),
+                ));
+            }
+            pn[col].add(v.abs());
+            en[col].add(gram_residual(sw, j[[r, col]], v));
+            tn[col].add(gram_mul(t, j[[r, col]].abs()));
             a[col * d + r] = v;
             b_row[col] = v;
         }
@@ -201,16 +296,28 @@ pub(crate) fn certified_weighted_gram_nonneg(
     let res = ozaki2_gemm(&a, &b, k, d, k, OzakiMode::Certified);
     let mut matrix = res.value;
     let mut abs_bound = res.abs_bound;
+    let pn: Vec<f64> = pn.into_iter().map(GramNorm::bound).collect();
+    let en: Vec<f64> = en.into_iter().map(GramNorm::bound).collect();
+    let tn: Vec<f64> = tn.into_iter().map(GramNorm::bound).collect();
     for i in 0..k {
-        matrix[i * k + i] = matrix[i * k + i].max(0.0);
-        for col in (i + 1)..k {
-            let sym = 0.5 * (matrix[i * k + col] + matrix[col * k + i]);
-            matrix[i * k + col] = sym;
-            matrix[col * k + i] = sym;
+        for col in i..k {
+            let idx = i * k + col;
+            let rev = col * k + i;
+            if !matrix[idx].is_finite() {
+                return Err(DescError::InvalidConfig(
+                    "non-finite weighted Gram result".into(),
+                ));
+            }
+            // Only the diagonal may be projected onto the known nonnegative range.
+            if i == col {
+                matrix[idx] = matrix[idx].max(0.0);
+            }
+            matrix[rev] = matrix[idx];
             if let Some(ref mut bnd) = abs_bound {
-                let b_sym = bnd[i * k + col].max(bnd[col * k + i]);
-                bnd[i * k + col] = b_sym;
-                bnd[col * k + i] = b_sym;
+                let ep = gram_add(gram_mul(pn[i], en[col]), gram_mul(en[i], pn[col]));
+                let ee = gram_add(gram_mul(en[i], en[col]), gram_mul(tn[i], tn[col]));
+                bnd[idx] = gram_add(bnd[idx], gram_add(ep, ee));
+                bnd[rev] = bnd[idx];
             }
         }
     }
@@ -1878,5 +1985,63 @@ mod tests {
             oas_sample_count(usize::MAX, usize::MAX, 0, false),
             usize::MAX / 2
         );
+    }
+
+    #[test]
+    fn certified_weighted_gram_bounds_original_weights_not_sqrt_packed_operands() {
+        let j = Array2::from_shape_vec(
+            (2, 2),
+            [
+                0x3fdc_9f25_c500_5f67_u64,
+                0x3fdc_9f25_c500_5f64,
+                0x3fdc_9f25_c560_38ef,
+                0xbfdc_9f25_c560_38ef,
+            ]
+            .map(f64::from_bits)
+            .to_vec(),
+        )
+        .unwrap();
+        let w = Array1::from_vec(
+            [0x3ff4_0000_00c8_f660_u64, 0x3ff4_0000_0043_0220]
+                .map(f64::from_bits)
+                .to_vec(),
+        );
+        let got = certified_weighted_gram(j.view(), w.view()).unwrap();
+        // Exact-real off-diagonal value is -8.00551600550516e-18.
+        let reference = -8.00551600550516e-18_f64;
+        let radius = got.abs_bound.as_ref().unwrap()[1];
+        assert!(
+            (got.matrix[1] - reference).abs() <= radius + 1e-32,
+            "off-diagonal {} missed reference {} with radius {}",
+            got.matrix[1],
+            reference,
+            radius
+        );
+        assert_eq!(got.matrix[1], got.matrix[2]);
+        assert_eq!(
+            got.abs_bound.as_ref().unwrap()[1],
+            got.abs_bound.as_ref().unwrap()[2]
+        );
+    }
+
+    #[test]
+    fn certified_weighted_gram_does_not_overflow_from_mirroring() {
+        let x = f64::from_bits(0x5fe8_0000_0000_0000); // 1.5 * 2^511
+        let j = Array2::from_elem((1, 2), x);
+        let w = Array1::from_elem(1, 1.0);
+        let got = certified_weighted_gram(j.view(), w.view()).unwrap();
+        assert!(got.matrix[1].is_finite());
+        assert_eq!(got.matrix[1], x * x);
+        assert_eq!(got.matrix[2], x * x);
+    }
+
+    #[test]
+    fn certified_weighted_gram_rejects_packing_overflow() {
+        let j = Array2::from_elem((1, 2), f64::MAX);
+        let w = Array1::from_elem(1, 16.0);
+        assert!(matches!(
+            certified_weighted_gram(j.view(), w.view()),
+            Err(DescError::InvalidConfig(_))
+        ));
     }
 }
