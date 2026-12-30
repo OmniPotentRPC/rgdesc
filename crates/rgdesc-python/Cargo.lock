@@ -1123,7 +1123,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-conf"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "capnp",
  "rgconf",
@@ -1133,7 +1133,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "dlpk",
  "faer",
@@ -1151,7 +1151,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-python"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "ndarray 0.17.2",
  "numpy",
@@ -1163,9 +1163,9 @@ dependencies = [
 
 [[package]]
 name = "rgsafemath-core"
-version = "0.20.3"
+version = "0.20.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cbc52c3ebf3e609ac2d39bc1fbeba5b056535dfbdd118d90f778d6e136bd6d15"
+checksum = "d98fcfe8ce509e7790e9531b4ae31916823236e85e40fde367d242d6907b520e"
 
 [[package]]
 name = "rustc-hash"
