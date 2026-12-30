@@ -1,12 +1,12 @@
 [workspace]
 name = "rgdesc"
-version = "0.4.5"
+version = "0.5.0"
 description = "Differentiable atomistic structural descriptors, exact 1st/2nd-order derivatives, Riemannian pullback geometry, and multi-language bindings."
 channels = ["conda-forge"]
 platforms = ["linux-64", "osx-arm64"]
 
 [dependencies]
-rust = ">=1.89"
+rust = ">=1.91.1"
 pkg-config = "*"
 meson = ">=1.3"
 ninja = "*"
@@ -23,7 +23,7 @@ doxygen = "*"
 emacs = ">=30"
 graphviz = "*"
 python = ">=3.12"
-rust = ">=1.89"
+rust = ">=1.91.1"
 
 [feature.docs.pypi-dependencies]
 meerkat-stats = { git = "https://github.com/TurtleTech-ehf/meerkat", tag = "v0.10.2", extras = ["site"] }
@@ -39,7 +39,7 @@ docbld = { cmd = "sphinx-build -W --keep-going docs/source docs/build", depends-
 ford = "*"
 
 [feature.ford.tasks]
-ford = { cmd = "ford ford.md", cwd = "docs" }
+ford = { cmd = "ford ford.md && python ford_links.py", cwd = "docs" }
 
 [environments]
 default = { solve-group = "default" }

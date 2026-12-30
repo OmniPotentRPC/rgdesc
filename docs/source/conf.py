@@ -1,5 +1,7 @@
 """Settings of the manual. CITATION.cff and meerkat.toml give the rest."""
 
+from pathlib import Path
+
 extensions = [
     "sphinx_ookcite",
     "meerkat.sphinx_site",
@@ -17,6 +19,8 @@ intersphinx_mapping = {
 }
 
 html_theme_options = {"accent_color": "gold", "color_mode": "dark"}
+
+meerkat_repo_root = str(Path(__file__).resolve().parents[2])
 
 # The pages that Doxygen, FORD and rustdoc write.
 meerkat_api_pages = {

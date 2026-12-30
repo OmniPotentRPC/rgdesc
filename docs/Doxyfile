@@ -4,7 +4,7 @@
 #   doxygen Doxyfile
 
 PROJECT_NAME           = "rgdesc"
-PROJECT_NUMBER         = "0.4.5"
+PROJECT_NUMBER         = "0.5.0"
 PROJECT_BRIEF          = "Differentiable atomistic structural descriptors, exact 1st/2nd-order AD, and isometric-graph Levi-Civita Riemannian pullback geometry (C ABI and C++20)"
 PROJECT_LOGO           = "source/_static/favicon-48x48.png"
 
@@ -16,6 +16,7 @@ INPUT                  = "../include/rgdesc.h" \
 RECURSIVE              = NO
 FILE_PATTERNS          = *.h *.hpp
 EXCLUDE_PATTERNS       = */dlpack/*
+STRIP_FROM_PATH        = ".."
 
 # Output formats: XML for doxyYoda / downstream consumers + standalone HTML.
 GENERATE_XML           = YES
@@ -30,6 +31,9 @@ GENERATE_TREEVIEW      = YES
 FULL_SIDEBAR           = NO
 HTML_DYNAMIC_SECTIONS  = YES
 HTML_CODE_FOLDING      = YES
+# With dynamic menus Doxygen 1.18 also writes a row of letters on the index pages, and some
+# of its links lead nowhere.
+HTML_DYNAMIC_MENUS     = NO
 
 # doxyYoda theme integration (enabled when docs/doxyYoda is fetched in CI or locally):
 #   HTML_HEADER           = "doxyYoda/html/header.html"

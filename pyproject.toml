@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "rgdesc"
-version = "0.4.5"
+version = "0.5.0"
 description = "Differentiable atomistic structural descriptors, exact 1st/2nd-order derivatives, and Riemannian pullback geometry (SOAP, ACE, pair, Steinhardt)."
 readme = "README.md"
 license = { text = "MIT" }
@@ -52,4 +52,9 @@ skip = "*-musllinux*"
 test-extras = ["dev"]
 test-command = "pytest {package}/tests/python -q"
 # The build of rgconf compiles its schemas.
-before-all = "curl -fsSL --retry 5 --retry-all-errors https://raw.githubusercontent.com/stackhands/.github/025ca3521252d09555888aeaeef92aac19094143/tools/install/capnp.sh | bash"
+before-all = "curl -fsSL --retry 5 -o /tmp/capnp.sh https://raw.githubusercontent.com/stackhands/.github/025ca3521252d09555888aeaeef92aac19094143/tools/install/capnp.sh && bash /tmp/capnp.sh"
+
+[[tool.cibuildwheel.overrides]]
+select = "*-macosx_x86_64"
+inherit.environment = "append"
+environment = { MACOSX_DEPLOYMENT_TARGET = "10.12" }

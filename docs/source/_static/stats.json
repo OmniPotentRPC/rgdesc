@@ -1,6 +1,6 @@
 {
-  "schema_version": 1,
-  "updated_utc": "2026-12-21T14:39:58Z",
+  "schema_version": 2,
+  "updated_utc": "2026-12-28T15:56:37Z",
   "project": {
     "name": "rgdesc",
     "slug": "rgdesc",
@@ -8,59 +8,79 @@
     "repo": "OmniPotentRPC/rgdesc"
   },
   "crates": {
-    "rgdesc-core": {
-      "name": "rgdesc-core",
-      "latest_version": "0.3.0",
-      "downloads": 1135,
-      "recent_downloads": 1135,
-      "versions": 5,
-      "url": "https://crates.io/crates/rgdesc-core",
+    "rgdesc-capi": {
+      "name": "rgdesc-capi",
+      "url": "https://crates.io/crates/rgdesc-capi",
+      "latest_version": "0.4.5",
+      "downloads": 38,
+      "recent_downloads": 38,
+      "last_day": 0,
+      "last_week": 0,
+      "last_month": 0,
+      "versions": 12,
+      "releases": 0,
       "status": "ok",
-      "fetched_at": "2026-12-21T14:39:58Z"
+      "fetched_at": "2026-12-28T15:56:37Z"
     },
     "rgdesc-conf": {
       "name": "rgdesc-conf",
-      "latest_version": "0.3.0",
-      "downloads": 256,
-      "recent_downloads": 256,
-      "versions": 5,
       "url": "https://crates.io/crates/rgdesc-conf",
+      "latest_version": "0.4.5",
+      "downloads": 796,
+      "recent_downloads": 796,
+      "last_day": 0,
+      "last_week": 0,
+      "last_month": 0,
+      "versions": 12,
+      "releases": 0,
       "status": "ok",
-      "fetched_at": "2026-12-21T14:39:58Z"
+      "fetched_at": "2026-12-28T15:56:37Z",
+      "dependent_packages": 2
     },
-    "rgdesc-capi": {
-      "name": "rgdesc-capi",
-      "latest_version": "0.3.0",
-      "downloads": 13,
-      "recent_downloads": 13,
-      "versions": 5,
-      "url": "https://crates.io/crates/rgdesc-capi",
+    "rgdesc-core": {
+      "name": "rgdesc-core",
+      "url": "https://crates.io/crates/rgdesc-core",
+      "latest_version": "0.4.5",
+      "downloads": 3484,
+      "recent_downloads": 3484,
+      "last_day": 0,
+      "last_week": 0,
+      "last_month": 0,
+      "versions": 12,
+      "releases": 0,
       "status": "ok",
-      "fetched_at": "2026-12-21T14:39:58Z"
+      "fetched_at": "2026-12-28T15:56:37Z",
+      "dependent_packages": 5
     },
     "rgdesc-metatensor": {
       "name": "rgdesc-metatensor",
-      "latest_version": "0.3.0",
-      "downloads": 12,
-      "recent_downloads": 12,
-      "versions": 5,
       "url": "https://crates.io/crates/rgdesc-metatensor",
+      "latest_version": "0.4.5",
+      "downloads": 37,
+      "recent_downloads": 37,
+      "last_day": 0,
+      "last_week": 0,
+      "last_month": 0,
+      "versions": 12,
+      "releases": 0,
       "status": "ok",
-      "fetched_at": "2026-12-21T14:39:58Z"
+      "fetched_at": "2026-12-28T15:56:37Z"
     }
   },
   "pypi": {
     "rgdesc": {
       "name": "rgdesc",
       "url": "https://pypi.org/project/rgdesc/",
-      "latest_version": "0.3.0",
-      "releases": 2,
-      "downloads": 220,
-      "last_month": 0,
-      "last_week": 0,
-      "last_day": 0,
+      "latest_version": "0.4.4",
+      "downloads": 1719,
+      "recent_downloads": 0,
+      "last_day": 37,
+      "last_week": 1499,
+      "last_month": 1719,
+      "versions": 0,
+      "releases": 8,
       "status": "ok",
-      "fetched_at": "2026-12-21T14:39:58Z"
+      "fetched_at": "2026-12-28T15:56:37Z"
     }
   },
   "conda_forge": {},
@@ -73,12 +93,12 @@
     "forks": 0,
     "watchers": 0,
     "open_issues": 0,
-    "release_count": 4,
-    "latest_tag": "v0.3.0",
-    "release_downloads": 17,
-    "contributors": 1,
+    "release_count": 10,
+    "release_downloads": 39,
+    "contributors": 2,
+    "latest_tag": "v0.4.4",
     "status": "ok",
-    "fetched_at": "2026-12-21T14:39:58Z"
+    "fetched_at": "2026-12-28T15:56:37Z"
   },
   "scholarly": {
     "works": [],
@@ -87,34 +107,49 @@
     "zenodo_downloads": 0,
     "zenodo_views": 0,
     "status": "ok",
-    "fetched_at": "2026-12-21T14:39:58Z"
+    "fetched_at": "2026-12-28T15:56:37Z"
   },
   "antics": {
     "mode": "share",
     "period": "30d",
     "embed": false,
     "domain": "rgdesc.rgoswami.me",
-    "dashboard_url": "https://antics.turtletech.us/share/45d23c2f-d01c-45cd-afd2-e397b0c63351",
     "title": "rgdesc",
-    "visitor_days": 29,
-    "pageviews": 53,
+    "dashboard_url": "https://antics.turtletech.us/share/45d23c2f-d01c-45cd-afd2-e397b0c63351",
+    "visitor_days": 185,
+    "pageviews": 367,
     "top_pages": [
       {
+        "label": "/rustdoc/rgdesc_conf",
+        "visitors": 95,
+        "pageviews": 230
+      },
+      {
         "label": "Crawler",
-        "visitors": 19,
-        "pageviews": 41
+        "visitors": 33,
+        "pageviews": 55
+      },
+      {
+        "label": "/rustdoc/rgdesc",
+        "visitors": 31,
+        "pageviews": 36
+      },
+      {
+        "label": "/rustdoc/src",
+        "visitors": 15,
+        "pageviews": 16
       },
       {
         "label": "/",
-        "visitors": 6,
-        "pageviews": 12
+        "visitors": 9,
+        "pageviews": 15
       }
     ],
     "top_sources": [
       {
         "label": "Direct",
-        "visitors": 28,
-        "pageviews": 53
+        "visitors": 159,
+        "pageviews": 365
       },
       {
         "label": "bing.com",
@@ -130,42 +165,45 @@
     "top_countries": [
       {
         "label": "US",
-        "visitors": 16,
-        "pageviews": 32
+        "visitors": 119,
+        "pageviews": 305
+      },
+      {
+        "label": "DE",
+        "visitors": 13,
+        "pageviews": 21
       },
       {
         "label": "CN",
-        "visitors": 4,
-        "pageviews": 9
+        "visitors": 8,
+        "pageviews": 13
       },
       {
-        "label": "HK",
-        "visitors": 2,
-        "pageviews": 4
+        "label": "FR",
+        "visitors": 8,
+        "pageviews": 12
       },
       {
         "label": "SG",
         "visitors": 2,
         "pageviews": 4
-      },
-      {
-        "label": "DE",
-        "visitors": 2,
-        "pageviews": 3
       }
     ],
     "status": "ok",
-    "fetched_at": "2026-12-21T14:39:58Z"
+    "fetched_at": "2026-12-28T15:56:37Z"
   },
   "ecosystems": [],
   "totals": {
-    "all_downloads": 1653,
-    "crates_downloads": 1416,
-    "pypi_downloads": 220,
+    "all_downloads": 6113,
+    "crates_downloads": 4355,
+    "pypi_downloads": 1719,
     "conda_forge_downloads": 0,
-    "github_release_downloads": 17,
+    "npm_downloads": 0,
+    "cran_downloads": 0,
+    "github_release_downloads": 39,
     "zenodo_downloads": 0,
-    "citations": 0
+    "citations": 0,
+    "dependent_packages": 7
   },
   "history": [
     {
@@ -176,9 +214,7 @@
       "conda_forge_downloads": 0,
       "github_releases": 12,
       "github_stars": 0,
-      "citations": 0,
-      "antics_visitor_days": 0,
-      "antics_pageviews": 0
+      "citations": 0
     },
     {
       "date": "2026-12-21",
@@ -191,6 +227,251 @@
       "citations": 0,
       "antics_visitor_days": 29,
       "antics_pageviews": 53
+    },
+    {
+      "date": "2026-12-28",
+      "all_downloads": 6113,
+      "crates_downloads": 4355,
+      "pypi_downloads": 1719,
+      "conda_forge_downloads": 0,
+      "github_releases": 39,
+      "github_stars": 0,
+      "citations": 0,
+      "antics_visitor_days": 185,
+      "antics_pageviews": 367
     }
-  ]
+  ],
+  "codebase": {
+    "total_files": 130,
+    "total_code": 44699,
+    "total_comments": 2372,
+    "total_blanks": 4285,
+    "total_lines": 51356,
+    "languages": [
+      {
+        "name": "Rust",
+        "files": 44,
+        "code": 28011,
+        "comments": 560,
+        "blanks": 1921,
+        "lines": 30492,
+        "inaccurate": false
+      },
+      {
+        "name": "FORTRAN Modern",
+        "files": 6,
+        "code": 3757,
+        "comments": 17,
+        "blanks": 432,
+        "lines": 4206,
+        "inaccurate": false
+      },
+      {
+        "name": "Python",
+        "files": 12,
+        "code": 3715,
+        "comments": 62,
+        "blanks": 511,
+        "lines": 4288,
+        "inaccurate": false
+      },
+      {
+        "name": "Org",
+        "files": 17,
+        "code": 3592,
+        "comments": 11,
+        "blanks": 713,
+        "lines": 4316,
+        "inaccurate": false
+      },
+      {
+        "name": "C",
+        "files": 2,
+        "code": 1296,
+        "comments": 51,
+        "blanks": 128,
+        "lines": 1475,
+        "inaccurate": false
+      },
+      {
+        "name": "C++ Header",
+        "files": 1,
+        "code": 1020,
+        "comments": 108,
+        "blanks": 125,
+        "lines": 1253,
+        "inaccurate": false
+      },
+      {
+        "name": "C++",
+        "files": 2,
+        "code": 942,
+        "comments": 43,
+        "blanks": 102,
+        "lines": 1087,
+        "inaccurate": false
+      },
+      {
+        "name": "C Header",
+        "files": 3,
+        "code": 672,
+        "comments": 701,
+        "blanks": 110,
+        "lines": 1483,
+        "inaccurate": false
+      },
+      {
+        "name": "TOML",
+        "files": 15,
+        "code": 638,
+        "comments": 16,
+        "blanks": 72,
+        "lines": 726,
+        "inaccurate": false
+      },
+      {
+        "name": "SVG",
+        "files": 13,
+        "code": 401,
+        "comments": 24,
+        "blanks": 10,
+        "lines": 435,
+        "inaccurate": false
+      },
+      {
+        "name": "JSON",
+        "files": 3,
+        "code": 228,
+        "comments": 0,
+        "blanks": 0,
+        "lines": 228,
+        "inaccurate": false
+      },
+      {
+        "name": "CMake",
+        "files": 1,
+        "code": 201,
+        "comments": 0,
+        "blanks": 25,
+        "lines": 226,
+        "inaccurate": false
+      },
+      {
+        "name": "Meson",
+        "files": 2,
+        "code": 196,
+        "comments": 1,
+        "blanks": 21,
+        "lines": 218,
+        "inaccurate": false
+      },
+      {
+        "name": "CSS",
+        "files": 1,
+        "code": 30,
+        "comments": 3,
+        "blanks": 6,
+        "lines": 39,
+        "inaccurate": false
+      },
+      {
+        "name": "Markdown",
+        "files": 6,
+        "code": 0,
+        "comments": 286,
+        "blanks": 109,
+        "lines": 395,
+        "inaccurate": false
+      },
+      {
+        "name": "Plain Text",
+        "files": 2,
+        "code": 0,
+        "comments": 489,
+        "blanks": 0,
+        "lines": 489,
+        "inaccurate": false
+      }
+    ],
+    "scanned_at": "2026-12-28T15:56:37Z"
+  },
+  "git_health": {
+    "total_commits": 170,
+    "commits_90d": 170,
+    "commits_365d": 170,
+    "author_count": 2,
+    "first_commit_utc": "2026-12-14T14:37:26-06:00",
+    "last_commit_utc": "2026-12-27T22:33:26-06:00",
+    "latest_tag": "v0.4.5",
+    "tag_count": 13,
+    "license": "MIT",
+    "workflow_count": 6,
+    "has_ci": true
+  },
+  "sustainability": {
+    "bus_factor": 1,
+    "new_contributors_90d": 2,
+    "new_contributors_365d": 2,
+    "openssf_score": -1.0,
+    "libyears": -1.0,
+    "outdated_deps": 0,
+    "total_deps": 0,
+    "status": "ok",
+    "fetched_at": "2026-12-28T15:56:37Z"
+  },
+  "fairness": {
+    "passed_count": 7,
+    "total_count": 8,
+    "checks": [
+      {
+        "id": "FRSM-01",
+        "label": "Persistent Identifier (DOI / SWHID)",
+        "passed": false,
+        "detail": "Add Zenodo/paper DOI or archive in Software Heritage"
+      },
+      {
+        "id": "FRSM-02",
+        "label": "Citation Metadata (CITATION.cff / citations.toml)",
+        "passed": true,
+        "detail": "Both CITATION.cff and citations.toml present"
+      },
+      {
+        "id": "FRSM-03",
+        "label": "Software Metadata (codemeta.json / package manifest)",
+        "passed": true,
+        "detail": "codemeta.json present"
+      },
+      {
+        "id": "FRSM-04",
+        "label": "Open-Source License (SPDX)",
+        "passed": true,
+        "detail": "Detected license: MIT"
+      },
+      {
+        "id": "FRSM-05",
+        "label": "Documentation (README & docs/)",
+        "passed": true,
+        "detail": "README and docs/ directory present"
+      },
+      {
+        "id": "FRSM-06",
+        "label": "Versioned Releases (Git tags)",
+        "passed": true,
+        "detail": "13 version tag(s) detected"
+      },
+      {
+        "id": "FRSM-07",
+        "label": "Automated Testing / CI",
+        "passed": true,
+        "detail": "6 GitHub Actions workflow(s)"
+      },
+      {
+        "id": "FRSM-08",
+        "label": "Reproducible Lockfile / SBOM Readiness",
+        "passed": true,
+        "detail": "Present: Cargo.lock, pixi.lock"
+      }
+    ],
+    "checked_at": "2026-12-28T15:56:37Z"
+  }
 }
