@@ -412,7 +412,8 @@ contains
     frozen = 0_c_int8_t
     frozen(4) = 1_c_int8_t
     call evaluate_system(soap, system, weights, frozen, reference)
-    scale = 1.0_c_double + abs(reference)
+    allocate(scale(size(reference)))
+    scale(:) = 1.0_c_double + abs(reference)
     do k = 1, 3
       moved = positions
       moved(:, k + 1) = moved(:, k + 1) + vectors(:, k)
