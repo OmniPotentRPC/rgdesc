@@ -80,7 +80,7 @@ screening (~amsel~), and descriptor-space annealing (~anneal~).
 ** Install
 
 #+begin_src console
-$ cargo add rgdesc-core                      # Pure-Rust core: 1st/2nd-order AD, PullbackMetric, rgsafemath 0.12
+$ cargo add rgdesc-core                      # Pure-Rust core: 1st/2nd-order AD, PullbackMetric, rgsafemath 0.20.3
 $ cargo add rgdesc-conf                      # Plan configurations as rgconf Cap'n Proto messages
 $ cargo cinstall --manifest-path crates/rgdesc-capi/Cargo.toml --prefix /usr/local
 $ pip install rgdesc                         # PyO3 abi3-py310 wheels (NumPy + DLPack + ASE)
