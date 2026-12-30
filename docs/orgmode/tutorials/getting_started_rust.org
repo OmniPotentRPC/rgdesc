@@ -9,12 +9,12 @@ surrogates, and computing a constrained Tikhonov geometry pullback.
 
 * What you will need
 
-- Rust 1.89 or newer (edition 2024).
+- Rust 1.91.1 or newer (edition 2024).
 - ~rgdesc-core~ and ~ndarray~ in ~Cargo.toml~:
 
 #+begin_src toml
 [dependencies]
-rgdesc-core = "0.4"
+rgdesc-core = "0.5"
 ndarray = "0.17"
 #+end_src
 
