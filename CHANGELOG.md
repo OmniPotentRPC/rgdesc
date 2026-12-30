@@ -2,6 +2,12 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- The Rust tutorials build with the 0.5 descriptor crates. The pullback example uses the same versions of eindir, readcon and rgsafemath as the library.
+
 ## [0.5.0] - 2026-12-30
 
 ### Changed
