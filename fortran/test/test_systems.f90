@@ -412,7 +412,8 @@ contains
     frozen = 0_c_int8_t
     frozen(4) = 1_c_int8_t
     call evaluate_system(soap, system, weights, frozen, reference)
-    scale = 1.0_c_double + abs(reference)
+    allocate(scale(size(reference)))
+    scale(:) = 1.0_c_double + abs(reference)
     do k = 1, 3
       moved = positions
       moved(:, k + 1) = moved(:, k + 1) + vectors(:, k)
@@ -666,8 +667,9 @@ contains
   !> transposed Jacobian `J` of `eval_jacobian`.
   subroutine the_step_solves_the_weighted_normal_equations()
     type(rgdesc_pullback_config_t) :: cfg
-    real(c_double), allocatable :: desc(:), jac(:, :), desired(:), weights(:), step(:), rest(:)
-    real(c_double) :: residual, weighted
+    real(c_double), allocatable :: desc(:), jac(:, :), desired(:), weights(:), step(:)
+    real(c_double), allocatable :: feature_residual(:)
+    real(c_double) :: residual, weighted, rest(n_dof)
     integer(c_int8_t) :: frozen(n_dof)
     logical :: clipped, moves(n_dof)
     integer(c_int) :: status
@@ -686,10 +688,12 @@ contains
         weights=weights, frozen_mask=frozen, remove_translation=.false.)
     call check(status == RGDESC_OK .and. .not. clipped, "step with weights")
     call check(all(abs(step([2, 9])) <= 0.0_c_double), "frozen coordinates rest")
-    rest = matmul(step, jac) - desired
-    weighted = sqrt(sum(weights * rest**2))
+    call check(size(step) == n_dof, "one step component per coordinate")
+    allocate(feature_residual(size(desc)))
+    feature_residual(:) = matmul(step, jac) - desired
+    weighted = sqrt(sum(weights * feature_residual**2))
     call check(abs(residual - weighted) <= 1.0e-13_c_double, "weighted residual of the step")
-    rest = matmul(jac, weights * rest) + cfg%damping * step
+    rest = matmul(jac, weights * feature_residual) + cfg%damping * step
     call check(maxval(abs(rest), mask=moves) <= 1.0e-14_c_double, "normal equations of the step")
     call check(maxval(abs(step)) > 1.0e-4_c_double, "a step to speak of")
     ! No feature changes when all atoms move together, so only the frozen coordinate y of the

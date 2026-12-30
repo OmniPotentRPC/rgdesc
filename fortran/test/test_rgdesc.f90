@@ -514,8 +514,10 @@ contains
       adap_norm_v = norm_v
       adap_kappa_nc = kappa_nc
       adap_accel_nc = accel_nc
-      adap_gamma_vv = gamma_vv
+      call move_alloc(gamma_vv, adap_gamma_vv)
     end if
+    if (.not. allocated(adap_gamma_vv)) error stop "missing adaptive Christoffel vector"
+    if (size(adap_gamma_vv) /= nd) error stop "invalid adaptive Christoffel dimension"
 
     if (.not. (ieee_is_finite(rate) .and. rate > meps)) error stop "curvature rate not positive"
     s_small = 0.25_c_double / (1.0_c_double + rate)
