@@ -11,7 +11,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.5.2"
+version = "0.5.3"
 edition = "2024"
 rust-version = "1.91.1"
 license = "MIT"
@@ -23,13 +23,13 @@ keywords = ["atomistic", "descriptors", "soap", "ace", "chemistry"]
 categories = ["science", "mathematics"]
 
 [workspace.dependencies]
-rgdesc-core = { path = "crates/rgdesc-core", version = "0.5.2" }
-rgdesc-conf = { path = "crates/rgdesc-conf", version = "0.5.2" }
-rgconf = { version = ">=0.6.0, <0.11.0", features = ["capnp-wire"] }
+rgdesc-core = { path = "crates/rgdesc-core", version = "0.5.3" }
+rgdesc-conf = { path = "crates/rgdesc-conf", version = "0.5.3" }
+rgconf = { version = "0.10.0", features = ["capnp-wire"] }
 ndarray = "0.17"
 faer = { version = "0.24.4", default-features = false, features = ["std", "linalg"] }
-minimage = { version = "0.3.5", default-features = false }
-linkcell = { version = "0.8.7", default-features = false }
+minimage = { version = "0.3.6", default-features = false }
+linkcell = { version = "0.9.0", default-features = false }
 dlpk = { version = "0.1.5", features = ["ndarray"] }
 eindir-core = { version = "0.8.1", default-features = false }
 readcon-core = { version = "0.27.4", default-features = false }
