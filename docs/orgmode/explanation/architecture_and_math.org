@@ -301,7 +301,7 @@ weight rescaling \(W \mapsto \alpha W\).
 
 * Certified Numerics via ~rgsafemath~ 0.20.3 and OAS Shrinkage
 
-~rgdesc-core~ depends directly on ~rgsafemath-core = "0.12"~
+~rgdesc-core~ depends directly on ~rgsafemath-core = "0.20.3"~
 ([[https://rgsafemath.rgoswami.me][rgsafemath]]) across constraint construction,
 Gram assembly, linear solves, and curvature evaluation:
 
