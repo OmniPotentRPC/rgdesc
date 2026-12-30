@@ -268,7 +268,6 @@ pub(crate) fn certified_weighted_gram_nonneg(
     for r in 0..d {
         sqrt_w[r] = weights[r].sqrt();
     }
-    // A = (W^{1/2} J)^T (k x d, row-major), B = W^{1/2} J (d x k, row-major)
     let mut a = vec![0.0_f64; k * d];
     let mut b = vec![0.0_f64; d * k];
     let mut pn = vec![GramNorm::default(); k];
@@ -308,7 +307,6 @@ pub(crate) fn certified_weighted_gram_nonneg(
                     "non-finite weighted Gram result".into(),
                 ));
             }
-            // Only the diagonal may be projected onto the known nonnegative range.
             if i == col {
                 matrix[idx] = matrix[idx].max(0.0);
             }
@@ -2007,7 +2005,6 @@ mod tests {
                 .to_vec(),
         );
         let got = certified_weighted_gram(j.view(), w.view()).unwrap();
-        // Exact-real off-diagonal value is -8.00551600550516e-18.
         let reference = -8.00551600550516e-18_f64;
         let radius = got.abs_bound.as_ref().unwrap()[1];
         assert!(
@@ -2026,7 +2023,7 @@ mod tests {
 
     #[test]
     fn certified_weighted_gram_does_not_overflow_from_mirroring() {
-        let x = f64::from_bits(0x5fe8_0000_0000_0000); // 1.5 * 2^511
+        let x = f64::from_bits(0x5fe8_0000_0000_0000);
         let j = Array2::from_elem((1, 2), x);
         let w = Array1::from_elem(1, 1.0);
         let got = certified_weighted_gram(j.view(), w.view()).unwrap();
