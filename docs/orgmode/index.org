@@ -5,13 +5,13 @@
 
 #+attr_rst: :title Differentiable descriptors and Riemannian pullback geometry
 #+begin_hero
-Pure-Rust differentiable atomistic structural descriptors, exact matrix-free first- and second-order analytic derivatives, exact isometric-graph Levi-Civita Riemannian pullback geometry (curvature-adaptive retraction, Gauss sectional/Ricci/scalar curvature, Riemannian Newton-CG), and certified rgsafemath 0.18.3 numerics.
+Pure-Rust differentiable atomistic structural descriptors, exact matrix-free first- and second-order analytic derivatives, exact isometric-graph Levi-Civita Riemannian pullback geometry (curvature-adaptive retraction, Gauss sectional/Ricci/scalar curvature, Riemannian Newton-CG), and certified rgsafemath 0.20.3 numerics.
 
 - SOAP & ACE (nu=2,3)
 - Exact 1st & 2nd-Order AD
 - Isometric-Graph Riemannian Geometry
 - Riemannian Newton-CG & Gauss Curvature
-- rgsafemath 0.18.3 Certified Numerics
+- rgsafemath 0.20.3 Certified Numerics
 - Rust | C11 | C++20 | Fortran 2008 | Python
 - [[file:tutorials/riemannian_pullback_geometry.org][Riemannian Geometry Tutorial]]
 - [[file:tutorials/getting_started_rust.org][Get started (Rust)]]
@@ -65,7 +65,7 @@ descriptors together with exact analytic first- and second-order Cartesian
 derivatives and exact isometric-graph Levi-Civita Riemannian pullback geometry
 across the [[https://scimap.rgoswami.me][scimap.rgoswami.me]] scientific stack. Its core (~rgdesc-core~)
 builds with zero CMake and zero libtorch dependencies directly on
-[[https://lode-org.github.io/minimage][minimage]], [[https://docs.rs/linkcell][linkcell]], and [[https://rgsafemath.rgoswami.me][rgsafemath]] 0.18.3 (certified
+[[https://lode-org.github.io/minimage][minimage]], [[https://docs.rs/linkcell][linkcell]], and [[https://rgsafemath.rgoswami.me][rgsafemath]] 0.20.3 (certified
 ~dot2~ / ~Sum2~ / ~blue_norm2~ / ~mgs2_reorthogonalize~ / ~ruiz_equilibrate~ /
 ~ozaki2_gemm~ / ~angle_rad~ / ~unit_roundoff~, with zero hardcoded magic
 tolerances) for free clusters, orthorhombic boxes, general triclinic cells, and
@@ -151,7 +151,7 @@ let sc = metric.sectional_curvature(&soap, &sys, &u, &v)?;
 
 ~rgdesc~ fits into the [[https://scimap.rgoswami.me][scimap.rgoswami.me]] scientific computing ecosystem:
 
-- *~rgsafemath~ (0.18.3)*: certified compensated reductions (~dot2~, ~Sum2~),
+- *~rgsafemath~ (0.20.3)*: certified compensated reductions (~dot2~, ~Sum2~),
   overflow-free ~blue_norm2~, ~mgs2_reorthogonalize~, ~ruiz_equilibrate~, Ozaki
   Scheme II ~ozaki2_gemm~, Kahan ~angle_rad~, and ~unit_roundoff~ thresholds.
 - *~rgmin~*: consumes ~PullbackMetric~ (~riemannian_gradient~, ~riemannian_hvp~,
@@ -184,7 +184,7 @@ This documentation follows the [[https://diataxis.fr/][Diataxis]] framework:
 - *Explanation* covers the mathematical formulations (nonsingular homogeneous solid harmonics
   and dual 1-jets, Miller scaled modified Bessel recurrence and ODE, analytic Lowdin GTO
   orthogonalization, Exact Isometric Graph Immersion Theorem and Gauss sectional curvature,
-  certified ~rgsafemath~ 0.18.3 numerics, homothetic auto-\(r_{\mathrm{nn}}\), and
+  certified ~rgsafemath~ 0.20.3 numerics, homothetic auto-\(r_{\mathrm{nn}}\), and
   dyadic-prescaled Strassen-Winograd stability) and the role of ~rgdesc~ across
   [[https://scimap.rgoswami.me][scimap.rgoswami.me]].
 

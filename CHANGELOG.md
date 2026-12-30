@@ -2,11 +2,13 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
-## [0.4.6] - 2026-12-28
+## [Unreleased]
 
-### Fixed
+### Changed
 
-- PyPI has wheels again. The Linux and Intel macOS wheels of 0.4.5 did not build, so that version came out on crates.io only.
+- The optional pullback objective uses the objective layout of `eindir-core` 0.8.1. Rebuild code that passes an objective across the Rust interface.
+- The descriptor and its Python binding use `rgsafemath-core` 0.20.3. The configuration reader uses `rgconf` 0.10 and the structure reader uses `readcon-core` 0.27.4.
+- Building the workspace requires Rust 1.91.1 or newer.
 
 ## [0.4.5] - 2026-12-25
 
