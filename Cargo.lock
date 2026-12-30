@@ -1750,7 +1750,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-capi"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "dlpk",
  "ndarray 0.17.2",
@@ -1761,7 +1761,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-conf"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "capnp",
  "rgconf",
@@ -1771,7 +1771,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "approx",
  "criterion",
@@ -1794,7 +1794,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-metatensor"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "featomic",
  "metatensor",
@@ -1805,9 +1805,9 @@ dependencies = [
 
 [[package]]
 name = "rgsafemath-core"
-version = "0.20.3"
+version = "0.20.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cbc52c3ebf3e609ac2d39bc1fbeba5b056535dfbdd118d90f778d6e136bd6d15"
+checksum = "d98fcfe8ce509e7790e9531b4ae31916823236e85e40fde367d242d6907b520e"
 
 [[package]]
 name = "rustc-hash"

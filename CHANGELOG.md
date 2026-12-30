@@ -4,6 +4,16 @@ All notable changes to `rgdesc` are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-30
+
+### Changed
+
+- Require `rgsafemath-core` 0.20.5 and delegate outward binary64 rounding in `rgdesc_core::analysis` weighted Gram certificates to `rgsafemath_core::outward`.
+
+### Fixed
+
+- Repaired weighted Gram certificate packing error bounds and mirroring overflow handling in `rgdesc_core::analysis`.
+
 ## [0.5.1] - 2026-12-30
 
 ### Fixed

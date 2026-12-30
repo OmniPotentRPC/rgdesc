@@ -29,3 +29,13 @@ ci = { changelog_title = "Continuous integration" }
 style = { changelog_title = "Style", omit_from_changelog = true }
 chore = { changelog_title = "Maintenance", omit_from_changelog = true }
 revert = { changelog_title = "Reverted", bump_patch = true }
+
+[changelog]
+path = "CHANGELOG.md"
+template = "remote"
+remote = "github.com"
+repository = "rgdesc"
+owner = "OmniPotentRPC"
+authors = [
+  { signature = "Rohit Goswami", username = "HaoZeke" },
+]
