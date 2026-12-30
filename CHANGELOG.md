@@ -4,6 +4,12 @@ All notable changes to `rgdesc` are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-30
+
+### Changed
+
+- The neighbor list uses linkcell 0.9 and minimage 0.3.6. The descriptor and solver interfaces share the wire types in rgconf 0.10.
+
 ## [0.5.2] - 2026-12-30
 
 ### Changed

@@ -1068,9 +1068,9 @@ dependencies = [
 
 [[package]]
 name = "linkcell"
-version = "0.8.9"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "446606999340e2c0bcc472221247a1aea76046a4d4be010089b635c6229217de"
+checksum = "96ccb455b7d772b0f9fa25149987a957110be6f605e727338b8e0ac381a97d32"
 dependencies = [
  "cc",
  "minimage",
@@ -1750,7 +1750,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-capi"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "dlpk",
  "ndarray 0.17.2",
@@ -1761,7 +1761,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-conf"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "capnp",
  "rgconf",
@@ -1771,7 +1771,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-core"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "approx",
  "criterion",
@@ -1794,7 +1794,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-metatensor"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "featomic",
  "metatensor",
