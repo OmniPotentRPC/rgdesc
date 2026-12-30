@@ -2,13 +2,18 @@
 
 All notable changes to `rgdesc` are documented in this file.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-30
 
 ### Changed
 
 - The optional pullback objective uses the objective layout of `eindir-core` 0.8.1. Rebuild code that passes an objective across the Rust interface.
 - The descriptor and its Python binding use `rgsafemath-core` 0.20.3. The configuration reader uses `rgconf` 0.10 and the structure reader uses `readcon-core` 0.27.4.
 - Building the workspace requires Rust 1.91.1 or newer.
+
+### Fixed
+
+- The wheel workflow builds the Linux and Intel macOS distributions with the pinned build tools.
+- The reference manual resolves links to Fortran results and wraps long signatures and metadata on narrow screens.
 
 ## [0.4.5] - 2026-12-25
 
