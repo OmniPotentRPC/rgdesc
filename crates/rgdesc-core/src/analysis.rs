@@ -135,37 +135,6 @@ pub struct CertifiedWeightedGram {
     pub moduli: usize,
 }
 
-// Outward arithmetic for nonnegative bounds under IEEE-754 binary64
-// round-to-nearest with gradual underflow.
-#[inline]
-fn gram_up(x: f64) -> f64 {
-    if x.is_nan() {
-        f64::INFINITY
-    } else {
-        x.next_up()
-    }
-}
-
-#[inline]
-fn gram_mul(a: f64, b: f64) -> f64 {
-    if a == 0.0 || b == 0.0 {
-        0.0
-    } else {
-        gram_up(a * b)
-    }
-}
-
-#[inline]
-fn gram_add(a: f64, b: f64) -> f64 {
-    if a == 0.0 {
-        b
-    } else if b == 0.0 {
-        a
-    } else {
-        gram_up(a + b)
-    }
-}
-
 /// Scaled outward 2-norm accumulator for nonnegative magnitudes.
 #[derive(Clone, Copy, Default)]
 struct GramNorm {
@@ -187,13 +156,17 @@ impl GramNorm {
             let q = if self.scale == 0.0 {
                 0.0
             } else {
-                gram_up(self.scale / x)
+                rgsafemath_core::outward::div_up(self.scale, x)
             };
-            self.sum = gram_add(1.0, gram_mul(self.sum, gram_mul(q, q)));
+            self.sum = rgsafemath_core::outward::add_up(
+                1.0,
+                rgsafemath_core::outward::mul_up(self.sum, rgsafemath_core::outward::mul_up(q, q)),
+            );
             self.scale = x;
         } else {
-            let q = gram_up(x / self.scale);
-            self.sum = gram_add(self.sum, gram_mul(q, q));
+            let q = rgsafemath_core::outward::div_up(x, self.scale);
+            self.sum =
+                rgsafemath_core::outward::add_up(self.sum, rgsafemath_core::outward::mul_up(q, q));
         }
     }
 
@@ -201,7 +174,10 @@ impl GramNorm {
         if self.scale == 0.0 || !self.scale.is_finite() {
             self.scale
         } else {
-            gram_mul(self.scale, gram_up(self.sum.sqrt()))
+            rgsafemath_core::outward::mul_up(
+                self.scale,
+                rgsafemath_core::outward::sqrt_up(self.sum),
+            )
         }
     }
 }
@@ -213,7 +189,12 @@ fn gram_residual(a: f64, b: f64, p: f64) -> f64 {
     if ((a == 0.0 || b == 0.0) && p == 0.0) || (a == 1.0 && b == p) || (b == 1.0 && a == p) {
         0.0
     } else {
-        gram_up(a.mul_add(b, -p).abs())
+        let d = a.mul_add(b, -p).abs();
+        if d.is_nan() {
+            f64::INFINITY
+        } else {
+            d.next_up()
+        }
     }
 }
 
@@ -276,7 +257,11 @@ pub(crate) fn certified_weighted_gram_nonneg(
     for r in 0..d {
         let sw = sqrt_w[r];
         let dr = gram_residual(sw, sw, weights[r]);
-        let t = if dr == 0.0 { 0.0 } else { gram_up(dr.sqrt()) };
+        let t = if dr == 0.0 {
+            0.0
+        } else {
+            rgsafemath_core::outward::sqrt_up(dr)
+        };
         let b_row = &mut b[r * k..(r + 1) * k];
         for col in 0..k {
             let v = sw * j[[r, col]];
@@ -287,7 +272,7 @@ pub(crate) fn certified_weighted_gram_nonneg(
             }
             pn[col].add(v.abs());
             en[col].add(gram_residual(sw, j[[r, col]], v));
-            tn[col].add(gram_mul(t, j[[r, col]].abs()));
+            tn[col].add(rgsafemath_core::outward::mul_up(t, j[[r, col]].abs()));
             a[col * d + r] = v;
             b_row[col] = v;
         }
@@ -312,9 +297,18 @@ pub(crate) fn certified_weighted_gram_nonneg(
             }
             matrix[rev] = matrix[idx];
             if let Some(ref mut bnd) = abs_bound {
-                let ep = gram_add(gram_mul(pn[i], en[col]), gram_mul(en[i], pn[col]));
-                let ee = gram_add(gram_mul(en[i], en[col]), gram_mul(tn[i], tn[col]));
-                bnd[idx] = gram_add(bnd[idx], gram_add(ep, ee));
+                let ep = rgsafemath_core::outward::add_up(
+                    rgsafemath_core::outward::mul_up(pn[i], en[col]),
+                    rgsafemath_core::outward::mul_up(en[i], pn[col]),
+                );
+                let ee = rgsafemath_core::outward::add_up(
+                    rgsafemath_core::outward::mul_up(en[i], en[col]),
+                    rgsafemath_core::outward::mul_up(tn[i], tn[col]),
+                );
+                bnd[idx] = rgsafemath_core::outward::add_up(
+                    bnd[idx],
+                    rgsafemath_core::outward::add_up(ep, ee),
+                );
                 bnd[rev] = bnd[idx];
             }
         }
