@@ -7,13 +7,11 @@ use rgsafemath_algo::assignment::{
 use crate::{AlignError, AssignSolver};
 
 /// Reusable scratch for minimum cost assignments.
-#[allow(dead_code)]
 pub(crate) struct Scratch {
     work: AssignmentWork,
     out: Assignment,
 }
 
-#[allow(dead_code)]
 impl Scratch {
     pub(crate) fn new() -> Self {
         Self {
