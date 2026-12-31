@@ -2,11 +2,12 @@
 //! [`OwnedSystem`] / [`SystemView`] and evaluating [`Descriptor`] implementations directly.
 
 use crate::error::DescError;
-use crate::system::{CellSpec, SystemView};
+use crate::system::{CellSpec, SystemView, cell_for_align};
 use crate::traits::Descriptor;
 use ndarray::Array2;
 use readcon_core::helpers::symbol_to_atomic_number;
 use readcon_core::types::{AtomDatum, ConFrame, FrameHeader, cell_vectors};
+use rgdesc_align::{AlignError, Cloud, Fit, FitConfig, Match, MatchConfig};
 
 /// Owned atomistic configuration extracted from a [`ConFrame`], borrowable as a [`SystemView`].
 #[derive(Debug, Clone, PartialEq)]
@@ -143,6 +144,116 @@ pub fn eval_con_frame_with_jacobian(
     desc.compute_with_jacobian(&view)
 }
 
+/// Positions, species, masses and cell owned so a [`Cloud`] can borrow them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConCloud {
+    positions: Vec<[f64; 3]>,
+    species: Vec<u32>,
+    masses: Vec<f64>,
+    cell: Option<rgdesc_align::Cell>,
+}
+
+impl ConCloud {
+    /// Copies the atoms of a frame. A missing periodic-boundary key is periodic, as
+    /// [`readcon_core::types::FrameHeader::pbc_effective`] already decides.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`system_from_con_frame`], plus a mass that is negative or not finite.
+    pub fn from_frame(frame: &ConFrame) -> Result<Self, DescError> {
+        let owned = system_from_con_frame(frame)?;
+        let count = owned.positions.len();
+        if frame.masses.len() != count {
+            return Err(DescError::DimensionMismatch {
+                expected: count,
+                got: frame.masses.len(),
+            });
+        }
+        let masses: Vec<f64> = (0..count)
+            .map(|index| frame.masses.get_f64(index))
+            .collect();
+        if let Some(index) = masses
+            .iter()
+            .position(|mass| !(mass.is_finite() && *mass >= 0.0))
+        {
+            return Err(DescError::InvalidGeometry(format!(
+                "mass {index} is missing, negative or not finite"
+            )));
+        }
+        let cell = cell_for_align(owned.cell)?;
+        Ok(Self {
+            positions: owned.positions,
+            species: owned.atomic_numbers,
+            masses,
+            cell,
+        })
+    }
+
+    /// Borrows the atoms as a cloud. Masses that are all zero are left off, so the fit weighs
+    /// every atom equally.
+    #[must_use]
+    pub fn cloud(&self) -> Cloud<'_> {
+        let mut cloud = Cloud::new(&self.positions).with_species(&self.species);
+        if self.masses.iter().any(|mass| *mass != 0.0) {
+            cloud = cloud.with_masses(&self.masses);
+        }
+        if let Some(cell) = self.cell {
+            cloud = cloud.with_cell(cell);
+        }
+        cloud
+    }
+}
+
+fn align_error(err: AlignError) -> DescError {
+    match err {
+        AlignError::Shape { expected, found } => DescError::DimensionMismatch {
+            expected,
+            got: found,
+        },
+        AlignError::Config(message) => DescError::InvalidConfig(message.to_string()),
+        AlignError::NoMatch | AlignError::Assignment => DescError::LinearAlgebra(err.to_string()),
+        AlignError::Species
+        | AlignError::Mass { .. }
+        | AlignError::ZeroMass
+        | AlignError::Empty
+        | AlignError::NotFinite
+        | AlignError::Cell
+        | AlignError::Coverage
+        | AlignError::Overflow => DescError::InvalidGeometry(err.to_string()),
+        _ => DescError::Unsupported(err.to_string()),
+    }
+}
+
+/// Fits the atoms of `mobile` onto `reference`.
+///
+/// # Errors
+///
+/// See [`DescError`].
+pub fn align_con_frames(
+    reference: &ConFrame,
+    mobile: &ConFrame,
+    config: &FitConfig,
+) -> Result<Fit, DescError> {
+    let reference = ConCloud::from_frame(reference)?;
+    let mobile = ConCloud::from_frame(mobile)?;
+    rgdesc_align::fit(reference.cloud(), mobile.cloud(), config).map_err(align_error)
+}
+
+/// Matches the atoms of `mobile` onto `reference`.
+///
+/// # Errors
+///
+/// See [`DescError`].
+pub fn match_con_frames(
+    reference: &ConFrame,
+    mobile: &ConFrame,
+    config: &MatchConfig,
+) -> Result<Match, DescError> {
+    let reference = ConCloud::from_frame(reference)?;
+    let mobile = ConCloud::from_frame(mobile)?;
+    rgdesc_align::match_structures(reference.cloud(), mobile.cloud(), config).map_err(align_error)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,6 +362,22 @@ mod tests {
                 other => panic!("expected a refused shape {shape}, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn a_missing_pbc_key_is_periodic() {
+        let mut builder = ConFrame::builder([8.0, 9.0, 10.0], [90.0, 90.0, 90.0]);
+        builder.add_atom("He", 1.0, 2.0, 3.0, [false, false, false], 0, 4.003);
+        let mut frame = builder.build().unwrap();
+        frame.header.metadata.remove("pbc");
+        assert_eq!(frame.header.pbc(), None);
+        let cloud = ConCloud::from_frame(&frame).unwrap();
+        let cell = cloud.cloud().cell().expect("a periodic cell");
+        assert_eq!(cell.periodic(), [true, true, true]);
+        assert!((cell.vectors()[0][0] - 8.0).abs() < 1e-12);
+        assert_eq!(cloud.cloud().species(), Some([2_u32].as_slice()));
+        let masses = cloud.cloud().masses().expect("the mass from the builder");
+        assert!((masses[0] - 4.003).abs() < 1e-12);
     }
 
     #[test]

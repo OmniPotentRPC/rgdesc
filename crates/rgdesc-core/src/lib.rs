@@ -54,8 +54,10 @@ pub use pair::{
 pub use provider::ExternalProvider;
 #[cfg(feature = "readcon")]
 pub use readcon_bridge::{
-    OwnedSystem, eval_con_frame, eval_con_frame_with_jacobian, system_from_con_frame,
+    ConCloud, OwnedSystem, align_con_frames, eval_con_frame, eval_con_frame_with_jacobian,
+    match_con_frames, system_from_con_frame,
 };
+pub use rgdesc_align as align;
 pub use schema::{Aggregation, DescriptorDigest, DescriptorSchema, Normalization};
 pub use soap::{AutoScaleParams, SoapConfig, SoapDescriptor};
 pub use spherical::{

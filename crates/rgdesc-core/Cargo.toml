@@ -16,13 +16,14 @@ categories.workspace = true
 [features]
 default = ["faer"]
 faer = ["dep:faer"]
-par = ["dep:rayon"]
+par = ["dep:rayon", "rgdesc-align/par"]
 readcon = ["dep:readcon-core"]
 eindir = ["dep:eindir-core"]
 dlpack = ["dep:dlpk"]
 enzyme = []
 
 [dependencies]
+rgdesc-align.workspace = true
 ndarray.workspace = true
 minimage.workspace = true
 linkcell.workspace = true

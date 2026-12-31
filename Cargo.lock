@@ -1796,6 +1796,7 @@ dependencies = [
  "proptest",
  "rayon",
  "readcon-core",
+ "rgdesc-align",
  "rgsafemath-core",
  "serde",
  "serde_json",
