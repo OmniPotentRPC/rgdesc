@@ -1,4 +1,5 @@
 //! Random numbers and ideal structures for the tests of this module.
+#![allow(clippy::disallowed_methods)]
 
 use super::StructureClass;
 use super::fit::{Quaternion, rotate};

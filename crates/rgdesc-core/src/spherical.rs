@@ -6,7 +6,10 @@
 //! polar coordinate singularities at \(x = y = 0, z = \pm r\).
 
 use crate::error::DescError;
-use rgsafemath_core::unit_roundoff;
+use rgsafemath_core::{
+    cospi_certified, exp_certified, expm1_certified, ln_certified, ln_gamma_certified,
+    pow_certified, sincos_certified, sincospi_certified, unit_roundoff,
+};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::{FRAC_1_SQRT_2, PI, SQRT_2};
 
@@ -446,8 +449,9 @@ impl CutoffSmoothing {
                     return (1.0, 0.0);
                 }
                 let u = (r - (rc - width)) / width; // in (0, 1)
-                let val = 0.5 * (1.0 + (PI * u).cos());
-                let deriv = -0.5 * (PI / width) * (PI * u).sin();
+                let (s, c) = sincospi_certified(u);
+                let val = 0.5 * (1.0 + c);
+                let deriv = -0.5 * (PI / width) * s;
                 (val, deriv)
             }
             CutoffSmoothing::PolynomialC2 { width } => {
@@ -478,7 +482,7 @@ impl CutoffSmoothing {
                 }
                 let u = (r - (rc - width)) / width;
                 let k = PI / width;
-                let (s, c) = (PI * u).sin_cos();
+                let (s, c) = sincospi_certified(u);
                 let val = 0.5 * (1.0 + c);
                 let deriv = -0.5 * k * s;
                 let second = -0.5 * k * k * c;
@@ -570,9 +574,9 @@ impl RadialBasis {
             for n in 0..max_radial {
                 let sigma = ((n as f64).sqrt().max(1.0)) * cutoff / (max_radial as f64);
                 let alpha = 0.5 / (sigma * sigma);
-                let log_gamma = libm::lgamma(n as f64 + 1.5);
-                let norm =
-                    (2.0 / log_gamma.exp()).sqrt() * (2.0 * alpha).powf((2 * n + 3) as f64 / 4.0);
+                let log_gamma = ln_gamma_certified(n as f64 + 1.5);
+                let norm = (2.0 / exp_certified(log_gamma)).sqrt()
+                    * pow_certified(2.0 * alpha, (2 * n + 3) as f64 / 4.0);
                 gto_alpha.push(alpha);
                 gto_norm.push(norm);
             }
@@ -583,7 +587,8 @@ impl RadialBasis {
                 for m in 0..max_radial {
                     let sum_a = gto_alpha[n] + gto_alpha[m];
                     let p = 0.5 * (n + m + 3) as f64;
-                    let integral = 0.5 * libm::lgamma(p).exp() / sum_a.powf(p);
+                    let integral =
+                        0.5 * exp_certified(ln_gamma_certified(p)) / pow_certified(sum_a, p);
                     s_mat[n][m] = gto_norm[n] * gto_norm[m] * integral;
                 }
             }
@@ -593,13 +598,14 @@ impl RadialBasis {
             // exact radial Gaussian-density integral I_{nl}(r).
             // Tail bound: exp(-k^2 / 2) = u => k = sqrt(-2 ln u) ~ 8.57, so the
             // Gaussian tail beyond r_max is strictly below IEEE-754 unit roundoff u.
-            let tail_sigma = (-2.0 * unit_roundoff().ln()).sqrt();
+            let ln_u = ln_certified(unit_roundoff());
+            let tail_sigma = (-2.0 * ln_u).sqrt();
             let r_max = cutoff + tail_sigma * gaussian_width;
             // Poisson-summation aliasing bound on GL midpoint spacing h = pi * r_max / (2 n_q):
             //   2 exp(-2 pi^2 s_min^2 / h^2) <= u  =>  n_q >= (r_max / s_min) * sqrt(-ln(u) / 8),
             // floored at 64 nodes (exact through polynomial degree 127) and capped at 512.
             let min_width = gaussian_width.min(cutoff / (max_radial as f64));
-            let n_quad = ((r_max / min_width) * (-unit_roundoff().ln() / 8.0).sqrt())
+            let n_quad = ((r_max / min_width) * (-ln_u / 8.0).sqrt())
                 .ceil()
                 .clamp(64.0, 512.0) as usize;
             let (nodes, weights) = gauss_legendre(n_quad, 0.0, r_max);
@@ -610,7 +616,7 @@ impl RadialBasis {
                 let mut raw = vec![0.0; max_radial];
                 let mut r_pow = 1.0;
                 for n in 0..max_radial {
-                    raw[n] = gto_norm[n] * r_pow * (-gto_alpha[n] * rq2).exp();
+                    raw[n] = gto_norm[n] * r_pow * exp_certified(-gto_alpha[n] * rq2);
                     r_pow *= rq;
                 }
                 for n in 0..max_radial {
@@ -648,15 +654,19 @@ impl RadialBasis {
                 // The density integrates to 1. featomic uses (pi sigma^2)^(-3/4) in place of
                 // (2 pi sigma^2)^(-3/2), so that the square of its density integrates to 1.
                 let inv_2s2 = 0.5 / (self.gaussian_width * self.gaussian_width);
-                let pref =
-                    4.0 * PI / (2.0 * PI * self.gaussian_width * self.gaussian_width).powf(1.5);
+                let pref = 4.0 * PI
+                    / pow_certified(2.0 * PI * self.gaussian_width * self.gaussian_width, 1.5);
                 let nq = self.gl_nodes.len();
                 for n in 0..self.max_radial {
                     let mut acc = 0.0;
                     let row = &self.gto_quad_vals[n * nq..(n + 1) * nq];
                     for q in 0..nq {
                         let rq = self.gl_nodes[q];
-                        acc += self.gl_weights[q] * rq * rq * row[q] * (-inv_2s2 * rq * rq).exp();
+                        acc += self.gl_weights[q]
+                            * rq
+                            * rq
+                            * row[q]
+                            * exp_certified(-inv_2s2 * rq * rq);
                     }
                     out[n] = pref * acc;
                 }
@@ -694,7 +704,7 @@ impl RadialBasis {
                 let s2 = self.gaussian_width * self.gaussian_width;
                 let inv_2s2 = 0.5 / s2;
                 let inv_s2 = 1.0 / s2;
-                let pref = 4.0 * PI / (2.0 * PI * s2).powf(1.5);
+                let pref = 4.0 * PI / pow_certified(2.0 * PI * s2, 1.5);
                 let nq = self.gl_nodes.len();
 
                 g.fill(0.0);
@@ -709,7 +719,7 @@ impl RadialBasis {
                 for q in 0..nq {
                     let rq = self.gl_nodes[q];
                     let dr = r - rq;
-                    let env = (-inv_2s2 * dr * dr).exp();
+                    let env = exp_certified(-inv_2s2 * dr * dr);
                     if env < env_cutoff {
                         continue;
                     }
@@ -770,7 +780,7 @@ impl RadialBasis {
                 // 6th-order Taylor remainder in dv is |kr|^6 / 15120 relative to leading -1/3;
                 // switching at kr_switch = eps_mach^(1/6) (~2.57e-3) guarantees remainder < eps_mach / 15120 << u.
                 let s = (2.0 / self.cutoff).sqrt();
-                let kr_switch = (2.0 * unit_roundoff()).powf(1.0 / 6.0);
+                let kr_switch = pow_certified(2.0 * unit_roundoff(), 1.0 / 6.0);
                 for n in 0..self.max_radial {
                     let kn = (n + 1) as f64 * PI / self.cutoff;
                     let kr = kn * r;
@@ -781,7 +791,7 @@ impl RadialBasis {
                         let dv = s * kn * kn * kr * (-1.0 / 3.0 + kr2 / 30.0 - kr4 / 840.0);
                         (v, dv)
                     } else {
-                        let (sn, cs) = kr.sin_cos();
+                        let (sn, cs) = sincos_certified(kr);
                         let v = s * sn / r;
                         let dv = s * (kn * r * cs - sn) / (r * r);
                         (v, dv)
@@ -809,7 +819,7 @@ impl RadialBasis {
                 let s2 = self.gaussian_width * self.gaussian_width;
                 let inv_2s2 = 0.5 / s2;
                 let inv_s2 = 1.0 / s2;
-                let pref = 4.0 * PI / (2.0 * PI * s2).powf(1.5);
+                let pref = 4.0 * PI / pow_certified(2.0 * PI * s2, 1.5);
                 let nq = self.gl_nodes.len();
 
                 g.fill(0.0);
@@ -825,7 +835,7 @@ impl RadialBasis {
                 for q in 0..nq {
                     let rq = self.gl_nodes[q];
                     let dr = r - rq;
-                    let env = (-inv_2s2 * dr * dr).exp();
+                    let env = exp_certified(-inv_2s2 * dr * dr);
                     if env < env_cutoff {
                         continue;
                     }
@@ -895,7 +905,7 @@ impl RadialBasis {
                 // switching at kr_switch = eps_mach^(1/6) (~2.57e-3) bounds truncation by
                 // eps_mach / 2160 (~1e-19 << u) while avoiding small-r 1/r^3 cancellation.
                 let s = (2.0 / self.cutoff).sqrt();
-                let kr_switch = (2.0 * unit_roundoff()).powf(1.0 / 6.0);
+                let kr_switch = pow_certified(2.0 * unit_roundoff(), 1.0 / 6.0);
                 for n in 0..self.max_radial {
                     let kn = (n + 1) as f64 * PI / self.cutoff;
                     let kr = kn * r;
@@ -907,7 +917,7 @@ impl RadialBasis {
                         let d2v = s * kn * kn * kn * (-1.0 / 3.0 + kr2 / 10.0 - kr4 / 168.0);
                         (v, dv, d2v)
                     } else {
-                        let (sn, cs) = kr.sin_cos();
+                        let (sn, cs) = sincos_certified(kr);
                         let inv_r = 1.0 / r;
                         let inv_r2 = inv_r * inv_r;
                         let v = s * sn * inv_r;
@@ -951,7 +961,7 @@ pub fn scaled_mod_spherical_bessel_deriv_and_second(
         //   i_l(x) = sum_{k=0}^inf a_{l,k} x^{l + 2k}
         //   a_{l,0} = 1 / (2l + 1)!!,  a_{l,k} = a_{l,k-1} / (2 k (2l + 2k + 1))
         // Then f_l = e^{-x} i_l, f_l' = e^{-x} (i_l' - i_l), f_l'' = e^{-x} (i_l'' - 2 i_l' + i_l).
-        let ex = (-x).exp();
+        let ex = exp_certified(-x);
         let x2 = x * x;
         let mut dbl_fact = 1.0_f64;
         for l in 0..=l_max {
@@ -1028,7 +1038,7 @@ pub fn scaled_mod_spherical_bessel_and_deriv(x: f64, l_max: usize, f: &mut [f64]
         //   a_{l,0} = 1 / (2l + 1)!!,  a_{l,k} = a_{l,k-1} / (2 k (2l + 2k + 1))
         // Converges geometrically by >= 3 bits/term for x < 0.5 and is completely free of
         // 1/x cancellation all the way down to x = 0.
-        let ex = (-x).exp();
+        let ex = exp_certified(-x);
         let x2 = x * x;
         let mut dbl_fact = 1.0_f64;
         let tol = unit_roundoff();
@@ -1076,7 +1086,7 @@ pub fn scaled_mod_spherical_bessel_and_deriv(x: f64, l_max: usize, f: &mut [f64]
     // Unconditionally stable downwards for all x >= 0.5.
     // Starting order from asymptotic decay exp(-Delta^2 / (2x)) <= u => Delta >= sqrt(-2 x ln u),
     // floored at 25 for small x ~ 0.5 where factorial decay dominates.
-    let tail = (-2.0 * unit_roundoff().ln()).sqrt();
+    let tail = (-2.0 * ln_certified(unit_roundoff())).sqrt();
     let m_start = l_max + ((tail * x.sqrt()).ceil() as usize).max(25);
     let l_eff = l_max.max(1);
     let rescale_hi = f64::MAX.sqrt();
@@ -1103,8 +1113,8 @@ pub fn scaled_mod_spherical_bessel_and_deriv(x: f64, l_max: usize, f: &mut [f64]
             }
         }
     }
-    // Normalize against exact f_0(x) = exp(-x) * sinh(x) / x = (1 - exp(-2x)) / (2x).
-    let f0 = (1.0 - (-2.0 * x).exp()) / (2.0 * x);
+    // Normalize against exact f_0(x) = exp(-x) * sinh(x) / x = -expm1(-2x) / (2x).
+    let f0 = -expm1_certified(-2.0 * x) / (2.0 * x);
     let ratio = f0 / vals[0];
     for l in 0..=l_max {
         f[l] = vals[l] * ratio;
@@ -1222,7 +1232,7 @@ fn gauss_legendre(n: usize, a: f64, b: f64) -> (Vec<f64>, Vec<f64>) {
     let tol = 4.0 * unit_roundoff();
 
     for i in 0..m {
-        let mut z = (PI * ((i as f64) + 0.75) / ((n as f64) + 0.5)).cos();
+        let mut z = cospi_certified(((i as f64) + 0.75) / ((n as f64) + 0.5));
         let mut pp = 1.0;
         for _ in 0..64 {
             let mut p1 = 1.0;

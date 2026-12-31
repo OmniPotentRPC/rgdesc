@@ -104,6 +104,7 @@ fn closest(neighbors: &[[f64; 3]], catalogue: &Catalogue) -> TemplateMatch {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
     use crate::structure::fit::Quaternion;

@@ -1,3 +1,5 @@
+#![allow(clippy::disallowed_methods)]
+
 use rgdesc_core::{
     AceConfig, AceDescriptor, Aggregation, AutoScaleParams, CellSpec, CutoffSmoothing, Descriptor,
     Normalization, RadialBasisKind, SoapConfig, SoapDescriptor, SteinhardtConfig,

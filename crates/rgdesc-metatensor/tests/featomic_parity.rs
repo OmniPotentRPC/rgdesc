@@ -4,6 +4,8 @@
 //! The measured differences are printed with
 //! `cargo test -p rgdesc-metatensor --features featomic-oracle --test featomic_parity -- --nocapture`.
 
+#![allow(clippy::disallowed_methods)]
+
 use featomic::calculators::soap::{Cutoff, Smoothing};
 use featomic::calculators::{
     CalculatorBase, Density, DensityKind, SoapRadialBasis, SphericalExpansion,

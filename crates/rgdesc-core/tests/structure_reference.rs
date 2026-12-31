@@ -1,4 +1,5 @@
 //! Classes, deviations and orientations against those of two other programs.
+#![allow(clippy::disallowed_methods)]
 
 use rgdesc_core::{
     CellSpec, NeighborPair, StructureClass, SystemView, TemplateMatch,

@@ -4,6 +4,12 @@ All notable changes to `rgdesc` are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-30
+
+### Changed
+
+- Require `rgsafemath-core` 0.25 and route production elementary math in `rgdesc-core` and `rgdesc-metatensor` through certified `rgsafemath-core` operations, guarded by `clippy::disallowed_methods`.
+
 ## [0.5.3] - 2026-12-30
 
 ### Changed

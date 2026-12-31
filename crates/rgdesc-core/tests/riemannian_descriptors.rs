@@ -22,6 +22,8 @@
 //!    `riemannian_newton_cg` superlinear/quadratic Newton convergence + iter-0 and
 //!    iter-1 negative-curvature detection on real descriptor charts.
 
+#![allow(clippy::disallowed_methods)]
+
 use ndarray::{Array1, Array2, ArrayViewMut2};
 use rgdesc_core::ace::{AceConfig, AceDescriptor};
 use rgdesc_core::analysis::{GramPrecision, PullbackConstraints};
