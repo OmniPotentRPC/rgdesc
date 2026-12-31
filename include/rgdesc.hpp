@@ -1248,6 +1248,113 @@ template <EigenRowsInMemory Derived>
 }
 #endif  // EIGEN_WORLD_VERSION
 
+
+/**
+ * Fit of `mobile` onto `reference`. A null `config` is the default.
+ * An improper translation returns `RGDESC_ERR_INVALID_CONFIG` from the library.
+ * The message names `Motion::Rigid` or `Periodic::Rotate`, for the option in use.
+ */
+[[nodiscard]] inline rgdesc_align_fit_t align_fit(
+    const rgdesc_align_cloud_t &reference,
+    const rgdesc_align_cloud_t &mobile,
+    const rgdesc_align_fit_config_t *config = nullptr) {
+  rgdesc_align_fit_t out{};
+  detail::check(rgdesc_align_fit(&reference, &mobile, config, &out), "rgdesc_align_fit");
+  return out;
+}
+
+/** Places of the mobile points. `mobile` and the result hold `3 * n_atoms` doubles. */
+[[nodiscard]] inline std::vector<double> align_apply(
+    const rgdesc_align_fit_t &fit,
+    std::span<const double> mobile) {
+  if (mobile.size() % 3 != 0) {
+    throw Error(RGDESC_ERR_DIM_MISMATCH, "rgdesc_align_apply: the coordinates are not groups of three");
+  }
+  std::vector<double> placed(mobile.size());
+  detail::check(
+      rgdesc_align_apply(&fit, mobile.empty() ? nullptr : mobile.data(), mobile.size() / 3,
+                         placed.empty() ? nullptr : placed.data()),
+      "rgdesc_align_apply");
+  return placed;
+}
+
+/** RMSD. `mode` 0 fits the clouds first and `mode` 1 uses the coordinates as given. */
+[[nodiscard]] inline double align_rmsd(
+    const rgdesc_align_cloud_t &reference,
+    const rgdesc_align_cloud_t &mobile,
+    uint32_t mode,
+    const rgdesc_align_fit_config_t *config = nullptr) {
+  double rmsd = 0.0;
+  detail::check(rgdesc_align_rmsd(&reference, &mobile, config, mode, &rmsd), "rgdesc_align_rmsd");
+  return rmsd;
+}
+
+/** One fit for each frame of `reference.n_atoms` points. */
+[[nodiscard]] inline std::vector<rgdesc_align_fit_t> align_fit_batch(
+    const rgdesc_align_cloud_t &reference,
+    std::span<const double> frames,
+    const rgdesc_align_fit_config_t *config = nullptr) {
+  const size_t stride = reference.n_atoms * 3;
+  if (stride == 0 || frames.size() % stride != 0) {
+    throw Error(RGDESC_ERR_DIM_MISMATCH, "rgdesc_align_fit_batch: the frames do not match the reference");
+  }
+  const size_t n_frames = frames.size() / stride;
+  std::vector<rgdesc_align_fit_t> out(n_frames);
+  detail::check(
+      rgdesc_align_fit_batch(&reference, frames.data(), n_frames, config, out.data()),
+      "rgdesc_align_fit_batch");
+  return out;
+}
+
+/** Row-major RMSD matrix. `mode` is the same as for `align_rmsd`. */
+[[nodiscard]] inline std::vector<double> align_rmsd_matrix(
+    std::span<const double> frames,
+    size_t n_atoms,
+    uint32_t mode,
+    const rgdesc_align_fit_config_t *config = nullptr) {
+  const size_t stride = n_atoms * 3;
+  if (stride == 0 || frames.size() % stride != 0) {
+    throw Error(RGDESC_ERR_DIM_MISMATCH, "rgdesc_align_rmsd_matrix: the frames are incomplete");
+  }
+  const size_t n_frames = frames.size() / stride;
+  std::vector<double> out(n_frames * n_frames);
+  detail::check(
+      rgdesc_align_rmsd_matrix(frames.data(), n_frames, n_atoms, config, mode, out.data()),
+      "rgdesc_align_rmsd_matrix");
+  return out;
+}
+
+/** Pairs within each species. The three buffers have `capacity` entries. */
+inline void align_assign(
+    const rgdesc_align_cloud_t &reference,
+    const rgdesc_align_cloud_t &mobile,
+    rgdesc_align_assign_out_t &out,
+    const rgdesc_align_assign_config_t *config = nullptr) {
+  detail::check(rgdesc_align_assign(&reference, &mobile, config, &out), "rgdesc_align_assign");
+}
+
+/** Whether the clouds hold the same atoms within `tolerance`. `rule` 0 is optimal. */
+[[nodiscard]] inline bool align_identical(
+    const rgdesc_align_cloud_t &reference,
+    const rgdesc_align_cloud_t &mobile,
+    double tolerance,
+    uint32_t rule = 0) {
+  uint8_t same = 0;
+  detail::check(
+      rgdesc_align_identical(&reference, &mobile, tolerance, rule, &same),
+      "rgdesc_align_identical");
+  return same != 0;
+}
+
+/** Match of `mobile` onto `reference`. A null `config` is `rgdesc_align_match_config_default`. */
+inline void align_match(
+    const rgdesc_align_cloud_t &reference,
+    const rgdesc_align_cloud_t &mobile,
+    rgdesc_align_match_out_t &out,
+    const rgdesc_align_match_config_t *config = nullptr) {
+  detail::check(rgdesc_align_match(&reference, &mobile, config, &out), "rgdesc_align_match");
+}
+
 }  // namespace rgdesc
 
 #endif /* RGDESC_HPP */

@@ -968,6 +968,101 @@ void test_structure() {
   require_cond(rgdesc::ring_census(nothing, 1.2).atoms.empty(), "empty", "structure");
 }
 
+void test_align_empty() {
+  const double reference[] = {0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0};
+  const double mobile[] = {1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 1.0, 0.0};
+  rgdesc_align_cloud_t ref{};
+  ref.version.major = RGDESC_ABI_MAJOR;
+  ref.version.minor = RGDESC_ABI_MINOR;
+  ref.n_atoms = 3;
+  ref.positions = reference;
+  rgdesc_align_cloud_t mob = ref;
+  mob.positions = mobile;
+  const auto fit = rgdesc::align_fit(ref, mob);
+  require_cond(rgdesc::align_apply(fit, {}).empty(), "empty apply", "align");
+  require_cond(rgdesc::align_fit_batch(ref, {}).empty(), "empty batch", "align");
+  require_cond(rgdesc::align_rmsd_matrix({}, 3, 0).empty(), "empty matrix", "align");
+}
+
+static bool names_motion(const rgdesc::Error &err) {
+  const std::string text = err.what();
+  return err.status() == RGDESC_ERR_INVALID_CONFIG &&
+         text.find("Motion::TranslationOnly") != std::string::npos &&
+         text.find("Motion::Rigid") != std::string::npos &&
+         text.find("Periodic::Rotate") == std::string::npos;
+}
+
+static bool names_cell(const rgdesc::Error &err) {
+  const std::string text = err.what();
+  return err.status() == RGDESC_ERR_INVALID_CONFIG &&
+         text.find("Periodic::Translate") != std::string::npos &&
+         text.find("Periodic::Rotate") != std::string::npos &&
+         text.find("Motion::TranslationOnly") == std::string::npos;
+}
+
+void test_align_contract() {
+  const double triangle[] = {0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0};
+  rgdesc_align_cloud_t cloud{};
+  cloud.version.major = RGDESC_ABI_MAJOR;
+  cloud.version.minor = RGDESC_ABI_MINOR;
+  cloud.n_atoms = 3;
+  cloud.positions = triangle;
+  rgdesc_align_fit_config_t bad = rgdesc_align_fit_config_default();
+  bad.parity = 1u;
+  bad.motion = 1u;
+
+  bool refused = false;
+  try {
+    (void)rgdesc::align_fit(cloud, cloud, &bad);
+  } catch (const rgdesc::Error &err) {
+    refused = names_motion(err);
+  }
+  require_cond(refused, "fit wrapper", "align");
+
+  refused = false;
+  try {
+    (void)rgdesc::align_fit_batch(cloud, {}, &bad);
+  } catch (const rgdesc::Error &err) {
+    refused = names_motion(err);
+  }
+  require_cond(refused, "empty batch", "align");
+
+  rgdesc_align_cloud_t empty{};
+  empty.version.major = RGDESC_ABI_MAJOR;
+  empty.version.minor = RGDESC_ABI_MINOR;
+  bool shape = false;
+  try {
+    (void)rgdesc::align_fit_batch(empty, {}, &bad);
+  } catch (const rgdesc::Error &err) {
+    shape = err.status() == RGDESC_ERR_DIM_MISMATCH;
+  }
+  require_cond(shape, "zero stride stays a dimension error", "align");
+
+  const std::vector<double> frames(triangle, triangle + 9);
+  const auto direct = rgdesc::align_rmsd_matrix(frames, 3, 1u, &bad);
+  require_cond(direct.size() == 1 && direct[0] == 0.0, "direct matrix", "align");
+  refused = false;
+  try {
+    (void)rgdesc::align_rmsd_matrix(frames, 3, 0u, &bad);
+  } catch (const rgdesc::Error &err) {
+    refused = names_motion(err);
+  }
+  require_cond(refused, "aligned matrix", "align");
+
+  const double cell[] = {10.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0};
+  cloud.cell = cell;
+  cloud.periodic[0] = 1;
+  rgdesc_align_fit_config_t periodic = rgdesc_align_fit_config_default();
+  periodic.parity = 1u;
+  refused = false;
+  try {
+    (void)rgdesc::align_fit(cloud, cloud, &periodic);
+  } catch (const rgdesc::Error &err) {
+    refused = names_cell(err);
+  }
+  require_cond(refused, "translate with a cell", "align");
+}
+
 }  // namespace
 
 int main() {
@@ -981,6 +1076,8 @@ int main() {
   test_pullback_and_active_atoms();
   test_second_order_and_pullback_metric();
   test_structure();
+  test_align_empty();
+  test_align_contract();
 
   std::cout << "cpp_api_test: ALL PASSED\n";
   return 0;

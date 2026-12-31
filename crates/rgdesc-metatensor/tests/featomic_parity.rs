@@ -376,7 +376,39 @@ fn power_spectra_with_atoms_at_the_cutoff_agree() {
         smoothing: CutoffSmoothing::ShiftedCosine { width },
         ..settings(6, 4, &case)
     };
-    compare([(&case, cfg.clone())]);
+    // Atom 1 lies 1e-10 inside the cutoff, where featomic 0.6.0 rounds the argument
+    // `PI * (r - radius + width) / width` of its sine (`src/calculators/soap/cutoff.rs:74-75`).
+    // The switching function is 0 there in binary64, so the gradient of centre 1 is
+    // proportional to the derivative of the switching function. The allowance is the
+    // measured relative error of that derivative, rounded up to two digits.
+    let (r, expected) = SWITCHING_DERIVATIVES[1];
+    assert_eq!(case.positions[1], [r, 0.0, 0.0]);
+    let (value, derivative) = cfg.smoothing.eval_and_deriv(r, cutoff);
+    assert_eq!(value, 0.0);
+    assert!(switching_derivative_is_exact(derivative, expected));
+    let [_, tolerance] = tolerances(setting(&cfg));
+    let report = power_spectrum_gradient_parity(&cfg, &[case.view()]).unwrap();
+    let mut positions = case.positions.clone();
+    let mut species = case.species.clone();
+    positions.remove(1);
+    species.remove(1);
+    let without = Case {
+        name: "atoms at the cutoff, apart from atom 1",
+        positions,
+        species,
+        cell: case.cell,
+    };
+    // `&` instead of `&&`: every comparison is printed.
+    let agree = values_agree(&case, &cfg)
+        & agrees(
+            "gradients",
+            tolerance + FEATOMIC_SWITCHING_RELATIVE_ERROR,
+            &case,
+            &cfg,
+            &report,
+        )
+        & gradients_agree(&without, &cfg);
+    assert!(agree, "above the tolerance: {}", case.name);
     // Without switching the neighbour just inside the cutoff has its full weight. There are no
     // derivatives for the one exactly at the jump.
     let step = SoapConfig {
@@ -663,6 +695,49 @@ fn switching_functions_agree() {
             assert!(
                 (derivative - theirs.smoothing_gradient(r)).abs() < 1e-13 / width,
                 "r = {r}"
+            );
+        }
+    }
+}
+
+/// Relative error of featomic's switching derivative at atom 1, `4.299e-7`, rounded
+/// up to two digits in the manner of `FEATOMIC_ERRORS`. The gap down to the measured
+/// error is about `6.3e-11`, and one ulp of `f64::sin` at that magnitude is a
+/// relative `1.6e-16`, so the rounding leaves room for one ulp
+/// (`src/calculators/soap/cutoff.rs:74-75`).
+const FEATOMIC_SWITCHING_RELATIVE_ERROR: f64 = 4.3e-7;
+
+/// Distances and the derivative `-PI / (2 width) sin(PI (r - cutoff + width) / width)` of
+/// `ShiftedCosine` for cutoff 4.0 and width 0.5, computed with 50 digits from the exact binary64
+/// distances and rounded to binary64. The second row is the distance of atom 1 in
+/// `atoms_at_the_cutoff`.
+const SWITCHING_DERIVATIVES: [(f64, f64); 5] = [
+    (3.999999999999, -1.9740963629336182e-11),
+    (3.9999999999, -1.9739210435408176e-9),
+    (3.99999999, -1.9739208682214235e-7),
+    (3.999999, -1.9739208804807946e-5),
+    (3.8, -2.987832164741557),
+];
+
+/// Whether a derivative of the switching function is within the rounding errors of the exact one:
+/// those of `PI`, of the sine and of the product.
+fn switching_derivative_is_exact(derivative: f64, expected: f64) -> bool {
+    (derivative - expected).abs() <= 4.0 * f64::EPSILON * expected.abs()
+}
+
+/// Near the cutoff the derivative is small, and an absolute tolerance hides a large relative
+/// error.
+#[test]
+fn switching_derivatives_near_the_cutoff_are_exact() {
+    let (cutoff, width) = (4.0, 0.5);
+    let ours = CutoffSmoothing::ShiftedCosine { width };
+    for (r, expected) in SWITCHING_DERIVATIVES {
+        let (_, derivative) = ours.eval_and_deriv(r, cutoff);
+        let (_, again, _) = ours.eval_deriv_and_second(r, cutoff);
+        for derivative in [derivative, again] {
+            assert!(
+                switching_derivative_is_exact(derivative, expected),
+                "r = {r}: {derivative:e} instead of {expected:e}"
             );
         }
     }

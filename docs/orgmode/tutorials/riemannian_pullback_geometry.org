@@ -27,8 +27,8 @@ Add ~rgdesc-core~, ~rgsafemath-core~, and ~ndarray~ to ~Cargo.toml~:
 
 #+begin_src toml
 [dependencies]
-rgdesc-core = "0.5"
-rgsafemath-core = "0.20.3"
+rgdesc-core = "0.6"
+rgsafemath-core = "0.26.0"
 ndarray = "0.17"
 #+end_src
 
@@ -464,7 +464,7 @@ structures:
 
 #+begin_src toml
 [dependencies]
-rgdesc-core = { version = "0.5", features = ["eindir", "readcon"] }
+rgdesc-core = { version = "0.6", features = ["eindir", "readcon"] }
 eindir-core = "0.8.1"
 readcon-core = "0.27.4"
 #+end_src
@@ -705,7 +705,7 @@ print(
 
 - See @@rst::doc:`../explanation/architecture_and_math`@@ for the full
   derivation of the Exact Isometric Graph Immersion Theorem, dual 1-jet
-  solid-harmonic recurrences, and ~rgsafemath~ 0.20.3 certified numerics.
+  solid-harmonic recurrences, and ~rgsafemath~ 0.26.0 certified numerics.
 - See @@rst::doc:`../howto/descriptor_space_neb_and_pullback`@@ for integrating
   ~PullbackMetric~ into descriptor-space NEB and rigid-group constrained
   workflows.

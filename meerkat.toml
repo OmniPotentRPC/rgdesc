@@ -38,4 +38,10 @@ files = [
   "docs/Doxyfile",
   "docs/ford.md",
   "include/rgdesc_version.h",
+  { path = "docs/orgmode/reference/alignment.org", text = 'rgdesc-align = "{minor}"' },
+  { path = "docs/orgmode/tutorials/getting_started_rust.org", text = 'rgdesc-core = "{minor}"' },
+  { path = "docs/orgmode/tutorials/riemannian_pullback_geometry.org", text = 'rgdesc-core = "{minor}"' },
+  { path = "docs/orgmode/tutorials/riemannian_pullback_geometry.org", text = 'rgdesc-core = { version = "{minor}"' },
+  { path = "docs/orgmode/howto/rgconf_and_ini_toml.org", text = 'rgdesc-core = "{minor}"' },
+  { path = "docs/orgmode/howto/rgconf_and_ini_toml.org", text = 'rgdesc-conf = "{minor}"' },
 ]

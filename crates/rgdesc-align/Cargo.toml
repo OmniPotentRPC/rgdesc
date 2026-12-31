@@ -1,0 +1,25 @@
+[package]
+name = "rgdesc-align"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/rgdesc-align"
+description = "Rigid alignment, RMSD, atom assignment and structure matching on plain coordinates."
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = []
+par = ["dep:rayon"]
+
+[dependencies]
+rgsafemath-core.workspace = true
+rgsafemath-algo.workspace = true
+minimage.workspace = true
+thiserror.workspace = true
+rayon = { workspace = true, optional = true }

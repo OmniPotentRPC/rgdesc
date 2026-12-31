@@ -28,4 +28,4 @@ jobs:
           sudo apt-get install -qq --no-install-recommends capnproto
       - uses: stackhands/.github/.github/actions/publish-crates@98ce3a3cf478bc0ce15d1388416253bb055adfc8 # develop
         with:
-          crates: rgdesc-core rgdesc-conf rgdesc-capi rgdesc-metatensor
+          crates: rgdesc-align rgdesc-core rgdesc-conf rgdesc-capi rgdesc-metatensor

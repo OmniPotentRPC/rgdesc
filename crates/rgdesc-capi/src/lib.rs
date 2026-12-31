@@ -25,10 +25,15 @@ use std::cell::RefCell;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::panic::AssertUnwindSafe;
 
+mod align;
 mod owned;
 mod sparse;
 mod structure;
 
+pub use align::{
+    rgdesc_align_apply, rgdesc_align_assign, rgdesc_align_fit, rgdesc_align_fit_batch,
+    rgdesc_align_identical, rgdesc_align_match, rgdesc_align_rmsd, rgdesc_align_rmsd_matrix,
+};
 pub use sparse::{rgdesc_eval_sparse, rgdesc_sparse_free, rgdesc_sparse_t};
 pub use structure::{
     RGDESC_STRUCTURE_BCC, RGDESC_STRUCTURE_FCC, RGDESC_STRUCTURE_HCP, RGDESC_STRUCTURE_ICOSAHEDRAL,
@@ -40,7 +45,7 @@ pub use structure::{
 /// Major ABI version matching `RGDESC_ABI_MAJOR` in `include/rgdesc_version.h`.
 pub const RGDESC_ABI_MAJOR: u32 = 1;
 /// Minor ABI version matching `RGDESC_ABI_MINOR` in `include/rgdesc_version.h`.
-pub const RGDESC_ABI_MINOR: u32 = 3;
+pub const RGDESC_ABI_MINOR: u32 = 4;
 
 pub const RGDESC_CELL_FREE: u32 = 0;
 pub const RGDESC_CELL_ORTHO: u32 = 1;

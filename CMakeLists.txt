@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(
     rgdesc
-    VERSION 0.5.4
+    VERSION 0.6.0
     DESCRIPTION "Differentiable atomistic structural descriptors, exact 1st/2nd-order derivatives, and Riemannian pullback geometry"
     HOMEPAGE_URL "https://rgdesc.rgoswami.me"
     LANGUAGES C CXX
@@ -79,6 +79,7 @@ else()
     file(
         GLOB_RECURSE _rgdesc_rust_sources
         CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/crates/rgdesc-align/src/*.rs"
         "${CMAKE_CURRENT_SOURCE_DIR}/crates/rgdesc-core/src/*.rs"
         "${CMAKE_CURRENT_SOURCE_DIR}/crates/rgdesc-conf/src/*.rs"
         "${CMAKE_CURRENT_SOURCE_DIR}/crates/rgdesc-capi/src/*.rs"
@@ -104,6 +105,7 @@ else()
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/crates/rgdesc-align/Cargo.toml"
             "${CMAKE_CURRENT_SOURCE_DIR}/crates/rgdesc-core/Cargo.toml"
             "${CMAKE_CURRENT_SOURCE_DIR}/crates/rgdesc-conf/Cargo.toml"
             "${CMAKE_CURRENT_SOURCE_DIR}/crates/rgdesc-capi/Cargo.toml"

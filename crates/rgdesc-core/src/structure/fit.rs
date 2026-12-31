@@ -1,7 +1,7 @@
 //! Rotation and scale between a template and the neighbours of an atom.
 
-use crate::vec3::{cross, dot};
-use rgsafemath_core::hypot_certified;
+use crate::vec3::cross;
+use rgdesc_align::{Center, FitConfig, Periodic, Scale, TieRule};
 
 /// A rotation as a unit quaternion `[w, x, y, z]`.
 pub(super) type Quaternion = [f64; 4];
@@ -27,61 +27,29 @@ pub(super) fn rotate(rotation: Quaternion, p: [f64; 3]) -> [f64; 3] {
 
 /// The rotation `Q` with the largest sum of `Q w . v` over the pairs `(w, v)`.
 ///
-/// It is the eigenvector to the largest eigenvalue of a symmetric matrix of the products
-/// of the coordinates (Horn, doi:10.1364/JOSAA.4.000629), here from Jacobi rotations.
+/// `v` is the reference and `w` is mobile. The rotation is about the origin.
+/// It is the quaternion [`rgdesc_align::fit`] returns for that pair of clouds.
 pub(super) fn best_rotation(pairs: impl Iterator<Item = ([f64; 3], [f64; 3])>) -> Quaternion {
-    let mut s = [[0.0; 3]; 3];
-    for (w, v) in pairs {
-        for a in 0..3 {
-            for b in 0..3 {
-                s[a][b] += w[a] * v[b];
-            }
-        }
+    let pairs: Vec<_> = pairs.collect();
+    if pairs.is_empty() {
+        return [1.0, 0.0, 0.0, 0.0];
     }
-    let [[xx, xy, xz], [yx, yy, yz], [zx, zy, zz]] = s;
-    let mut m = [
-        [xx + yy + zz, yz - zy, zx - xz, xy - yx],
-        [yz - zy, xx - yy - zz, xy + yx, zx + xz],
-        [zx - xz, xy + yx, yy - xx - zz, yz + zy],
-        [xy - yx, zx + xz, yz + zy, zz - xx - yy],
-    ];
-    let largest = m
-        .as_flattened()
-        .iter()
-        .fold(0.0, |a: f64, b| a.max(b.abs()));
-    let negligible = f64::EPSILON * largest;
-    // Row `k` becomes the eigenvector to the eigenvalue `m[k][k]`.
-    let mut vectors = [0, 1, 2, 3].map(|k| [0, 1, 2, 3].map(|l| f64::from(k == l)));
-    loop {
-        let mut diagonal = true;
-        for p in 0..3 {
-            for q in p + 1..4 {
-                if m[p][q].abs() > negligible {
-                    diagonal = false;
-                    let slope = (m[q][q] - m[p][p]) / (2.0 * m[p][q]);
-                    let tangent = slope.signum() / (slope.abs() + hypot_certified(slope, 1.0));
-                    let cosine = 1.0 / hypot_certified(tangent, 1.0);
-                    let sine = tangent * cosine;
-                    let turn = |a: f64, b: f64| (cosine * a - sine * b, sine * a + cosine * b);
-                    for row in &mut m {
-                        (row[p], row[q]) = turn(row[p], row[q]);
-                    }
-                    for rows in [&mut m, &mut vectors] {
-                        for k in 0..4 {
-                            (rows[p][k], rows[q][k]) = turn(rows[p][k], rows[q][k]);
-                        }
-                    }
-                }
-            }
-        }
-        if diagonal {
-            break;
-        }
+    let reference: Vec<_> = pairs.iter().map(|pair| pair.1).collect();
+    let mobile: Vec<_> = pairs.iter().map(|pair| pair.0).collect();
+    let config = FitConfig::new()
+        .with_center(Center::Origin)
+        .with_periodic(Periodic::Ignore)
+        .with_scale(Scale::Fixed)
+        .with_tie(TieRule::Arbitrary);
+    match rgdesc_align::fit(&reference, &mobile, &config) {
+        Ok(fit) => fit.quaternion,
+        Err(_) => [1.0, 0.0, 0.0, 0.0],
     }
-    let best = (1..4).fold(0, |best, k| if m[k][k] > m[best][best] { k } else { best });
-    let q = vectors[best];
-    let length = q.iter().map(|x| x * x).sum::<f64>().sqrt();
-    q.map(|x| x / length)
+}
+
+fn conjugate(quaternion: Quaternion) -> Quaternion {
+    let [w, x, y, z] = quaternion;
+    [w, -x, -y, -z]
 }
 
 /// A template turned and scaled so that it lies on the neighbours of an atom.
@@ -101,31 +69,34 @@ impl Fit {
     /// Rotation and scale give the smallest mean of `|s (v - c) - Q w|^2` over the atom and
     /// its neighbours, where `c` is the centre of these points.
     pub(super) fn new(pairs: &[([f64; 3], [f64; 3])]) -> Self {
-        let points = (pairs.len() + 1) as f64;
-        let mut centre = [0.0; 3];
-        for (_, v) in pairs {
-            centre = [0, 1, 2].map(|k| centre[k] + v[k] / points);
+        // The template and the neighbours, each with the atom at the origin.
+        let mut template = Vec::with_capacity(pairs.len() + 1);
+        let mut neighbours = Vec::with_capacity(pairs.len() + 1);
+        for &(point, neighbour) in pairs {
+            template.push(point);
+            neighbours.push(neighbour);
         }
-        let rotation = best_rotation(pairs.iter().copied());
-        // The atom itself is at `-c`, and its place in the template at the origin.
-        let mut size = dot(centre, centre);
-        let mut overlap = 0.0;
-        for &(w, v) in pairs {
-            let v = [0, 1, 2].map(|k| v[k] - centre[k]);
-            size += dot(v, v);
-            overlap += dot(v, rotate(rotation, w));
-        }
-        let scale = overlap / size;
-        let mut squares = scale * scale * dot(centre, centre);
-        for &(w, v) in pairs {
-            let w = rotate(rotation, w);
-            let miss = [0, 1, 2].map(|k| scale * (v[k] - centre[k]) - w[k]);
-            squares += dot(miss, miss);
-        }
+        template.push([0.0; 3]);
+        neighbours.push([0.0; 3]);
+        let config = FitConfig::new()
+            .with_scale(Scale::LeastSquares)
+            .with_periodic(Periodic::Ignore);
+        let Ok(fit) = rgdesc_align::fit(&template, &neighbours, &config) else {
+            // A failed fit is not a perfect one. Template matching keeps the
+            // smallest residual, so zero would win every comparison.
+            return Self {
+                rotation: [1.0, 0.0, 0.0, 0.0],
+                unit: f64::NAN,
+                residual: f64::INFINITY,
+            };
+        };
+        // `fit` maps the neighbours onto the template. `rotate` uses the
+        // conjugate, the inverse rotation, to map the template onto the
+        // neighbours. One unit of the template is the reciprocal of the scale.
         Self {
-            rotation,
-            unit: 1.0 / scale,
-            residual: (squares / points).sqrt(),
+            rotation: conjugate(fit.quaternion),
+            unit: 1.0 / fit.scale,
+            residual: fit.rmsd,
         }
     }
 }
@@ -135,6 +106,7 @@ impl Fit {
 mod tests {
     use super::*;
     use crate::structure::testing::Random;
+    use crate::vec3::dot;
 
     type Pairs = Vec<([f64; 3], [f64; 3])>;
 
@@ -219,5 +191,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_non_finite_neighbour_is_not_a_perfect_fit() {
+        let failed = Fit::new(&[([1.0, 0.0, 0.0], [f64::NAN, 0.0, 0.0])]);
+        assert!(failed.residual.is_infinite());
+        assert!(failed.unit.is_nan());
+        let kept = Fit::new(&[([1.0, 0.0, 0.0], [2.0, 0.0, 0.0])]);
+        assert!(kept.residual.is_finite());
+        assert!(kept.unit.is_finite());
+        // `closest` copies `unit` only when this comparison succeeds.
+        let chosen = if failed.residual < kept.residual {
+            failed
+        } else {
+            kept
+        };
+        assert!(chosen.residual.is_finite());
+        assert!(chosen.unit.is_finite());
+    }
+
+    #[test]
+    fn an_empty_neighbourhood_stays_finite() {
+        let fit = Fit::new(&[]);
+        assert!(fit.residual.is_finite(), "{}", fit.residual);
+        assert!(fit.unit.is_finite(), "{}", fit.unit);
     }
 }

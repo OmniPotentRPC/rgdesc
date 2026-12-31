@@ -20,6 +20,8 @@ use rgdesc_core::{
 };
 use std::sync::Arc;
 
+mod align;
+
 fn desc_err_to_py(err: DescError) -> PyErr {
     PyValueError::new_err(err.to_string())
 }
@@ -1655,5 +1657,13 @@ fn _rgdesc(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(common_neighbors, m)?)?;
     m.add_function(wrap_pyfunction!(polyhedral_template_matching, m)?)?;
     m.add_function(wrap_pyfunction!(ring_census, m)?)?;
+    m.add_function(wrap_pyfunction!(align::align_fit, m)?)?;
+    m.add_function(wrap_pyfunction!(align::align_apply, m)?)?;
+    m.add_function(wrap_pyfunction!(align::align_rmsd, m)?)?;
+    m.add_function(wrap_pyfunction!(align::align_fit_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(align::align_rmsd_matrix, m)?)?;
+    m.add_function(wrap_pyfunction!(align::align_assign, m)?)?;
+    m.add_function(wrap_pyfunction!(align::align_identical, m)?)?;
+    m.add_function(wrap_pyfunction!(align::align_match, m)?)?;
     Ok(())
 }

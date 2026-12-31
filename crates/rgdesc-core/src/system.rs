@@ -19,6 +19,22 @@ pub enum CellSpec {
     },
 }
 
+/// The align cell of a periodic specification, or none when every axis is open.
+pub(crate) fn cell_for_align(spec: CellSpec) -> Result<Option<rgdesc_align::Cell>, DescError> {
+    if !spec.is_periodic() {
+        return Ok(None);
+    }
+    let cell = match spec {
+        CellSpec::Free => return Ok(None),
+        CellSpec::Orthorhombic { lengths, periodic } => {
+            rgdesc_align::Cell::orthorhombic(lengths, periodic)
+        }
+        CellSpec::Triclinic { vectors, periodic } => rgdesc_align::Cell::new(vectors, periodic),
+    };
+    cell.map(Some)
+        .map_err(|_| DescError::InvalidGeometry("the cell is not a valid lattice".into()))
+}
+
 impl CellSpec {
     /// `true` when any cell axis is periodic.
     ///
@@ -109,6 +125,22 @@ impl<'a> SystemView<'a> {
             displacements[atom] = *d;
         }
         displacements
+    }
+
+    /// A borrowed cloud of these atoms. Masses are not stored on a view.
+    ///
+    /// # Errors
+    ///
+    /// [`DescError::InvalidGeometry`] when a periodic cell is not a lattice.
+    pub fn as_cloud(&self) -> Result<rgdesc_align::Cloud<'a>, DescError> {
+        let mut cloud = rgdesc_align::Cloud::new(self.positions);
+        if let Some(species) = self.species {
+            cloud = cloud.with_species(species);
+        }
+        if let Some(cell) = cell_for_align(self.cell)? {
+            cloud = cloud.with_cell(cell);
+        }
+        Ok(cloud)
     }
 
     pub fn moving_indices(&self) -> Vec<usize> {

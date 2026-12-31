@@ -19,6 +19,7 @@ the repository.
 | Source repository | =https://github.com/OmniPotentRPC/rgdesc= |
 | Documentation | =https://rgdesc.rgoswami.me/= |
 | Rust crates | =rgdesc-core=, =rgdesc-conf=, =rgdesc-capi=, =rgdesc-metatensor= on crates.io |
+| Structure alignment | workspace crate =rgdesc-align=, re-exported as =rgdesc_core::align= |
 | Public Antics dashboard | =https://antics.turtletech.us/share/45d23c2f-d01c-45cd-afd2-e397b0c63351= |
 | Research software catalog | =https://research.rgoswami.me/software/#rgdesc= |
 
@@ -30,3 +31,9 @@ Method-aware citations are declared in =citations.toml= at the repository root:
 - Atomic Cluster Expansion (\(\nu=3\) bispectrum): Drautz, *Phys. Rev. B* 99, 014104 (2019), DOI =10.1103/PhysRevB.99.014104=.
 - Smooth Steinhardt bond-orientational order: Steinhardt, Nelson, & Ronchetti, *Phys. Rev. B* 28, 784 (1983), DOI =10.1103/PhysRevB.28.784=; Lechner & Dellago, *J. Chem. Phys.* 129, 114707 (2008), DOI =10.1063/1.2977970=.
 - Oracle Approximating Shrinkage pullback metric: Chen, Wiesel, Eldar, & Hero, *IEEE Trans. Signal Process.* 58(10), 5016 (2010), DOI =10.1109/TSP.2010.2053029=.
+- Permutation-invariant RMSD over a proper rotation, and RMSD from reference frames: Goswami, *MethodsX* 16, 103851 (2026), DOI =10.1016/j.mex.2026.103851=.
+- Endpoint alignment by iterative rotations and assignments, with =kmax= 1.8: Goswami, *MethodsX* 16, 103899 (2026), DOI =10.1016/j.mex.2026.103899=.
+- Structure matching and the constrained shortest distance assignment: Gunde, Salles, Hemeryck, & Martin-Samos, *J. Chem. Inf. Model.* 61, 5446 (2021), DOI =10.1021/acs.jcim.1c00567=.
+- Best rotation of two paired vector sets: Kabsch, *Acta Cryst.* A 32, 922 (1976), DOI =10.1107/S0567739476001873=.
+- Absolute orientation by a unit quaternion, and the symmetric scale: Horn, *J. Opt. Soc. Am.* A 4, 629 (1987), DOI =10.1364/JOSAA.4.000629=.
+- Least-squares scale of a paired point set: Umeyama, *IEEE Trans. Pattern Anal. Mach. Intell.* 13, 376 (1991), DOI =10.1109/34.88573=.

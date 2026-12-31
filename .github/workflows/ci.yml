@@ -39,6 +39,14 @@ jobs:
         run: cargo test -p rgdesc-core --no-default-features
       - name: Test core with every optional bridge
         run: cargo test -p rgdesc-core --features readcon,eindir,par,dlpack
+      - name: Test alignment
+        run: |
+          cargo test -p rgdesc-align
+          cargo test -p rgdesc-align --features par
+          if cargo tree -p rgdesc-align --prefix none | grep -q readcon; then
+            echo "rgdesc-align must not depend on readcon" >&2
+            exit 1
+          fi
       - name: Run the Rust programs of the documentation
         run: |
           python3 tests/documentation_programs.py rust cargo run --quiet --manifest-path {manifest} --target-dir target
