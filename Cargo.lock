@@ -1750,7 +1750,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-align"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "minimage",
  "rayon",
@@ -1761,7 +1761,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-capi"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "dlpk",
  "ndarray 0.17.2",
@@ -1772,7 +1772,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-conf"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "capnp",
  "rgconf",
@@ -1782,7 +1782,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-core"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "approx",
  "criterion",
@@ -1806,7 +1806,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-metatensor"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "featomic",
  "metatensor",

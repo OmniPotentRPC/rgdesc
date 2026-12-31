@@ -4,6 +4,8 @@ All notable changes to `rgdesc` are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-01
+
 ### Added
 
 - `rgdesc-align` fits one cloud of points onto another, assigns atoms

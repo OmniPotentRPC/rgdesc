@@ -1123,7 +1123,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-align"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "minimage",
  "rayon",
@@ -1134,7 +1134,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-conf"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "capnp",
  "rgconf",
@@ -1144,7 +1144,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-core"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "dlpk",
  "faer",
@@ -1163,7 +1163,7 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-python"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "ndarray 0.17.2",
  "numpy",

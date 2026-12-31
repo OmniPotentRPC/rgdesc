@@ -15,12 +15,12 @@
 #define RGDESC_VERSION_MAJOR 0u
 
 /** Semantic package minor version number. */
-#define RGDESC_VERSION_MINOR 5u
+#define RGDESC_VERSION_MINOR 6u
 
 /** Semantic package patch version number. */
-#define RGDESC_VERSION_PATCH 4u
+#define RGDESC_VERSION_PATCH 0u
 
 /** Semantic package version string. */
-#define RGDESC_VERSION_STRING "0.5.4"
+#define RGDESC_VERSION_STRING "0.6.0"
 
 #endif /* RGDESC_VERSION_H */

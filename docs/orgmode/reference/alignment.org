@@ -680,7 +680,7 @@ The example depends on this crate.
 
 #+begin_src toml
 [dependencies]
-rgdesc-align = "0.5"
+rgdesc-align = "0.6"
 #+end_src
 
 A quarter turn about ~z~ takes the second cloud onto the first.
