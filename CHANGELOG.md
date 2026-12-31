@@ -4,6 +4,35 @@ All notable changes to `rgdesc` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `rgdesc-align` fits one cloud of points onto another, assigns atoms
+  within each species, and matches two structures whose correspondence
+  is unknown.
+- `rgdesc-core` re-exports the crate as `align`.
+  The `par` feature of `rgdesc-core` selects the same feature here.
+- Points are row vectors.
+  `column_rotation` is the transpose that a column-vector caller uses.
+  The default fit is rigid and proper, with scale 1 and the adaptive
+  solver.
+  Every RMSD comes from the placed points.
+- `quaternion_to_matrix` normalises its input.
+  A zero quaternion or a non-finite component returns a matrix of `NaN`.
+- `MatchConfig::endpoints` ignores the cell.
+  A periodic system uses `local_endpoints`.
+- `Summation::Exact` keeps a non-periodic fit unchanged when both clouds
+  are reordered together.
+- C, C++ and Fortran export the eight alignment functions.
+  The ABI minor is 4.
+- Python submodule `rgdesc.align` takes NumPy arrays and raises
+  `ValueError` on bad input.
+
+### Changed
+
+- The workspace requires `rgsafemath-core` and `rgsafemath-algo` 0.26.0.
+- The workspace requires `minimage` 0.4.0 and `linkcell` 0.10.0.
+  Both keep default features off.
+
 ## [0.5.4] - 2026-12-30
 
 ### Changed

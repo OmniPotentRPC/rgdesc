@@ -211,3 +211,115 @@ bibtex = '''@article{chenShrinkageAlgorithmsMMSE2010,
   year    = {2010},
   doi     = {10.1109/TSP.2010.2053029}
 }'''
+
+[[entries]]
+key = "goswami_rmsd_2026"
+label = "Goswami (2026), RMSD projections"
+own = true
+always = false
+doi = "10.1016/j.mex.2026.103851"
+citation = "Goswami, MethodsX 16, 103851 (2026)"
+trigger = "Permutation-invariant RMSD over a proper rotation, and RMSD from reference frames (fit, rmsd, aligned_rmsd, rmsd_matrix)"
+bibtex = '''@article{goswamiTwodimensionalRMSDProjections2026,
+  author  = {Goswami, Rohit},
+  title   = {Two-dimensional {RMSD} projections for reaction path visualization and validation},
+  journal = {MethodsX},
+  volume  = {16},
+  pages   = {103851},
+  year    = {2026},
+  doi     = {10.1016/j.mex.2026.103851}
+}'''
+
+[[entries]]
+key = "goswami_neb_2026"
+label = "Goswami (2026), NEB endpoints"
+own = true
+always = false
+doi = "10.1016/j.mex.2026.103899"
+citation = "Goswami, MethodsX 16, 103899 (2026)"
+trigger = "Endpoint alignment by IRA matching, kmax 1.8 (match_structures)"
+bibtex = '''@article{goswamiReproducibleOrchestrationNEB2026,
+  author  = {Goswami, Rohit},
+  title   = {Reproducible orchestration of best practices for reaction path optimization with the nudged elastic band},
+  journal = {MethodsX},
+  volume  = {16},
+  pages   = {103899},
+  year    = {2026},
+  doi     = {10.1016/j.mex.2026.103899}
+}'''
+
+[[entries]]
+key = "gunde_ira_2021"
+label = "Gunde, Salles, Hemeryck & Martin-Samos (2021)"
+own = false
+always = false
+doi = "10.1021/acs.jcim.1c00567"
+citation = "Gunde, Salles, Hemeryck, & Martin-Samos, J. Chem. Inf. Model. 61, 5446-5457 (2021)"
+trigger = "IRA structure matching and constrained shortest distance assignment (match_structures, AssignMethod::ShortestDistance)"
+bibtex = '''@article{gundeIRAShapeMatching2021,
+  author  = {Gunde, Miha and Salles, Nicolas and H{\'e}meryck, Anne and Martin-Samos, Layla},
+  title   = {{IRA}: A shape matching approach for recognition and comparison of generic atomic patterns},
+  journal = {Journal of Chemical Information and Modeling},
+  volume  = {61},
+  number  = {11},
+  pages   = {5446--5457},
+  year    = {2021},
+  doi     = {10.1021/acs.jcim.1c00567}
+}'''
+
+[[entries]]
+key = "kabsch_1976"
+label = "Kabsch (1976)"
+own = false
+always = false
+doi = "10.1107/S0567739476001873"
+citation = "Kabsch, Acta Cryst. A 32, 922-923 (1976)"
+trigger = "Kabsch rotation from the singular vectors (RotationSolver::Adaptive)"
+bibtex = '''@article{kabschSolutionBestRotation1976,
+  author  = {Kabsch, Wolfgang},
+  title   = {A solution for the best rotation to relate two sets of vectors},
+  journal = {Acta Crystallographica Section A},
+  volume  = {32},
+  number  = {5},
+  pages   = {922--923},
+  year    = {1976},
+  doi     = {10.1107/S0567739476001873}
+}'''
+
+[[entries]]
+key = "horn_1987"
+label = "Horn (1987)"
+own = false
+always = false
+doi = "10.1364/JOSAA.4.000629"
+citation = "Horn, J. Opt. Soc. Am. A 4, 629-642 (1987)"
+trigger = "Quaternion form of the optimal rotation and the symmetric scale (RotationSolver::Spectrum, Scale::Symmetric)"
+bibtex = '''@article{hornClosedformSolutionAbsolute1987,
+  author  = {Horn, Berthold K. P.},
+  title   = {Closed-form solution of absolute orientation using unit quaternions},
+  journal = {Journal of the Optical Society of America A},
+  volume  = {4},
+  number  = {4},
+  pages   = {629--642},
+  year    = {1987},
+  doi     = {10.1364/JOSAA.4.000629}
+}'''
+
+[[entries]]
+key = "umeyama_1991"
+label = "Umeyama (1991)"
+own = false
+always = false
+doi = "10.1109/34.88573"
+citation = "Umeyama, IEEE Trans. Pattern Anal. Mach. Intell. 13, 376-380 (1991)"
+trigger = "Least-squares scale of a paired point set (Scale::LeastSquares)"
+bibtex = '''@article{umeyamaLeastSquaresEstimation1991,
+  author  = {Umeyama, Shinji},
+  title   = {Least-squares estimation of transformation parameters between two point patterns},
+  journal = {IEEE Transactions on Pattern Analysis and Machine Intelligence},
+  volume  = {13},
+  number  = {4},
+  pages   = {376--380},
+  year    = {1991},
+  doi     = {10.1109/34.88573}
+}'''

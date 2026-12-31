@@ -1,0 +1,727 @@
+#+TITLE: Structure alignment
+#+OPTIONS: toc:nil num:nil
+
+~rgdesc_align~ fits one cloud of points onto another, measures the root mean
+square deviation (RMSD), assigns atoms within each species, and matches two
+structures whose correspondence is unknown.
+~rgdesc-core~ depends on the crate and re-exports it as ~rgdesc_core::align~.
+The feature ~par~ of ~rgdesc-core~ selects the same feature here.
+The feature is off by default.
+A fit, a batch and a matrix give the same bits for every thread count.
+
+Every function takes the reference first and the mobile cloud second.
+It moves the mobile cloud onto the reference.
+Coordinates are ~[f64; 3]~.
+A call validates its arguments and returns ~AlignError~.
+It does not panic.
+
+* Convention
+
+Points are row vectors, as in rgsafemath and in readcon-ops.
+With scale \(s\), mobile pivot \(c_m\) and reference pivot \(c_r\), the placed
+point is \(s \,((x - c_m)\, R) + c_r\).
+The same point is \(s \,(x R) + t\), where \(t = c_r - s \,(c_m R)\).
+Entry ~R[i][j]~ is the weight of component ~i~ of the input in component ~j~ of
+the product.
+Component ~j~ of ~x R~ is the sum of ~x[i] * R[i][j]~.
+
+The covariance has the reference index first.
+Entry ~H[j][k]~ is the sum of ~w_i * r_i[j] * m_i[k]~ over the atoms.
+The value of a rotation is the trace of ~H R~.
+
+The quaternion is ~[w, x, y, z]~, scalar first, and ~w~ is not negative.
+It is right-handed.
+A quarter turn about ~z~, ~[sqrt(1/2), 0, 0, sqrt(1/2)]~, takes ~x~ to ~y~.
+It is the quaternion of ~R~, or of ~-R~ when reflected.
+
+readcon-ops and rgsafemath use this matrix and this argument order.
+rgmin, rgsaddle and libira use column vectors, so their matrix is the transpose,
+~Fit::column_rotation~.
+rgmin takes ~(source, target)~, which is ~(mobile, reference)~ here.
+A column of the eigenvector matrix in rgmin is a row of ~Spectrum::vectors~.
+
+The nine numbers of ~R~ have one order in Rust, C, C++, Fortran and Python.
+Index ~3 * i + j~ is ~R[i][j]~.
+Fortran fills a rank-2 array down the columns.
+The columns of a ~(3, 3)~ array are the rows of ~R~, and a matrix-vector product
+then uses column vectors.
+Lattice vectors already use this layout.
+In Rust and C the rows are the vectors.
+In Fortran the vectors stand in the columns.
+
+* Clouds and cells
+
+A ~Cloud~ borrows its coordinates.
+A slice of points, a vector, or an array converts into a cloud.
+~Cloud::from_flat~ reads a row-major buffer of length ~3 * n~ and returns
+~AlignError::Shape~ when the length is not a multiple of 3.
+
+| Method | Effect |
+|--------+--------|
+| ~with_species~ | Borrows one species number per atom. |
+| ~with_masses~ | Borrows one mass per atom. |
+| ~with_cell~ | Attaches a cell. |
+| ~len~, ~is_empty~ | The number of points. |
+| ~positions~, ~species~, ~masses~, ~cell~ | The borrowed data. |
+
+Masses weight a pair as follows.
+The fit uses the masses of the reference.
+It uses the masses of the mobile cloud only when the reference has none.
+If both clouds carry masses and the tables differ, a fit returns
+~AlignError::Config~.
+Assignment and matching then keep the masses of the reference.
+With no masses, every atom has weight 1.
+A negative mass, a mass that is not finite, or a table of the wrong length is
+~AlignError::Mass~.
+The index equals the atom count when the length is wrong.
+
+Species on one cloud only is ~AlignError::Species~.
+A fit ignores species.
+Assignment and matching pair atoms only inside one species.
+
+The cell of a pair is the cell of the reference, or the cell of the mobile cloud
+when the reference has none.
+A cell with no periodic axis counts as no cell.
+A periodic placement applies only when that cell is periodic.
+
+~Cell~ stores the lattice with one vector per row.
+~Cell::new~ takes those vectors and a periodic flag for each.
+~Cell::orthorhombic~ takes the three edge lengths.
+A periodic set of vectors that does not span a lattice is ~AlignError::Cell~.
+~vectors~ and ~periodic~ return the stored values.
+~is_periodic~ reports whether any axis is periodic.
+~displacement(from, to)~ is the Euclidean nearest image of ~to - from~,
+including a cell that is periodic along only some axes.
+~distance~ is the length of that displacement.
+
+* Errors
+
+| Variant | When |
+|---------+------|
+| ~Shape { expected, found }~ | Two lengths differ. |
+| ~Mass { index }~ | A mass is negative, not finite, or missing. |
+| ~ZeroMass~ | The masses sum to 0 and the fit rejects that case. |
+| ~Empty~ | A cloud has no atoms and the fit rejects that case. |
+| ~NotFinite~ | A coordinate or a result is not finite. |
+| ~Cell~ | The lattice is not usable. |
+| ~Species~ | Species are present on one cloud only, or a table has the wrong length. |
+| ~Config~ | An option is out of range or conflicts with another. |
+| ~Coverage~ | The smaller cloud has more atoms of a species than the larger cloud. |
+| ~NoMatch~ | A limit leaves a species block with no allowed pairing. |
+| ~Assignment~ | The assignment solver fails. |
+| ~Overflow~ | The arithmetic leaves the finite range of binary64. |
+
+* Fits
+
+~fit(reference, mobile, config)~ returns a ~Fit~ for the map in Convention.
+The value owns no coordinates.
+Under the default configuration, a fit of at most 32 points does not allocate.
+
+| Field | Content |
+|-------+---------|
+| ~rotation~ | ~R~ in row form. Its determinant is -1 when ~reflected~ is set. |
+| ~quaternion~ | ~[w, x, y, z]~ of the proper rotation, with ~w >= 0~. |
+| ~reflected~ | Whether the map reverses orientation. |
+| ~scale~ | The uniform scale ~s~ of the mobile cloud. |
+| ~reference_center~, ~mobile_center~ | The pivots ~c_r~ and ~c_m~. |
+| ~translation~ | ~c_r - s (c_m R)~. |
+| ~rmsd~ | The RMSD of the placed points. |
+| ~orientation~ | How far the clouds determine the rotation. |
+
+| ~Orientation~ | Meaning |
+|---------------+---------|
+| ~Determined~ | One rotation is best. |
+| ~Axis(u)~ | The unit axis ~u~ in the reference frame has a free spin. |
+| ~Undetermined~ | Every rotation fits equally. The identity is returned. |
+| ~Fixed~ | The caller asked for no rotation. |
+
+~apply~ places one mobile point.
+~apply_into~ writes the placed points of a slice and returns ~Shape~ when the
+output length differs.
+~apply_in_place~ overwrites a slice.
+A per-atom periodic image is available from ~align_into~ only.
+~column_rotation~ is the transpose of ~rotation~.
+~residuals_into~ writes one distance per atom.
+Under a periodic cell those distances are minimum-image distances.
+The reported RMSD uses the placed points.
+
+A coordinate of extreme magnitude is scaled by a power of two before the
+products, or the call returns ~Overflow~.
+
+* Fit options
+
+~FitConfig~ is ~Copy~.
+Its fields are public.
+The type is ~#[non_exhaustive]~.
+~FitConfig::new~ and ~Default~ build the defaults below.
+Each ~with_<field>~ builder is a ~const~ function and returns a new value.
+
+| Field | Default |
+|-------+---------|
+| ~center~ | ~Centroid~ |
+| ~motion~ | ~Rigid~ |
+| ~tie~ | ~NearestIdentity~ |
+| ~parity~ | ~Proper~ |
+| ~scale~ | ~Fixed~ |
+| ~periodic~ | ~Translate(Shift)~ |
+| ~summation~ | ~Compensated~ |
+| ~residual~ | ~Weighted~ |
+| ~solver~ | ~Adaptive~ |
+| ~degenerate~ | ~Identity~ |
+
+** Centres and motion
+
+| ~Center~ | Pivots |
+|----------+--------|
+| ~Centroid~ | The weighted centroid of each cloud. |
+| ~Origin~ | Nothing is subtracted. This is a rotation about the origin. |
+| ~Fixed { reference, mobile }~ | The two given points. |
+
+| ~Motion~ | Effect |
+|----------+--------|
+| ~Rigid~ | Rotation and translation. |
+| ~TranslationOnly~ | The pivots are brought together and the rotation is the identity. ~orientation~ is ~Fixed~. |
+
+** Ties
+
+Several rotations can share the best value.
+The tie rule chooses one.
+
+~NearestIdentity~ is the default.
+Eigenvalues within ~1e-3~ of the largest are candidates.
+The rule builds the Gram matrix of ~q s - t q~ for those candidates and solves
+it with the symmetric eigensolver, eigenvalues descending.
+The least residual is the last of those eigenvalues.
+Candidates that remain tied inside the rounding bound stay.
+The bound includes the documented residual of that solver, 32 units of roundoff
+of the largest absolute entry.
+The rule then projects the identity quaternion onto their span.
+
+~Tolerance(t)~ ties eigenvalues that lie within ~t~ times the largest magnitude.
+It does not refit.
+A negative ~t~, or a ~t~ that is not a number, counts as 0.
+This is the rule ~quaternion_from_spectrum~ applies.
+A tolerance of ~1e-10~ is the one rgsaddle uses.
+
+~Rank { point, axis }~ uses weights that sum to 1.
+A largest singular value of at most ~point~ means the rotation is free.
+The result is the identity and ~orientation~ is ~Undetermined~.
+A second singular value of at most ~axis~ times the first leaves the spin about
+that axis free.
+The rotation is the shortest arc between the two axes, and ~orientation~ is
+~Axis~.
+~TieRule::READCON~ is this rule with ~point~ ~1e-12~ and ~axis~ ~1e-8~, the
+thresholds of readcon-ops.
+
+~Arbitrary~ keeps the eigenvector the solver returned for the largest
+eigenvalue.
+
+** Parity and scale
+
+| ~Parity~ | Map |
+|----------+-----|
+| ~Proper~ | A rotation. This is the default. Endpoint alignment uses it. |
+| ~Improper~ | The proper problem on the inverted mobile cloud. The tie rule and the refit are unchanged. |
+| ~Either~ | The improper map only when it beats the proper map by more than rounding. A planar or collinear cloud stays proper. |
+
+The published frame search also tries improper frames.
+Set ~parity~ to ~Either~ for that search.
+The fit that the matcher returns keeps the parity of the chosen frame.
+~Parity::Improper~ returns a reflection on every rigid path that builds a
+pose.
+That includes a seeded search, a local search, a collinear cloud, a
+single atom, an empty cloud and the fixed order fallback.
+The refusal below is checked before those returns, and before an empty
+batch.
+~Motion::TranslationOnly~ with ~Parity::Improper~ is ~AlignError::Config~.
+The message is
+~Parity::Improper with Motion::TranslationOnly; use Motion::Rigid~.
+~Periodic::Translate~ with ~Parity::Improper~, when either cloud has a
+cell, is ~AlignError::Config~.
+The message is
+~Parity::Improper with Periodic::Translate and a cell; use Periodic::Rotate~.
+The cell test is the one that selects the translation.
+Without a cell, ~Periodic::Translate~ stays a free fit.
+~Parity::Proper~ and ~Parity::Either~ are unchanged.
+~rmsd~ and ~covariance~ build no pose and do not refuse.
+~rmsd_batch~, ~rmsd_matrix~ and ~rmsd_upper~ apply the refusal only for
+~Aligned~.
+~Direct~ accepts the configuration, as ~rmsd~ does.
+
+| ~Scale~ | Value of ~s~ |
+|---------+--------------|
+| ~Fixed~ | 1. |
+| ~LeastSquares~ | ~trace(H R)~ divided by the weighted sum of squared centred mobile coordinates. |
+| ~Symmetric~ | The square root of the ratio of the weighted sum of squared centred reference coordinates to the same sum for the mobile cloud. |
+| A degenerate cloud | 1, for either formula. |
+
+~LeastSquares~ is the scale of Umeyama (1991) and of the older template fit in
+~structure~.
+~Symmetric~ is the scale of Horn (1987).
+
+** Periodic placement
+
+| ~Periodic~ | Effect |
+|------------+--------|
+| ~Translate(Shift)~ | No rotation. Subtract the weighted mean of the minimum-image displacements. Every atom moves by that one vector. |
+| ~Translate(NearestImage)~ | The same translation, and each atom then moves to the image nearest its reference atom. |
+| ~Rotate~ | Unwrap the mobile cloud onto the reference images, then fit a rigid motion. |
+| ~Ignore~ | No cell. The clouds are free in space. |
+
+~apply~ and ~apply_into~ know only the single map on ~Fit~.
+They cannot apply ~NearestImage~.
+A ~Rotate~ fit stores the pivots of the unwrapped mobile cloud.
+Its RMSD is the RMSD of that unwrapped placement.
+~apply~ and ~residuals_into~ use those pivots.
+They match the RMSD when the mobile argument is the unwrapped cloud.
+~align_into(reference, mobile, config, out)~ returns the fit and writes the
+placed points for every mode, including a per-atom image.
+
+** Sums, residuals and the solver
+
+| ~Summation~ | Reductions |
+|-------------+------------|
+| ~Compensated~ | Compensated sums in the order of the atoms. The bits can change if that order changes. |
+| ~Exact~ | Correctly rounded sums. A non-periodic fit is unchanged, bit for bit, when both clouds are reordered by the same permutation. |
+
+Under ~Exact~, each difference of coordinates is rounded to binary64 once, and
+the exact sum then adds those rounded terms.
+The mass total, the centroids, the covariance, the residual and the Gram matrix
+of a tie are such sums.
+A minimum image is chosen from rounded coordinates.
+A periodic fit therefore does not inherit the order invariance.
+
+| ~Residual~ | RMSD |
+|------------+------|
+| ~Weighted~ | The square root of the weighted mean of squared distances. |
+| ~Unweighted~ | The square root of the mean of the squared distances. This is the RMSD of readcon-ops. |
+
+| ~RotationSolver~ | What is solved |
+|------------------+----------------|
+| ~Spectrum~ | All four eigenpairs. |
+| ~Adaptive~ | Kabsch when a gap bound clears the tie. Otherwise the spectrum. |
+
+Kabsch runs when a lower bound on the Horn gap clears the tie.
+A safely positive determinant uses the fraction from the Gram matrix.
+Any other finite determinant uses
+~2 (lambda - ||H||_F) - 64 u (|lambda| + ||H||_F)~.
+The bound keeps 64 units of ~|lambda| + ||H||_F~, and the tie window
+grows by ~1e-4~.
+Rank is decided before either test.
+A tie and a positive infinite tolerance stay with the spectrum.
+Every RMSD is the root mean square of the placed points.
+
+| ~Degenerate~ | Empty cloud, or masses that sum to 0 |
+|--------------+--------------------------------------|
+| ~Identity~ | The identity, with RMSD 0. Zero mass also gives zero pivots. |
+| ~Reject~ | ~Empty~ or ~ZeroMass~. |
+
+* Lower level entries and batches
+
+| Function | Result |
+|----------+--------|
+| ~covariance~ | ~H~ about the pivots of the configuration. |
+| ~spectrum~ | The four eigenpairs of the Horn matrix, largest first. |
+| ~quaternion_from_spectrum~ | A quaternion from eigenpairs in any order, with a tolerance as under ~TieRule::Tolerance~. |
+| ~rotation_from_covariance~ | The quaternion of the top eigenvector. The call does not allocate. |
+| ~quaternion_to_matrix~ | The row-form matrix of a quaternion. |
+| ~axis_angle~ | The row-form rotation by an angle in radians about an axis. A zero axis or a value that is not finite is an error. |
+| ~centroid~ | The centre of one cloud under the given summation. |
+| ~rmsd~ | The RMSD of the clouds as given. There is no fit. |
+| ~aligned_rmsd~ | The RMSD after the fit. |
+
+~Spectrum::values~ is descending.
+~Spectrum::vectors[k]~ is the quaternion of ~values[k]~.
+~quaternion_to_matrix~ divides by the largest absolute component and
+then by the Euclidean norm.
+A huge or tiny finite quaternion keeps the map of the unit quaternion.
+A zero quaternion and a non-finite component return a matrix of ~NaN~.
+A fit uses the unchecked map.
+
+| ~PairMode~ | Meaning |
+|------------+---------|
+| ~Aligned~ | Fit the pair, then take the RMSD. This is the default. |
+| ~Direct~ | Take the RMSD of the given coordinates. |
+
+~fit_batch~ fits one reference to each frame.
+~rmsd_batch~ returns one RMSD per frame.
+~rmsd_matrix~ returns an ~m * m~ row-major matrix.
+Entry ~(i, j)~ is the pair of frames ~i~ and ~j~.
+For ~i < j~ the reference is frame ~i~, and the entry is mirrored below the
+diagonal.
+A diagonal entry is 0.
+~rmsd_upper(frames, rows, mode, config)~ packs the strict upper triangle for the
+rows in ~rows~.
+Row ~i~ contributes the pairs ~(i, j)~ for ~j~ from ~i + 1~ to ~m - 1~, in that
+order.
+The last row contributes nothing.
+The same packing is what readcon-ops splits across ranks.
+Each frame is centred once.
+The bits do not depend on the number of threads.
+
+* Assignment
+
+~assign~ pairs atoms of two clouds in the pose they already have.
+Atoms of different species are never paired.
+Each species is a separate block.
+The reference indices come out in ascending order.
+~mobile[k]~ is the partner of ~reference[k]~.
+Unequal counts give ~min~ pairs for that species.
+Distances follow the cell.
+
+| ~AssignConfig~ field | Default |
+|----------------------+---------|
+| ~method~ | ~Optimal~ |
+| ~cost~ | ~Squared~ |
+| ~solver~ | ~ShortestPaths~ |
+| ~limit~ | ~None~ |
+
+~Optimal~ minimises the total cost.
+~ShortestDistance~ is the constrained shortest distance assignment of Gunde,
+Salles, Hemeryck and Martin-Samos (2021), section II.A.1.
+Each atom takes its nearest free partner and can displace a holder that is
+farther away.
+The walk is deterministic.
+
+~Squared~ costs the square of the distance.
+~Euclidean~ costs the distance.
+
+~ShortestPaths~ is successive shortest paths and is optimal at every scale.
+It is the default because a Kuhn-Munkres walk with a fixed tolerance can miss
+the optimum on squared distances near ~1e-10~.
+~Crossover~ is the guarded form of that walk below 98 atoms, and successive
+shortest paths from 98 atoms upward.
+
+~limit~ forbids a pair farther apart than that distance.
+~limit~ and the tolerance of ~identical~ are lengths in the caller's
+units.
+A species block that then has no pairing returns ~NoMatch~.
+A public ~assign~ whose walk stops under a finite limit retries with
+~Optimal~ and the same cost, solver and limit.
+The structure matcher calls the walk directly.
+A stopped walk there is still no match when a feasible pairing exists.
+
+| Field of ~Correspondence~ | Content |
+|----------------------------+---------|
+| ~reference~, ~mobile~ | The pairs. |
+| ~distances~ | One distance per pair. |
+| ~total~ | The cost the chosen method summed. |
+| ~len~, ~is_empty~ | The number of pairs. |
+| ~hausdorff~ | The largest distance, or 0 when there is no pair. |
+| ~rmsd~ | The unweighted RMSD over the pairs, or 0 when there is no pair. |
+| ~permutation(n)~ | ~Some~ with the mobile indices in reference order when all ~n~ reference atoms are paired. Otherwise ~None~. |
+
+~identical(reference, mobile, tolerance, rule)~ is true only when the clouds
+have the same counts and the same species, and every atom is paired inside
+~tolerance~.
+
+| ~IdentityRule~ | Test |
+|----------------+------|
+| ~Optimal~ | Some feasible assignment stays inside the tolerance. |
+| ~IndexFirst~ | The rule of ~identical~ in readcon-ops. |
+
+~IndexFirst~ keeps an index pair that already lies inside the tolerance.
+An index pair inside the tolerance whose species differ makes the result false.
+Each remaining atom, in index order, takes the nearest free atom of its species
+inside the tolerance.
+The result is false when one atom remains unpaired.
+Both rules compare the cells before two empty clouds are accepted.
+~IndexFirst~ uses a fixed gap of 0.0001 and requires the same periodic
+flags.
+~Optimal~ compares each lattice component with the caller tolerance and
+requires the same periodic flags.
+
+* Matching
+
+~match_structures~ searches a correspondence and a rigid map.
+The algorithm is that of Gunde, Salles, Hemeryck and Martin-Samos (2021).
+The smaller cloud is searched inside the larger one, whichever argument is
+which.
+The returned fit still maps the mobile cloud onto the reference.
+If the smaller cloud has more atoms of a species than the larger cloud, the
+error is ~Coverage~.
+
+| ~MatchConfig~ field | Default |
+|---------------------+---------|
+| ~search~ | ~Global~ |
+| ~kmax~ | 1.8, and the value must exceed 1 |
+| ~anchors~ | ~Auto~ |
+| ~assignment~ | ~ShortestDistance~ |
+| ~score~ | ~Hausdorff~ |
+| ~refine~ | ~Alternate { rounds: 8 }~ |
+| ~guard~ | ~FixedOrder~ |
+| ~accept~ | ~None~ |
+| ~budget~ | ~None~ |
+| ~fit~ | ~FitConfig::new~, so the parity is ~Proper~ |
+
+~kmax~, the anchors, the score, the refinement and the guard are the search.
+Parity, scale, masses, summation and the rotation solver come from ~fit~.
+
+| ~Search~ | Effect |
+|----------+--------|
+| ~Global~ | Candidate frames over the whole rotation group. |
+| ~Local~ | No frame search. The given pose is the start. |
+| ~Seeded~ | Global frames, plus the local optimal pose. |
+
+~Seeded~ refits four distinct candidates.
+One of the four is the local pose when that pose is absent from the frames.
+~Refine::Alternate~ supplies the number of rounds.
+~Refine::Once~ is one refit.
+~Refine::None~ returns ~AlignError::Config~.
+The search keeps the candidate with the lowest refined RMSD.
+Frames stay ranked by the score.
+~MatchConfig::endpoints~ selects ~Seeded~ and a proper rotation.
+It uses the fixed order guard and ~Periodic::Ignore~.
+The cell is ignored.
+The setting suits endpoints whose atom order is scrambled and that may be
+rotated.
+A hop between symmetry equivalent sites of identical atoms can come out at a
+near zero RMSD.
+Callers with a genuinely periodic system use ~local_endpoints~.
+~extra_frames~ is off by default.
+When it is on, up to three further bases are added.
+Each of those keeps the 24 pairs with the smallest relative length residual.
+
+| ~Anchors~ | Points the frames are built on |
+|-----------+---------------------------------|
+| ~Auto~ | The centroids, when the two compositions are equal. Otherwise the atom of the smaller cloud nearest its centroid, tried against every atom of that species in the larger cloud. |
+| ~Centroid~ | The centroids. |
+| ~Atoms { reference, mobile }~ | The given indices. An empty list leaves that side on the automatic choice. |
+
+A frame is two vectors from the anchor to other atoms, nearest first, and not
+collinear.
+Those vectors are orthonormalised.
+A candidate vector in the other cloud may have any species.
+Its length is at most ~kmax~ times the longer of the two frame vectors.
+Species restrict the assignment.
+Within one basis, a pair of the same species is ordered first.
+A mirror frame is built only when ~fit.parity~ allows it.
+The search drops a candidate as soon as its partial score exceeds the best score
+so far.
+The exact stop is the larger of ~1e-8~ times the cloud radius and 8
+units of roundoff of the largest absolute coordinate.
+Two scores tie when the gap is at most ~1e-9~ of the larger cloud
+radius plus ~1e-9~ of the score.
+The secondary RMSD uses that window.
+A gap below 8 units of roundoff at the coordinate magnitude is a tie
+as well.
+In a scaled search the radius in this formula is 1.
+The same inputs give the same match.
+
+One atom, two atoms, and a collinear cloud use an axis alignment and try both
+directions along the axis.
+
+With a periodic cell and ~Periodic::Translate~, the search tries translations
+only.
+The candidates are shifts of the anchor, and the distances are minimum-image
+distances.
+With ~Periodic::Rotate~, the search gathers the nearest images around each
+anchor and then tries rotations.
+A ~fit.scale~ other than ~Fixed~ normalises the two sizes before the search.
+
+| ~Score~ | Rank |
+|---------+------|
+| ~Hausdorff~ | The largest pair distance. |
+| ~Rmsd~ | The RMSD of the pairs. |
+
+| ~Refine~ | After the search |
+|----------+-----------------|
+| ~None~ | Keep the frame the search chose. |
+| ~Once~ | One least-squares fit. This is the final step in the 2021 paper. |
+| ~Alternate { rounds }~ | Optimal assignment on squared distances, then a refit, repeated while the RMSD falls, and at most ~rounds~ times. |
+
+| ~Guard~ | Input order |
+|---------+-------------|
+| ~FixedOrder~ | When the compositions agree and the order can be compared, also try that order, and keep the lower RMSD. |
+| ~Off~ | Keep the search. |
+
+~accept~ is a length in the caller's units.
+It stops at the first candidate whose score is at most that value.
+~budget~ caps the number of frames that are evaluated.
+
+| Field of ~Match~ | Content |
+|------------------+---------|
+| ~fit~ | The map of the mobile cloud onto the reference. |
+| ~correspondence~ | The pairs after that map. |
+| ~hausdorff~ | The largest pair distance after the map. |
+| ~evaluated~ | How many frames were scored. |
+| ~source~ | ~Search~ or ~FixedOrder~. |
+| ~placed~ | The matched mobile atoms, placed, in reference order. |
+
+* Other languages
+
+Eight functions cross the C boundary.
+~RGDESC_ABI_MINOR~ is 4.
+Each configuration struct begins with the version header and a flags word of 0,
+as the other wire structs do.
+The caller owns every buffer.
+Positions are ~N~ by 3 and row-major, the layout of ~rgdesc_system_t~.
+The rotation is the nine numbers defined under Convention.
+
+| C, C++ and the Fortran FFI | Role |
+|----------------------------+------|
+| ~rgdesc_align_fit~ | One fit. |
+| ~rgdesc_align_apply~ | Place mobile points by a fit. |
+| ~rgdesc_align_rmsd~ | One RMSD, fitted or direct. |
+| ~rgdesc_align_fit_batch~ | One fit per frame. |
+| ~rgdesc_align_rmsd_matrix~ | The ~m~ by ~m~ row-major RMSD matrix. |
+| ~rgdesc_align_assign~ | One correspondence. |
+| ~rgdesc_align_identical~ | The identity test. |
+| ~rgdesc_align_match~ | One match. |
+
+~include/rgdesc.hpp~ wraps those eight functions.
+~fortran/src/rgdesc_ffi.f90~ declares them with the C names and the C layout.
+Atom indices in that module start at 0.
+A Fortran ~(3, 3)~ rotation is the column-major view of the same nine numbers,
+as Convention describes.
+The RMSD matrix is row-major.
+Entry ~i * n_frames + j~ is the Fortran element
+~out(i * n_frames + j + 1)~.
+The matrix is symmetric, so a column-major rank-2 view has the same
+entries.
+
+| ~AlignError~ | C status | Python exception |
+|--------------+----------+------------------|
+| ~Shape~ | ~RGDESC_ERR_DIM_MISMATCH~ | ~ValueError~ |
+| ~Mass~, ~ZeroMass~, ~Empty~, ~NotFinite~, ~Cell~, ~Species~, ~Coverage~, ~Overflow~ | ~RGDESC_ERR_INVALID_GEOMETRY~ | ~ValueError~ |
+| ~Config~ | ~RGDESC_ERR_INVALID_CONFIG~ | ~ValueError~ |
+| ~NoMatch~, ~Assignment~ | ~RGDESC_ERR_SOLVER~ | ~ValueError~ |
+
+No new variant is added to ~DescError~.
+The same names map onto the existing variants of that enum.
+
+Python exposes the same eight functions on the submodule ~rgdesc.align~.
+Inputs and outputs are NumPy arrays.
+The call releases the GIL.
+A bad input raises ~ValueError~.
+Options are strings, the variant names in snake case.
+A field that carries a number stays a number.
+
+| Argument | Strings | Default |
+|----------+---------+---------|
+| ~center~ | ~centroid~, ~origin~, ~fixed~ | ~centroid~ |
+| ~motion~ | ~rigid~, ~translation_only~ | ~rigid~ |
+| ~tie~ | ~nearest_identity~, ~tolerance~, ~rank~, ~arbitrary~ | ~nearest_identity~ |
+| ~parity~ | ~proper~, ~improper~, ~either~ | ~proper~ |
+| ~scale~ | ~fixed~, ~least_squares~, ~symmetric~ | ~fixed~ |
+| ~periodic~ | ~translate~, ~rotate~, ~ignore~ | ~translate~ |
+| ~placement~ | ~shift~, ~nearest_image~ | ~shift~ |
+| ~summation~ | ~compensated~, ~exact~ | ~compensated~ |
+| ~residual~ | ~weighted~, ~unweighted~ | ~weighted~ |
+| ~solver~ | ~adaptive~, ~spectrum~ | ~adaptive~ |
+| ~degenerate~ | ~identity~, ~reject~ | ~identity~ |
+| ~method~ | ~optimal~, ~shortest_distance~ | ~optimal~. This is the argument of an assignment. |
+| ~cost~ | ~squared~, ~euclidean~ | ~squared~ |
+| ~assign_solver~ | ~shortest_paths~, ~crossover~ | ~shortest_paths~ |
+| ~assignment~ | ~optimal~, ~shortest_distance~ | ~shortest_distance~. This is the argument of a match. |
+| ~rule~ | ~optimal~, ~index_first~ | ~optimal~. This is the argument of ~identical~. |
+| ~search~ | ~global~, ~local~, ~seeded~ | ~global~ |
+| ~extra_frames~ | true or false | false |
+| ~anchors~ | ~auto~, ~centroid~, ~atoms~ | ~auto~ |
+| ~score~ | ~hausdorff~, ~rmsd~ | ~hausdorff~ |
+| ~refine~ | ~none~, ~once~, ~alternate~ | ~alternate~ |
+| ~guard~ | ~fixed_order~, ~off~ | ~fixed_order~ |
+| ~pair_mode~ | ~aligned~, ~direct~ | ~aligned~ |
+
+~center="fixed"~ takes the two pivots.
+~tie="tolerance"~ takes the tolerance, and ~tie="rank"~ takes ~point~ and
+~axis~.
+~refine="alternate"~ takes ~rounds~, default 8.
+~kmax~ defaults to 1.8.
+A null match config is that default: ~kmax~ 1.8, shortest-distance
+assignment and 8 alternate rounds.
+A zeroed match struct fails the version check.
+A valid match version whose ~fit~ is zeroed fails the fit version check.
+Once both versions are valid, ~kmax~ 0 returns
+~invalid configuration: kmax~.
+A zero ~kmax~ remains that error.
+~assignment~ 0 stays optimal and ~rounds~ 0 asks for no alternate round.
+A short assign or match buffer returns the dimension error, sets ~count~
+to the required pair count, and leaves the fit, the index buffers and
+~total~ unchanged.
+C, C++, Fortran and Python forward the configuration error from the
+library.
+
+* Frames from a trajectory file
+
+With the ~readcon~ feature, an owned adapter borrows a ~Cloud~ from a
+~ConFrame~: positions, species, masses and the cell.
+~align_con_frames~ and ~match_con_frames~ call ~fit~ and ~match_structures~.
+A missing periodic flag is periodic, which is what ~pbc_effective~ already
+decides.
+~SystemView::as_cloud~ lends the positions of a system to this crate.
+~AlignError~ maps into the existing variants of ~DescError~.
+
+* Template matching
+
+~structure::fit~ keeps ~Quaternion~, ~compose~, ~rotate~, and the signatures of
+~best_rotation~ and ~Fit::new~.
+~best_rotation~ calls this crate.
+~Fit::new~ takes the template plus the origin atom as the reference, and the
+neighbours plus the origin atom as the mobile cloud, with ~Scale::LeastSquares~.
+The quaternion it stores is the conjugate of the quaternion returned here.
+~unit~ is ~1 / scale~.
+The orientation reference of the structure tests is unchanged.
+
+* Callers
+
+eOn ~match_method = ira~ is ~MatchConfig::endpoints~.
+~hungarian~ is ~MatchConfig::local_endpoints~.
+The product is the reference and the reactant is mobile.
+
+~rotational_match~ in readcon-ops is ~match_structures~ with
+~MatchConfig::new~, ~Parity::Proper~ and ~Periodic::Ignore~.
+The match is accepted when the Hausdorff distance is at most the tolerance.
+~kmax~ is a factor above 1 and is separate from that tolerance.
+
+* Example
+
+The example depends on this crate.
+
+#+begin_src toml
+[dependencies]
+rgdesc-align = "0.5"
+#+end_src
+
+A quarter turn about ~z~ takes the second cloud onto the first.
+The RMSD is 0 and the map is a proper rotation.
+
+#+begin_src rust
+use rgdesc_align::{FitConfig, fit};
+
+let reference = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+let mobile = [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]];
+let found = fit(&reference, &mobile, &FitConfig::new())?;
+assert!(found.rmsd < 1e-12);
+assert!(!found.reflected);
+#+end_src
+
+The same call in Python.
+The rotation on the result is the nine numbers of Convention, row-major.
+
+#+begin_src python
+import numpy as np
+from rgdesc.align import fit
+
+reference = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+mobile = np.array([[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]])
+found = fit(reference, mobile)
+assert found["rmsd"] < 1e-12
+#+end_src
+
+* Citations
+
+Cite these works with the routines that use them.
+The citation file lists them in this order.
+
+1. [[https://doi.org/10.1016/j.mex.2026.103851][Goswami, MethodsX 16, 103851 (2026)]].
+   Permutation-invariant RMSD over a proper rotation, and RMSD measured from
+   reference frames.
+2. [[https://doi.org/10.1016/j.mex.2026.103899][Goswami, MethodsX 16, 103899 (2026)]].
+   Endpoint alignment by this matcher, with ~kmax~ 1.8.
+3. [[https://doi.org/10.1021/acs.jcim.1c00567][Gunde, Salles, Hemeryck and Martin-Samos (2021)]].
+   The matching algorithm and the constrained shortest distance assignment.
+   The matcher credits this paper first.
+4. [[https://doi.org/10.1107/S0567739476001873][Kabsch (1976)]].
+5. [[https://doi.org/10.1364/JOSAA.4.000629][Horn (1987)]].
+6. [[https://doi.org/10.1109/34.88573][Umeyama (1991)]].

@@ -24,6 +24,7 @@ Pure-Rust differentiable atomistic structural descriptors, exact matrix-free ana
   - **Pair & geometric**: inverse interatomic distances ($1/\sqrt{r^2 + \epsilon}$, moving-moving + moving-frozen pair scheme), Zhu-Thompson-Martinez Morse pair coordinates, and `PairAngularChiralDescriptor` (smooth radial + 3-body angular + SO(3)-invariant chiral pseudoscalar moment), all supporting exact matrix-free second derivatives.
   - **Order parameters**: differentiable smooth and hard-cutoff Steinhardt $q_l, \bar{q}_l$ (2-hop Lechner-Dellago) with exact matrix-free second-order analytic derivatives, plus Errington-Debenedetti tetrahedral order $q_{\mathrm{tet}}$.
 - **Structure of crystals and clusters** (`structure`): common-neighbour analysis with a fixed or an adaptive cutoff, polyhedral template matching with deviation, orientation and nearest distance, and the rings of three, four and five atoms of a cluster.
+- **Structure alignment** (`rgdesc-align`, re-exported as `rgdesc_core::align`): a rigid fit, the RMSD, a species-wise assignment and a match of two clouds whose correspondence is unknown. Points are row vectors. The reference page is [Structure alignment](https://rgdesc.rgoswami.me/reference/alignment.html).
 - **Four derivative granularities**:
   1. Dense `[D, 3 * n_moving]` Jacobians (`eval_with_jacobian`).
   2. Sparse per-atom moving-atom support blocks (`SoapDescriptor::eval_sparse_environments`, serving `gpridge`).
