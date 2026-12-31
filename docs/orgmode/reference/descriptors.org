@@ -638,20 +638,33 @@ differences:
 | 4            | 3             | 6.0      | 0.25             | methanol, switching width 6.0            | 4.4e-14 | 3.0e-13     |
 | 5            | 3             | 4.0      | 0.3              | slabs, wires, a cluster in a cell        | 3.7e-14 | 7.2e-13     |
 | 5            | 5             | 5.5      | 0.5              | crystals                                 | 2.3e-13 | 1.3e-11     |
-| 6            | 4             | 4.0      | 0.3              | molecules, crystals, atoms at the cutoff | 1.0e-13 | 7.8e-12     |
-| 7            | 4             | 4.0      | 0.3              | hydrogen cyanide                         | 5.1e-13 | 1.6e-12     |
-| 8            | 6             | 4.0      | 0.3              | molecules                                | 7.0e-12 | 3.6e-11     |
+| 6            | 4             | 4.0      | 0.3              | molecules, crystals                      | 9.8e-14 | 7.8e-12     |
+| 6            | 4             | 4.0      | 0.3              | atoms at the cutoff                      | 4.3e-14 | 4.3e-7      |
+| 7            | 4             | 4.0      | 0.3              | hydrogen cyanide                         | 5.2e-13 | 1.7e-12     |
+| 8            | 6             | 4.0      | 0.3              | molecules                                | 7.2e-12 | 3.7e-11     |
 
 The molecules are hydrogen cyanide, methanol, CHFClBr, a molecule with a distant
 atom, and a single atom. The crystals are an orthorhombic and a triclinic one,
 two with cells smaller than the cutoff, and one with a negative edge.
 
 The harmonics up to ~l = 10~ agree one by one within 1.4e-15, their derivatives
-within 5.3e-15. What remains comes from the radial integrals of ~featomic~.
+within 5.3e-15.
+Apart from the gradient for atoms at the cutoff, what remains comes from the
+radial integrals of ~featomic~.
 Compared with a calculation with 50 digits at 199 distances up to the cutoff,
 their errors reach 4.7e-11 for the settings of the tests, and those of their
-derivatives 7.4e-10. The radial integrals of ~rgdesc~ stay within 3.0e-13 and
-1.5e-12.
+derivatives 7.4e-10.
+The radial integrals of ~rgdesc~ stay within 3.0e-13 and 1.5e-12.
+
+One hydrogen lies 1e-10 inside the cutoff of 4.0.
+The switching value is 0 in binary64, so the gradient of that centre follows the
+derivative of the switching function.
+Let ~u~ be ~(r - radius + width) / width~.
+~featomic~ rounds the argument of the sine and evaluates ~sin(PI * u)~
+(~src/calculators/soap/cutoff.rs:74-75~).
+~rgdesc~ evaluates ~sin(pi * u)~ without that rounding.
+The two derivatives differ by a relative error of 4.3e-7, which the test allows.
+The values of the same system differ by 4.3e-14.
 
 *** Constants between the two libraries
 
