@@ -641,9 +641,9 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "linkcell"
-version = "0.9.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96ccb455b7d772b0f9fa25149987a957110be6f605e727338b8e0ac381a97d32"
+checksum = "1914fd43056342c5d4b9f8d0cd1b3cd9c07ee380b03d2c274b7f920a621f4ab4"
 dependencies = [
  "cc",
  "minimage",
@@ -682,9 +682,9 @@ dependencies = [
 
 [[package]]
 name = "minimage"
-version = "0.3.6"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3be5319bf81ad870d98822fa092316c2341b69452c9c09b5521d5c2e0ca0248f"
+checksum = "8499b5e3da48c667fc592235d4876c5ebdd87bb82bce8993d115a863bbe7f690"
 
 [[package]]
 name = "miniz_oxide"
@@ -1163,9 +1163,9 @@ dependencies = [
 
 [[package]]
 name = "rgsafemath-core"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "43ec77f7911ad9d06700d6acd963b703a9636a9fc014779504ad89495042a2ef"
+checksum = "0caf3788026d2a876d1a3ba20524f598f3b1ed31a83613c04b6ce299864adb5f"
 
 [[package]]
 name = "rustc-hash"
