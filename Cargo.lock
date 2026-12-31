@@ -1749,6 +1749,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgdesc-align"
+version = "0.5.4"
+dependencies = [
+ "minimage",
+ "rayon",
+ "rgsafemath-algo",
+ "rgsafemath-core",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "rgdesc-capi"
 version = "0.5.4"
 dependencies = [
@@ -1802,6 +1813,15 @@ dependencies = [
  "rgdesc-core",
  "rgsafemath-core",
  "thiserror 2.0.24",
+]
+
+[[package]]
+name = "rgsafemath-algo"
+version = "0.26.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4544f8ddb06b6b2920a8b285e2e42b26596b837fb3f22e624d8414f67ee2f512"
+dependencies = [
+ "rgsafemath-core",
 ]
 
 [[package]]
