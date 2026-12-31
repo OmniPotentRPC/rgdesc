@@ -71,7 +71,7 @@ use crate::error::DescError;
 use crate::system::SystemView;
 use crate::traits::Descriptor;
 use ndarray::{Array2, ArrayView1, ArrayView2};
-use rgsafemath_core::{Sum2, angle_rad, blue_norm2, dot2, unit_roundoff};
+use rgsafemath_core::{Sum2, angle_rad, blue_norm2, dot2, sin_certified, unit_roundoff};
 
 /// Output of the exact second-order geodesic (exponential-map) retraction
 /// \(R_x^{(2)}(v) = x + v_H - \tfrac{1}{2}\Gamma(x)[v_H, v_H]\).
@@ -1432,7 +1432,7 @@ impl PullbackMetric {
         let nu = blue_norm2(&aug_u);
         let nv = blue_norm2(&aug_v);
         let theta = angle_rad(&aug_u, &aug_v);
-        let sin_theta = theta.sin();
+        let sin_theta = sin_certified(theta);
         // Exactly collinear inputs still enclose a small angle. Rounding v and forming
         // Z^T v with `dot2` move the reduced vector by at most 2 u ||v||, and
         // (W^{1/2} J_Z, sqrt(lambda) I_k) stretches that by at most sqrt(tr G_lambda),
@@ -2004,6 +2004,7 @@ impl PullbackMetric {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
     use crate::schema::{Aggregation, DescriptorSchema, Normalization};

@@ -1,4 +1,5 @@
 //! Atoms per second for the analysis of a face-centred crystal with displaced atoms.
+#![allow(clippy::disallowed_methods)]
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use rgdesc_core::{

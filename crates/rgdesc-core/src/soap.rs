@@ -9,7 +9,7 @@ use crate::spherical::{CutoffSmoothing, RadialBasis, RadialBasisKind, n_lm};
 use crate::system::SystemView;
 use crate::traits::{Descriptor, SparseAtomEnvironments};
 use ndarray::{Array2, Array3, ArrayView1, ArrayViewMut2};
-use rgsafemath_core::{blue_norm2, unit_roundoff};
+use rgsafemath_core::{blue_norm2, hypot_certified, unit_roundoff};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::{PI, SQRT_2};
 
@@ -516,7 +516,7 @@ pub(crate) fn apply_norm_inplace(v: &mut [f64], norm: Normalization) {
         }
         Normalization::ContractiveL2 => {
             // x / sqrt(1 + ||x||^2) (smooth everywhere including x = 0!)
-            let inv = 1.0 / n.hypot(1.0);
+            let inv = 1.0 / hypot_certified(n, 1.0);
             for x in v {
                 *x *= inv;
             }
@@ -540,7 +540,7 @@ pub(crate) fn eval_norm_factors(v: &[f64], norm: Normalization) -> (Vec<f64>, (f
             (out, (inv, inv3), n * n)
         }
         Normalization::ContractiveL2 => {
-            let denom = n.hypot(1.0);
+            let denom = hypot_certified(n, 1.0);
             let inv = 1.0 / denom;
             let inv3 = inv * inv * inv;
             let out = v.iter().map(|&x| x * inv).collect();
@@ -576,7 +576,7 @@ pub(crate) fn apply_norm_second_order(
             }
             norm_raw
         }
-        Normalization::ContractiveL2 => norm_raw.hypot(1.0),
+        Normalization::ContractiveL2 => hypot_certified(norm_raw, 1.0),
     };
     let inv = 1.0 / r;
     let inv2 = inv * inv;
@@ -625,7 +625,7 @@ pub(crate) fn pullback_norm_jet(
             }
             norm_raw
         }
-        Normalization::ContractiveL2 => norm_raw.hypot(1.0),
+        Normalization::ContractiveL2 => hypot_certified(norm_raw, 1.0),
     };
     let inv = 1.0 / r;
     let inv2 = inv * inv;
@@ -1574,6 +1574,7 @@ pub(crate) fn apply_norm_and_chain_jacobian(
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
     use crate::system::CellSpec;

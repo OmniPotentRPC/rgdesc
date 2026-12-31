@@ -1450,6 +1450,7 @@ pub fn tetrahedral_order_parameter(
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
     use crate::system::CellSpec;

@@ -1,6 +1,7 @@
 //! Rotation and scale between a template and the neighbours of an atom.
 
 use crate::vec3::{cross, dot};
+use rgsafemath_core::hypot_certified;
 
 /// A rotation as a unit quaternion `[w, x, y, z]`.
 pub(super) type Quaternion = [f64; 4];
@@ -58,8 +59,8 @@ pub(super) fn best_rotation(pairs: impl Iterator<Item = ([f64; 3], [f64; 3])>) -
                 if m[p][q].abs() > negligible {
                     diagonal = false;
                     let slope = (m[q][q] - m[p][p]) / (2.0 * m[p][q]);
-                    let tangent = slope.signum() / (slope.abs() + slope.hypot(1.0));
-                    let cosine = 1.0 / tangent.hypot(1.0);
+                    let tangent = slope.signum() / (slope.abs() + hypot_certified(slope, 1.0));
+                    let cosine = 1.0 / hypot_certified(tangent, 1.0);
                     let sine = tangent * cosine;
                     let turn = |a: f64, b: f64| (cosine * a - sine * b, sine * a + cosine * b);
                     for row in &mut m {
@@ -130,6 +131,7 @@ impl Fit {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
     use crate::structure::testing::Random;

@@ -2337,6 +2337,7 @@ pub extern "C" fn rgdesc_pullback_metric_scalar_curvature(
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
     use std::ffi::CStr;

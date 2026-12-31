@@ -18,6 +18,7 @@ use rgdesc_core::{
     Aggregation, CellSpec, CutoffSmoothing, DescError, Normalization, RadialBasisKind, SoapConfig,
     SoapDescriptor, SystemView, build_neighbor_list,
 };
+use rgsafemath_core::{hypot_certified, pow_certified, sincos_certified};
 use std::any::Any;
 use std::collections::{BTreeSet, HashMap};
 use std::f64::consts::{PI, SQRT_2};
@@ -394,7 +395,7 @@ impl OracleParityReport {
 ///   `off_diagonal_sqrt2` is set.
 fn conversion_factor(cfg: &SoapConfig, same_species: bool, l: usize, n1: usize, n2: usize) -> f64 {
     let variance = cfg.gaussian_width * cfg.gaussian_width;
-    let density = (2.0 * PI * variance).powf(-1.5) / (PI * variance).powf(-0.75);
+    let density = pow_certified(2.0 * PI * variance, -1.5) / pow_certified(PI * variance, -0.75);
     let parity = if l.is_multiple_of(2) { 1.0 } else { -1.0 };
     let ours = if cfg.off_diagonal_sqrt2 && !(same_species && n1 == n2) {
         SQRT_2
@@ -546,7 +547,7 @@ fn frames() -> Vec<Matrix3> {
         .map(|k| {
             let z = 1.0 - k as f64 / COUNT as f64;
             let radius = (1.0 - z * z).sqrt();
-            let (sin, cos) = (k as f64 * golden_angle).sin_cos();
+            let (sin, cos) = sincos_certified(k as f64 * golden_angle);
             let axis = Vector3D::new(radius * cos, radius * sin, z).normalized();
             let [v, w] = normals(axis);
             Matrix3::new([*v, *w, *axis])
@@ -576,7 +577,7 @@ fn frame_of_each_center(
             let off_axis = |frame: &Matrix3| {
                 neighbors.neighbors_of(center).iter().all(|pair| {
                     let v = *frame * Vector3D::from(pair.vec);
-                    v[0].hypot(v[1]) > POLE * pair.dist
+                    hypot_certified(v[0], v[1]) > POLE * pair.dist
                 })
             };
             frames.iter().position(off_axis).ok_or_else(|| {
@@ -593,6 +594,7 @@ fn frame_of_each_center(
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
 

@@ -11,7 +11,7 @@ import numpy as np
 from . import _rgdesc
 from ._rgdesc import PyPlan, PyPullbackMetric
 
-__version__ = "0.5.3"
+__version__ = "0.5.4"
 
 __all__ = [
     "__version__",
