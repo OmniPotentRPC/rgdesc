@@ -1084,6 +1084,352 @@ rgdesc_status_t rgdesc_structure_rings(
     size_t out_counts[3],
     uint32_t *out_atoms);
 
+
+/**
+ * Borrowed atoms for a rigid fit.
+ *
+ * `positions` holds `3 * n_atoms` coordinates `[x0, y0, z0, ...]`.
+ * `species` and `masses` are optional and, when present, have `n_atoms` entries.
+ * `cell` is an optional row-major lattice `[a_x, a_y, a_z, b_x, b_y, b_z, c_x, c_y, c_z]`.
+ * An axis of `periodic` is periodic when its byte is not zero. A null `cell`, or a cell
+ * with no periodic axis, is free space.
+ */
+typedef struct rgdesc_align_cloud_t {
+  rgdesc_version_t version;
+  uint64_t flags;
+  size_t n_atoms;
+  const double *positions;
+  const uint32_t *species;
+  const double *masses;
+  const double *cell;
+  uint8_t periodic[3];
+  uint8_t _pad[5];
+} rgdesc_align_cloud_t;
+
+/**
+ * Options of a fit. A null pointer has the same meaning as a value of
+ * `rgdesc_align_fit_config_default`.
+ *
+ * Codes, and the zero value of each: center 0 centroid, 1 origin, 2 fixed;
+ * motion 0 rigid, 1 translation; tie 0 nearest identity, 1 tolerance, 2 rank, 3 arbitrary;
+ * parity 0 proper, 1 improper, 2 either; scale 0 fixed, 1 least squares, 2 symmetric;
+ * periodic 0 translate and shift, 1 translate to the nearest image, 2 rotate, 3 ignore;
+ * summation 0 compensated, 1 exact; residual 0 weighted, 1 unweighted;
+ * solver 0 adaptive, 1 spectrum; degenerate 0 identity, 1 reject.
+ * Parity 1 with motion 1 returns `RGDESC_ERR_INVALID_CONFIG`
+ * (`invalid configuration: Parity::Improper with Motion::TranslationOnly; use Motion::Rigid`).
+ * Parity 1 with periodic 0 or 1, when either cloud has a cell, returns
+ * `invalid configuration: Parity::Improper with Periodic::Translate and a cell; use Periodic::Rotate`.
+ * Without a cell, periodic 0 and 1 stay a free fit. Parity 0 and 2 are unchanged.
+ * A cell counts only when its pointer is set and a periodic axis is set.
+ * These statuses come from the library. The binding does not replace them.
+ */
+typedef struct rgdesc_align_fit_config_t {
+  rgdesc_version_t version;
+  uint64_t flags;
+  uint32_t center;
+  uint32_t motion;
+  uint32_t tie;
+  uint32_t parity;
+  uint32_t scale;
+  uint32_t periodic;
+  uint32_t summation;
+  uint32_t residual;
+  uint32_t solver;
+  uint32_t degenerate;
+  double tie_tolerance;
+  double rank_point;
+  double rank_axis;
+  double fixed_reference[3];
+  double fixed_mobile[3];
+} rgdesc_align_fit_config_t;
+
+/** The default fit. Every code is the zero value above. */
+static inline rgdesc_align_fit_config_t rgdesc_align_fit_config_default(void) {
+  rgdesc_align_fit_config_t config;
+  config.version.major = RGDESC_ABI_MAJOR;
+  config.version.minor = RGDESC_ABI_MINOR;
+  config.flags = 0u;
+  config.center = 0u;
+  config.motion = 0u;
+  config.tie = 0u;
+  config.parity = 0u;
+  config.scale = 0u;
+  config.periodic = 0u;
+  config.summation = 0u;
+  config.residual = 0u;
+  config.solver = 0u;
+  config.degenerate = 0u;
+  config.tie_tolerance = 0.0;
+  config.rank_point = 0.0;
+  config.rank_axis = 0.0;
+  config.fixed_reference[0] = 0.0;
+  config.fixed_reference[1] = 0.0;
+  config.fixed_reference[2] = 0.0;
+  config.fixed_mobile[0] = 0.0;
+  config.fixed_mobile[1] = 0.0;
+  config.fixed_mobile[2] = 0.0;
+  return config;
+}
+
+/**
+ * A map of the mobile cloud onto the reference:
+ * `placed[column] = scale * sum_row (x[row] - mobile_center[row]) * rotation[3 * row + column] + reference_center[column]`.
+ *
+ * `rotation` is row-major. Fortran stores the same nine doubles, so
+ * `rotation(column + 1, row + 1)` of a rank-2 array is `rotation[3 * row + column]`.
+ * `quaternion` is the right-handed unit quaternion `[w, x, y, z]` of `R`, or of `-R` when
+ * reflected. A quarter turn about z is `[sqrt(1/2), 0, 0, sqrt(1/2)]`.
+ * `reflected` is nonzero when the map changes handedness.
+ * `orientation` is 0 determined, 1 free about `axis`, 2 undetermined, 3 not a rotation.
+ */
+typedef struct rgdesc_align_fit_t {
+  rgdesc_version_t version;
+  uint64_t flags;
+  double rotation[9];
+  double quaternion[4];
+  double scale;
+  double reference_center[3];
+  double mobile_center[3];
+  double translation[3];
+  double rmsd;
+  double axis[3];
+  uint8_t reflected;
+  uint8_t orientation;
+  uint8_t _pad[6];
+} rgdesc_align_fit_t;
+
+/**
+ * Options of an assignment. A null pointer is the default.
+ *
+ * method 0 optimal, 1 shortest distance; cost 0 squared, 1 Euclidean;
+ * solver 0 shortest paths, 1 crossover. `limit` is used when `has_limit` is nonzero.
+ */
+typedef struct rgdesc_align_assign_config_t {
+  rgdesc_version_t version;
+  uint64_t flags;
+  uint32_t method;
+  uint32_t cost;
+  uint32_t solver;
+  uint32_t has_limit;
+  double limit;
+} rgdesc_align_assign_config_t;
+
+/** Caller-owned buffers for the pairs of an assignment. */
+typedef struct rgdesc_align_assign_out_t {
+  rgdesc_version_t version;
+  uint64_t flags;
+  size_t *reference_index;
+  size_t *mobile_index;
+  double *distances;
+  size_t capacity;
+  size_t count;
+  double total;
+} rgdesc_align_assign_out_t;
+
+/**
+ * Options of a match. A null pointer is the default from `rgdesc_align_match_config_default`,
+ * which is not the zero value: `kmax` is 1.8, `assignment` is shortest distance and `rounds` is 8.
+ * A zeroed struct fails the version check. A valid match version with a zeroed
+ * `fit` fails the same check on that fit. `kmax` 0 is reached only when `fit.version`
+ * is valid too, and then returns `RGDESC_ERR_INVALID_CONFIG`
+ * (`invalid configuration: kmax`). It is not replaced by 1.8.
+ * `assignment` 0 is optimal, and `rounds` 0 requests no alternate round. Neither is
+ * rewritten to the default. Both are accepted once `kmax` is above 1.
+ *
+ * search 0 global, 1 local, 2 seeded; anchors 0 automatic, 1 centroid, 2 the listed atoms;
+ * assignment 0 optimal, 1 shortest distance; score 0 Hausdorff, 1 RMSD;
+ * refine 0 alternate for `rounds`, 1 once, 2 none; guard 0 fixed order, 1 off.
+ * `extra_frames` is nonzero when the search may use further bases.
+ * `accept` and `budget` apply when the matching `has_` field is nonzero.
+ * An empty anchor list leaves that side automatic.
+ * The anchor lists are read only when `anchors` is 2.
+ */
+typedef struct rgdesc_align_match_config_t {
+  rgdesc_version_t version;
+  uint64_t flags;
+  double kmax;
+  double accept;
+  uint64_t budget;
+  uint32_t search;
+  uint32_t anchors;
+  uint32_t assignment;
+  uint32_t score;
+  uint32_t refine;
+  uint32_t rounds;
+  uint32_t guard;
+  uint32_t has_accept;
+  uint32_t has_budget;
+  uint32_t extra_frames;
+  const size_t *anchor_reference;
+  size_t n_anchor_reference;
+  const size_t *anchor_mobile;
+  size_t n_anchor_mobile;
+  rgdesc_align_fit_config_t fit;
+} rgdesc_align_match_config_t;
+
+/** The default match. A null config means this value, not `rgdesc_align_match_config_published`. */
+static inline rgdesc_align_match_config_t rgdesc_align_match_config_default(void) {
+  rgdesc_align_match_config_t config;
+  config.version.major = RGDESC_ABI_MAJOR;
+  config.version.minor = RGDESC_ABI_MINOR;
+  config.flags = 0u;
+  config.kmax = 1.8;
+  config.accept = 0.0;
+  config.budget = 0u;
+  config.search = 0u;
+  config.anchors = 0u;
+  config.assignment = 1u;
+  config.score = 0u;
+  config.refine = 0u;
+  config.rounds = 8u;
+  config.guard = 0u;
+  config.has_accept = 0u;
+  config.has_budget = 0u;
+  config.extra_frames = 0u;
+  config.anchor_reference = 0;
+  config.n_anchor_reference = 0u;
+  config.anchor_mobile = 0;
+  config.n_anchor_mobile = 0u;
+  config.fit = rgdesc_align_fit_config_default();
+  return config;
+}
+
+/** Seeded alignment of scrambled endpoints. The cell is ignored. */
+static inline rgdesc_align_match_config_t rgdesc_align_match_config_endpoints(void) {
+  rgdesc_align_match_config_t config = rgdesc_align_match_config_default();
+  config.search = 2u;
+  config.fit.periodic = 3u;
+  return config;
+}
+
+/** Local alignment of endpoints that share a frame. */
+static inline rgdesc_align_match_config_t rgdesc_align_match_config_local_endpoints(void) {
+  rgdesc_align_match_config_t config = rgdesc_align_match_config_default();
+  config.search = 1u;
+  config.assignment = 0u;
+  config.fit.periodic = 1u;
+  return config;
+}
+
+/** The like for like setting: one refit, no guard, either parity, no cell. */
+static inline rgdesc_align_match_config_t rgdesc_align_match_config_published(void) {
+  rgdesc_align_match_config_t config = rgdesc_align_match_config_default();
+  config.refine = 1u;
+  config.guard = 1u;
+  config.fit.parity = 2u;
+  config.fit.periodic = 3u;
+  return config;
+}
+
+/** Caller-owned buffers for a match. `source` is 0 search, 1 the input order. */
+typedef struct rgdesc_align_match_out_t {
+  rgdesc_version_t version;
+  uint64_t flags;
+  rgdesc_align_fit_t fit;
+  size_t *reference_index;
+  size_t *mobile_index;
+  double *distances;
+  size_t capacity;
+  size_t count;
+  double hausdorff;
+  size_t evaluated;
+  uint32_t source;
+  uint32_t _pad;
+} rgdesc_align_match_out_t;
+
+/**
+ * Fit `mobile` onto `reference`.
+ *
+ * @param reference Cloud that stays in place.
+ * @param mobile Cloud placed onto `reference`.
+ * @param config Null for the default.
+ * @param out Caller-owned result.
+ */
+rgdesc_status_t rgdesc_align_fit(
+    const rgdesc_align_cloud_t *reference,
+    const rgdesc_align_cloud_t *mobile,
+    const rgdesc_align_fit_config_t *config,
+    rgdesc_align_fit_t *out);
+
+/**
+ * Places of `n_atoms` mobile points. `mobile` and `out` hold `3 * n_atoms` doubles.
+ * A count of zero does not read `mobile` or write `out`, and either pointer may be null.
+ */
+rgdesc_status_t rgdesc_align_apply(
+    const rgdesc_align_fit_t *fit,
+    const double *mobile,
+    size_t n_atoms,
+    double *out);
+
+/**
+ * RMSD of the two clouds. `mode` 0 fits them first and `mode` 1 uses the coordinates as given.
+ */
+rgdesc_status_t rgdesc_align_rmsd(
+    const rgdesc_align_cloud_t *reference,
+    const rgdesc_align_cloud_t *mobile,
+    const rgdesc_align_fit_config_t *config,
+    uint32_t mode,
+    double *out);
+
+/**
+ * Fit every frame onto `reference`. Each frame has `reference->n_atoms` points, packed `x, y, z`.
+ * Species, masses and the cell come from `reference`.
+ * A count of zero does not read `frames` or write `out`, and either pointer may be null.
+ */
+rgdesc_status_t rgdesc_align_fit_batch(
+    const rgdesc_align_cloud_t *reference,
+    const double *frames,
+    size_t n_frames,
+    const rgdesc_align_fit_config_t *config,
+    rgdesc_align_fit_t *out);
+
+/**
+ * Row-major RMSD matrix of `n_frames` frames of `n_atoms` points. `mode` is the same as for
+ * `rgdesc_align_rmsd`. `out` holds `n_frames * n_frames` doubles.
+ * A count of zero does not read `frames` or write `out`, and either pointer may be null.
+ */
+rgdesc_status_t rgdesc_align_rmsd_matrix(
+    const double *frames,
+    size_t n_frames,
+    size_t n_atoms,
+    const rgdesc_align_fit_config_t *config,
+    uint32_t mode,
+    double *out);
+
+/**
+ * Pairs of atoms within each species. The caller sets the three buffers and `capacity`.
+ * `count` and `total` are written on success. A short buffer returns `RGDESC_ERR_DIM_MISMATCH`,
+ * sets `count` to the number of pairs required, and leaves the buffers and `total` unchanged.
+ */
+rgdesc_status_t rgdesc_align_assign(
+    const rgdesc_align_cloud_t *reference,
+    const rgdesc_align_cloud_t *mobile,
+    const rgdesc_align_assign_config_t *config,
+    rgdesc_align_assign_out_t *out);
+
+/**
+ * Whether the clouds hold the same atoms within `tolerance`. `rule` 0 is optimal and 1 is index first.
+ * `out` receives 1 or 0.
+ */
+rgdesc_status_t rgdesc_align_identical(
+    const rgdesc_align_cloud_t *reference,
+    const rgdesc_align_cloud_t *mobile,
+    double tolerance,
+    uint32_t rule,
+    uint8_t *out);
+
+/**
+ * Match `mobile` onto `reference`. A null `config` is `rgdesc_align_match_config_default`.
+ * A short buffer returns `RGDESC_ERR_DIM_MISMATCH`, sets `count` to the number of pairs
+ * required, and leaves the fit and the index buffers unchanged.
+ */
+rgdesc_status_t rgdesc_align_match(
+    const rgdesc_align_cloud_t *reference,
+    const rgdesc_align_cloud_t *mobile,
+    const rgdesc_align_match_config_t *config,
+    rgdesc_align_match_out_t *out);
+
 #ifdef __cplusplus
 }
 #endif

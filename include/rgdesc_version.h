@@ -9,7 +9,7 @@
 #define RGDESC_ABI_MAJOR 1u
 
 /** Minor ABI version; incremented on backwards-compatible additions. */
-#define RGDESC_ABI_MINOR 3u
+#define RGDESC_ABI_MINOR 4u
 
 /** Semantic package major version number. */
 #define RGDESC_VERSION_MAJOR 0u

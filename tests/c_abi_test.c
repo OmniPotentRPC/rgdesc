@@ -1400,6 +1400,280 @@ static void test_structure(void) {
       "structure");
 }
 
+
+static void fill_cloud(rgdesc_align_cloud_t *cloud, const double *positions, size_t n_atoms) {
+  *cloud = (rgdesc_align_cloud_t){0};
+  cloud->version.major = RGDESC_ABI_MAJOR;
+  cloud->version.minor = RGDESC_ABI_MINOR;
+  cloud->n_atoms = n_atoms;
+  cloud->positions = positions;
+}
+
+static void test_align(void) {
+  rgdesc_align_fit_t fit = {0};
+  require_cond(rgdesc_align_fit(NULL, NULL, NULL, &fit) == RGDESC_ERR_NULL, "null cloud", "align");
+  require_cond(rgdesc_align_fit(NULL, NULL, NULL, NULL) == RGDESC_ERR_NULL, "null result", "align");
+
+  const double reference[] = {0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0};
+  const double mobile[] = {1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 1.0, 0.0};
+  rgdesc_align_cloud_t ref_cloud, mob_cloud;
+  fill_cloud(&ref_cloud, reference, 3);
+  fill_cloud(&mob_cloud, mobile, 3);
+  check_ok(rgdesc_align_fit(&ref_cloud, &mob_cloud, NULL, &fit), "translated triangle");
+  require_cond(fit.rmsd < 1e-8, "rmsd of a translation", "align");
+  require_cond(fit.reflected == 0, "proper map", "align");
+
+  double placed[9];
+  check_ok(rgdesc_align_apply(&fit, mobile, 3, placed), "apply");
+  double miss = 0.0;
+  for (int i = 0; i < 9; i++) {
+    double d = placed[i] - reference[i];
+    miss += d * d;
+  }
+  require_cond(miss < 1e-12, "placed triangle", "align");
+
+  double rmsd = -1.0;
+  check_ok(rgdesc_align_rmsd(&ref_cloud, &mob_cloud, NULL, 0, &rmsd), "aligned rmsd");
+  require_cond(rmsd < 1e-8, "aligned rmsd value", "align");
+
+  require_cond(rgdesc_align_apply(NULL, NULL, 0, NULL) == RGDESC_ERR_NULL, "null fit", "align");
+  check_ok(rgdesc_align_apply(&fit, NULL, 0, NULL), "empty apply");
+  require_cond(
+      rgdesc_align_apply(&fit, mobile, 3, NULL) == RGDESC_ERR_NULL, "null placed buffer", "align");
+  rgdesc_align_fit_t blank = {0};
+  require_cond(
+      rgdesc_align_apply(&blank, NULL, 0, NULL) == RGDESC_ERR_ABI_MISMATCH,
+      "empty apply checks the fit",
+      "align");
+
+  check_ok(rgdesc_align_fit_batch(&ref_cloud, NULL, 0, NULL, NULL), "empty batch");
+  rgdesc_align_fit_config_t bad_solver = rgdesc_align_fit_config_default();
+  bad_solver.solver = 9u;
+  require_cond(
+      rgdesc_align_fit_batch(&ref_cloud, NULL, 0, &bad_solver, NULL) == RGDESC_ERR_INVALID_CONFIG,
+      "empty batch checks the config",
+      "align");
+  require_cond(
+      rgdesc_align_fit_batch(&ref_cloud, mobile, 1, NULL, NULL) == RGDESC_ERR_NULL,
+      "null batch buffer",
+      "align");
+
+  check_ok(rgdesc_align_rmsd_matrix(NULL, 0, 3, NULL, 0, NULL), "empty matrix");
+  require_cond(
+      rgdesc_align_rmsd_matrix(mobile, 1, 3, NULL, 0, NULL) == RGDESC_ERR_NULL,
+      "null matrix buffer",
+      "align");
+
+  size_t reference_index[3];
+  size_t mobile_index[3];
+  double distances[3];
+  rgdesc_align_match_out_t matched = {0};
+  matched.version.major = RGDESC_ABI_MAJOR;
+  matched.version.minor = RGDESC_ABI_MINOR;
+  matched.reference_index = reference_index;
+  matched.mobile_index = mobile_index;
+  matched.distances = distances;
+  matched.capacity = 3;
+  rgdesc_align_match_config_t stale = rgdesc_align_match_config_default();
+  stale.n_anchor_reference = 1;
+  stale.anchor_reference = (const size_t *)(uintptr_t)1;
+  stale.n_anchor_mobile = 1;
+  stale.anchor_mobile = (const size_t *)(uintptr_t)1;
+  check_ok(rgdesc_align_match(&ref_cloud, &mob_cloud, &stale, &matched), "stale automatic anchors");
+  stale.anchors = 1u;
+  check_ok(rgdesc_align_match(&ref_cloud, &mob_cloud, &stale, &matched), "stale centroid anchors");
+}
+
+static int names_motion(rgdesc_status_t status) {
+  const char *msg = rgdesc_last_error();
+  return status == RGDESC_ERR_INVALID_CONFIG && msg != NULL &&
+         strstr(msg, "Motion::TranslationOnly") != NULL && strstr(msg, "Motion::Rigid") != NULL &&
+         strstr(msg, "Periodic::Rotate") == NULL;
+}
+
+static int names_cell(rgdesc_status_t status) {
+  const char *msg = rgdesc_last_error();
+  return status == RGDESC_ERR_INVALID_CONFIG && msg != NULL &&
+         strstr(msg, "Periodic::Translate") != NULL && strstr(msg, "Periodic::Rotate") != NULL &&
+         strstr(msg, "Motion::TranslationOnly") == NULL;
+}
+
+static rgdesc_align_fit_config_t fit_codes(uint32_t parity, uint32_t motion, uint32_t periodic) {
+  rgdesc_align_fit_config_t config = rgdesc_align_fit_config_default();
+  config.parity = parity;
+  config.motion = motion;
+  config.periodic = periodic;
+  return config;
+}
+
+static void test_align_contract(void) {
+  const double reference[] = {0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0};
+  const double mobile[] = {1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 1.0, 0.0};
+  rgdesc_align_cloud_t ref_cloud, mob_cloud;
+  fill_cloud(&ref_cloud, reference, 3);
+  fill_cloud(&mob_cloud, mobile, 3);
+  size_t reference_index[3];
+  size_t mobile_index[3];
+  double distances[3];
+  rgdesc_align_match_out_t out = {0};
+  out.version.major = RGDESC_ABI_MAJOR;
+  out.version.minor = RGDESC_ABI_MINOR;
+  out.reference_index = reference_index;
+  out.mobile_index = mobile_index;
+  out.distances = distances;
+  out.capacity = 3;
+
+  rgdesc_align_match_config_t zero = {0};
+  require_cond(
+      rgdesc_align_match(&ref_cloud, &mob_cloud, &zero, &out) == RGDESC_ERR_ABI_MISMATCH,
+      "fully zeroed", "align");
+  rgdesc_align_match_config_t fields = {0};
+  fields.version.major = RGDESC_ABI_MAJOR;
+  fields.version.minor = RGDESC_ABI_MINOR;
+  require_cond(
+      rgdesc_align_match(&ref_cloud, &mob_cloud, &fields, &out) == RGDESC_ERR_ABI_MISMATCH,
+      "zeroed fit", "align");
+  require_cond(strstr(rgdesc_last_error(), "fit config") != NULL, "fit config named", "align");
+  fields.fit.version.major = RGDESC_ABI_MAJOR;
+  fields.fit.version.minor = RGDESC_ABI_MINOR;
+  require_cond(
+      rgdesc_align_match(&ref_cloud, &mob_cloud, &fields, &out) == RGDESC_ERR_INVALID_CONFIG,
+      "kmax 0", "align");
+  require_cond(strstr(rgdesc_last_error(), "kmax") != NULL, "kmax named", "align");
+
+  const double wide_reference[] = {
+      0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.1, 0.9, 0.05, 0.05, 1.2, -0.02, 0.4, 0.3, 0.8};
+  const double wide_mobile[] = {
+      0.6783677743173111, 1.2073696933493099, 0.22467155726103805,
+      -0.4102873980120117, 0.8873574637012955, 0.14729377118911524,
+      0.4946534568453043, 0.2883989693435811, 0.8843038592731787,
+      1.1920530784658396, 0.47158935217354425, 0.19008174349330625,
+      0.3657551882367185, -0.1821309794670522, 0.03958406838589143};
+  rgdesc_align_cloud_t wide_ref, wide_mob;
+  fill_cloud(&wide_ref, wide_reference, 5);
+  fill_cloud(&wide_mob, wide_mobile, 5);
+  size_t wide_reference_index[5];
+  size_t wide_mobile_index[5];
+  double wide_distances[5];
+  rgdesc_align_match_out_t wide = {0};
+  wide.version.major = RGDESC_ABI_MAJOR;
+  wide.version.minor = RGDESC_ABI_MINOR;
+  wide.reference_index = wide_reference_index;
+  wide.mobile_index = wide_mobile_index;
+  wide.distances = wide_distances;
+  wide.capacity = 5;
+  rgdesc_align_match_config_t local = rgdesc_align_match_config_default();
+  local.search = 1u;
+  check_ok(rgdesc_align_match(&wide_ref, &wide_mob, &local, &wide), "default rounds");
+  double with_rounds = wide.fit.rmsd;
+  local.rounds = 0u;
+  check_ok(rgdesc_align_match(&wide_ref, &wide_mob, &local, &wide), "rounds 0");
+  require_cond(wide.fit.rmsd > with_rounds + 0.1, "rounds 0 stays zero", "align");
+  local.assignment = 0u;
+  check_ok(rgdesc_align_match(&wide_ref, &wide_mob, &local, &wide), "assignment 0");
+
+  const double pair_reference[] = {0.0, 0.0, 0.0, 1.0, 0.0, 0.0};
+  rgdesc_align_cloud_t pair_ref, pair_mob;
+  fill_cloud(&pair_ref, pair_reference, 2);
+  fill_cloud(&pair_mob, pair_reference, 2);
+  rgdesc_align_assign_out_t assigned = {0};
+  assigned.version.major = RGDESC_ABI_MAJOR;
+  assigned.version.minor = RGDESC_ABI_MINOR;
+  assigned.capacity = 0;
+  assigned.count = 99;
+  assigned.total = -4.0;
+  require_cond(
+      rgdesc_align_assign(&pair_ref, &pair_mob, NULL, &assigned) == RGDESC_ERR_DIM_MISMATCH,
+      "short assignment", "align");
+  require_cond(assigned.count == 2, "assignment count", "align");
+  require_cond(assigned.total == -4.0, "assignment total", "align");
+
+  rgdesc_align_match_out_t matched = {0};
+  matched.version.major = RGDESC_ABI_MAJOR;
+  matched.version.minor = RGDESC_ABI_MINOR;
+  matched.capacity = 0;
+  matched.count = 99;
+  matched.fit.rmsd = -3.0;
+  require_cond(
+      rgdesc_align_match(&ref_cloud, &mob_cloud, NULL, &matched) == RGDESC_ERR_DIM_MISMATCH,
+      "short match", "align");
+  require_cond(matched.count == 3, "match count", "align");
+  require_cond(matched.fit.rmsd == -3.0, "match fit", "align");
+
+  rgdesc_align_fit_t fit = {0};
+  rgdesc_align_fit_config_t translating = fit_codes(1u, 1u, 0u);
+  require_cond(
+      names_motion(rgdesc_align_fit(&ref_cloud, &mob_cloud, &translating, &fit)),
+      "improper translation", "align");
+  rgdesc_align_cloud_t one_ref, one_mob;
+  fill_cloud(&one_ref, reference, 1);
+  fill_cloud(&one_mob, mobile, 1);
+  require_cond(
+      names_motion(rgdesc_align_fit(&one_ref, &one_mob, &translating, &fit)), "single atom", "align");
+  rgdesc_align_cloud_t empty = {0};
+  empty.version.major = RGDESC_ABI_MAJOR;
+  empty.version.minor = RGDESC_ABI_MINOR;
+  require_cond(
+      names_motion(rgdesc_align_fit(&empty, &empty, &translating, &fit)), "empty cloud", "align");
+  require_cond(
+      names_motion(rgdesc_align_fit_batch(&ref_cloud, NULL, 0, &translating, NULL)),
+      "empty batch", "align");
+  require_cond(
+      names_motion(rgdesc_align_fit_batch(&empty, NULL, 0, &translating, NULL)),
+      "empty batch of an empty cloud", "align");
+
+  double rmsd = -1.0;
+  require_cond(
+      names_motion(rgdesc_align_rmsd(&ref_cloud, &mob_cloud, &translating, 0u, &rmsd)),
+      "aligned rmsd", "align");
+  check_ok(rgdesc_align_rmsd(&ref_cloud, &mob_cloud, &translating, 1u, &rmsd), "direct rmsd");
+  require_cond(rmsd > 0.0, "direct rmsd value", "align");
+
+  const double frames[] = {0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+                           0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0};
+  double matrix[4] = {-1.0, -1.0, -1.0, -1.0};
+  check_ok(
+      rgdesc_align_rmsd_matrix(frames, 2, 3, &translating, 1u, matrix), "direct rmsd matrix");
+  require_cond(matrix[0] == 0.0 && matrix[3] == 0.0, "direct matrix diagonal", "align");
+  require_cond(
+      names_motion(rgdesc_align_rmsd_matrix(frames, 2, 3, &translating, 0u, matrix)),
+      "aligned rmsd matrix", "align");
+  double empty_matrix[1] = {-1.0};
+  check_ok(
+      rgdesc_align_rmsd_matrix(NULL, 0, 0, &translating, 1u, empty_matrix),
+      "empty direct matrix");
+  require_cond(
+      names_motion(rgdesc_align_rmsd_matrix(NULL, 0, 0, &translating, 0u, empty_matrix)),
+      "empty aligned matrix", "align");
+
+  const double cell[] = {10.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0};
+  ref_cloud.cell = cell;
+  ref_cloud.periodic[0] = 1;
+  rgdesc_align_fit_config_t periodic = fit_codes(1u, 0u, 0u);
+  require_cond(
+      names_cell(rgdesc_align_fit(&ref_cloud, &mob_cloud, &periodic, &fit)),
+      "improper translate with a cell", "align");
+  ref_cloud.periodic[0] = 0;
+  check_ok(rgdesc_align_fit(&ref_cloud, &mob_cloud, &periodic, &fit), "no periodic axis");
+  ref_cloud.cell = NULL;
+  check_ok(rgdesc_align_fit(&ref_cloud, &mob_cloud, &periodic, &fit), "translate without a cell");
+  rgdesc_align_fit_config_t either = fit_codes(2u, 1u, 0u);
+  rgdesc_align_fit_config_t proper = fit_codes(0u, 1u, 0u);
+  check_ok(rgdesc_align_fit(&ref_cloud, &mob_cloud, &either, &fit), "either");
+  check_ok(rgdesc_align_fit(&ref_cloud, &mob_cloud, &proper, &fit), "proper");
+  require_cond(fit.rmsd < 1e-8, "proper translation", "align");
+
+  matched.capacity = 3;
+  matched.reference_index = reference_index;
+  matched.mobile_index = mobile_index;
+  matched.distances = distances;
+  rgdesc_align_match_config_t match_config = rgdesc_align_match_config_default();
+  match_config.fit = translating;
+  require_cond(
+      names_motion(rgdesc_align_match(&ref_cloud, &mob_cloud, &match_config, &matched)),
+      "match", "align");
+}
+
 int main(void) {
   test_oas_sample_count();
   test_abi_and_errors();
@@ -1410,6 +1684,8 @@ int main(void) {
   test_pullback_and_active_atoms();
   test_second_order_and_pullback_metric();
   test_structure();
+  test_align();
+  test_align_contract();
   printf("c_abi_test: ALL PASSED\n");
   return 0;
 }

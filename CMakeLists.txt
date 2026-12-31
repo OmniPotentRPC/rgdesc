@@ -79,6 +79,7 @@ else()
     file(
         GLOB_RECURSE _rgdesc_rust_sources
         CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/crates/rgdesc-align/src/*.rs"
         "${CMAKE_CURRENT_SOURCE_DIR}/crates/rgdesc-core/src/*.rs"
         "${CMAKE_CURRENT_SOURCE_DIR}/crates/rgdesc-conf/src/*.rs"
         "${CMAKE_CURRENT_SOURCE_DIR}/crates/rgdesc-capi/src/*.rs"
@@ -104,6 +105,7 @@ else()
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/crates/rgdesc-align/Cargo.toml"
             "${CMAKE_CURRENT_SOURCE_DIR}/crates/rgdesc-core/Cargo.toml"
             "${CMAKE_CURRENT_SOURCE_DIR}/crates/rgdesc-conf/Cargo.toml"
             "${CMAKE_CURRENT_SOURCE_DIR}/crates/rgdesc-capi/Cargo.toml"

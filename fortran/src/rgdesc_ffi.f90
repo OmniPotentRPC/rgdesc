@@ -5,7 +5,7 @@ module rgdesc_ffi
   public
 
   integer(c_int32_t), parameter :: RGDESC_ABI_MAJOR = 1_c_int32_t
-  integer(c_int32_t), parameter :: RGDESC_ABI_MINOR = 3_c_int32_t
+  integer(c_int32_t), parameter :: RGDESC_ABI_MINOR = 4_c_int32_t
 
   integer(c_int), parameter :: RGDESC_OK = 0_c_int
   integer(c_int), parameter :: RGDESC_ERR_NULL = -1_c_int
@@ -177,6 +177,117 @@ module rgdesc_ffi
     type(c_ptr) :: shifts = c_null_ptr
     type(c_ptr) :: signatures = c_null_ptr
   end type rgdesc_cna_t
+
+  type, bind(c) :: rgdesc_align_cloud_t
+    type(rgdesc_version_t) :: version = rgdesc_version_t(RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR)
+    integer(c_int64_t) :: flags = 0_c_int64_t
+    integer(c_size_t) :: n_atoms = 0_c_size_t
+    type(c_ptr) :: positions = c_null_ptr
+    type(c_ptr) :: species = c_null_ptr
+    type(c_ptr) :: masses = c_null_ptr
+    type(c_ptr) :: cell = c_null_ptr
+    integer(c_int8_t) :: periodic(3) = 0_c_int8_t
+    integer(c_int8_t) :: pad(5) = 0_c_int8_t
+  end type rgdesc_align_cloud_t
+
+  type, bind(c) :: rgdesc_align_fit_config_t
+    type(rgdesc_version_t) :: version = rgdesc_version_t(RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR)
+    integer(c_int64_t) :: flags = 0_c_int64_t
+    integer(c_int32_t) :: center = 0_c_int32_t
+    integer(c_int32_t) :: motion = 0_c_int32_t
+    integer(c_int32_t) :: tie = 0_c_int32_t
+    integer(c_int32_t) :: parity = 0_c_int32_t
+    integer(c_int32_t) :: scale = 0_c_int32_t
+    integer(c_int32_t) :: periodic = 0_c_int32_t
+    integer(c_int32_t) :: summation = 0_c_int32_t
+    integer(c_int32_t) :: residual = 0_c_int32_t
+    integer(c_int32_t) :: solver = 0_c_int32_t
+    integer(c_int32_t) :: degenerate = 0_c_int32_t
+    real(c_double) :: tie_tolerance = 0.0_c_double
+    real(c_double) :: rank_point = 0.0_c_double
+    real(c_double) :: rank_axis = 0.0_c_double
+    real(c_double) :: fixed_reference(3) = 0.0_c_double
+    real(c_double) :: fixed_mobile(3) = 0.0_c_double
+  end type rgdesc_align_fit_config_t
+
+  !> `rotation` is nine doubles. `rotation(3 * row + column + 1)` is the C entry
+  !> `rotation[3 * row + column]`, and a rank-2 view `rotation(column + 1, row + 1)` is the same entry.
+  !> `quaternion` is the right-handed unit quaternion of `R`, or of `-R` when reflected.
+  type, bind(c) :: rgdesc_align_fit_t
+    type(rgdesc_version_t) :: version = rgdesc_version_t(RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR)
+    integer(c_int64_t) :: flags = 0_c_int64_t
+    real(c_double) :: rotation(9) = 0.0_c_double
+    real(c_double) :: quaternion(4) = 0.0_c_double
+    real(c_double) :: scale = 0.0_c_double
+    real(c_double) :: reference_center(3) = 0.0_c_double
+    real(c_double) :: mobile_center(3) = 0.0_c_double
+    real(c_double) :: translation(3) = 0.0_c_double
+    real(c_double) :: rmsd = 0.0_c_double
+    real(c_double) :: axis(3) = 0.0_c_double
+    integer(c_int8_t) :: reflected = 0_c_int8_t
+    integer(c_int8_t) :: orientation = 0_c_int8_t
+    integer(c_int8_t) :: pad(6) = 0_c_int8_t
+  end type rgdesc_align_fit_t
+
+  type, bind(c) :: rgdesc_align_assign_config_t
+    type(rgdesc_version_t) :: version = rgdesc_version_t(RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR)
+    integer(c_int64_t) :: flags = 0_c_int64_t
+    integer(c_int32_t) :: method = 0_c_int32_t
+    integer(c_int32_t) :: cost = 0_c_int32_t
+    integer(c_int32_t) :: solver = 0_c_int32_t
+    integer(c_int32_t) :: has_limit = 0_c_int32_t
+    real(c_double) :: limit = 0.0_c_double
+  end type rgdesc_align_assign_config_t
+
+  type, bind(c) :: rgdesc_align_assign_out_t
+    type(rgdesc_version_t) :: version = rgdesc_version_t(RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR)
+    integer(c_int64_t) :: flags = 0_c_int64_t
+    type(c_ptr) :: reference_index = c_null_ptr
+    type(c_ptr) :: mobile_index = c_null_ptr
+    type(c_ptr) :: distances = c_null_ptr
+    integer(c_size_t) :: capacity = 0_c_size_t
+    integer(c_size_t) :: count = 0_c_size_t
+    real(c_double) :: total = 0.0_c_double
+  end type rgdesc_align_assign_out_t
+
+  type, bind(c) :: rgdesc_align_match_config_t
+    type(rgdesc_version_t) :: version = rgdesc_version_t(RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR)
+    integer(c_int64_t) :: flags = 0_c_int64_t
+    real(c_double) :: kmax = 1.8_c_double
+    real(c_double) :: accept = 0.0_c_double
+    integer(c_int64_t) :: budget = 0_c_int64_t
+    integer(c_int32_t) :: search = 0_c_int32_t
+    integer(c_int32_t) :: anchors = 0_c_int32_t
+    integer(c_int32_t) :: assignment = 1_c_int32_t
+    integer(c_int32_t) :: score = 0_c_int32_t
+    integer(c_int32_t) :: refine = 0_c_int32_t
+    integer(c_int32_t) :: rounds = 8_c_int32_t
+    integer(c_int32_t) :: guard = 0_c_int32_t
+    integer(c_int32_t) :: has_accept = 0_c_int32_t
+    integer(c_int32_t) :: has_budget = 0_c_int32_t
+    integer(c_int32_t) :: extra_frames = 0_c_int32_t
+    type(c_ptr) :: anchor_reference = c_null_ptr
+    integer(c_size_t) :: n_anchor_reference = 0_c_size_t
+    type(c_ptr) :: anchor_mobile = c_null_ptr
+    integer(c_size_t) :: n_anchor_mobile = 0_c_size_t
+    type(rgdesc_align_fit_config_t) :: fit = rgdesc_align_fit_config_t()
+  end type rgdesc_align_match_config_t
+
+  type, bind(c) :: rgdesc_align_match_out_t
+    type(rgdesc_version_t) :: version = rgdesc_version_t(RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR)
+    integer(c_int64_t) :: flags = 0_c_int64_t
+    type(rgdesc_align_fit_t) :: fit = rgdesc_align_fit_t()
+    type(c_ptr) :: reference_index = c_null_ptr
+    type(c_ptr) :: mobile_index = c_null_ptr
+    type(c_ptr) :: distances = c_null_ptr
+    integer(c_size_t) :: capacity = 0_c_size_t
+    integer(c_size_t) :: count = 0_c_size_t
+    real(c_double) :: hausdorff = 0.0_c_double
+    integer(c_size_t) :: evaluated = 0_c_size_t
+    integer(c_int32_t) :: source = 0_c_int32_t
+    integer(c_int32_t) :: pad = 0_c_int32_t
+  end type rgdesc_align_match_out_t
+
 
   interface
     function rgdesc_abi_version() bind(c, name="rgdesc_abi_version")
@@ -690,5 +801,90 @@ module rgdesc_ffi
       integer(c_int32_t), intent(out) :: out_atoms(*)
       integer(c_int) :: rgdesc_structure_rings
     end function rgdesc_structure_rings
+
+    !> Improper parity with translation-only motion returns the invalid-configuration status.
+    !> The message names `Motion::Rigid`. With a cell, translate names `Periodic::Rotate`.
+    function rgdesc_align_fit(reference, mobile, config, out) bind(c, name="rgdesc_align_fit")
+      import :: c_int, c_ptr, rgdesc_align_cloud_t, rgdesc_align_fit_t
+      type(rgdesc_align_cloud_t), intent(in) :: reference
+      type(rgdesc_align_cloud_t), intent(in) :: mobile
+      type(c_ptr), value :: config
+      type(rgdesc_align_fit_t), intent(out) :: out
+      integer(c_int) :: rgdesc_align_fit
+    end function rgdesc_align_fit
+
+    function rgdesc_align_apply(fit, mobile, n_atoms, out) bind(c, name="rgdesc_align_apply")
+      import :: c_double, c_int, c_size_t, rgdesc_align_fit_t
+      type(rgdesc_align_fit_t), intent(in) :: fit
+      real(c_double), intent(in) :: mobile(*)
+      integer(c_size_t), value :: n_atoms
+      real(c_double), intent(out) :: out(*)
+      integer(c_int) :: rgdesc_align_apply
+    end function rgdesc_align_apply
+
+    function rgdesc_align_rmsd(reference, mobile, config, mode, out) bind(c, name="rgdesc_align_rmsd")
+      import :: c_double, c_int, c_int32_t, c_ptr, rgdesc_align_cloud_t
+      type(rgdesc_align_cloud_t), intent(in) :: reference
+      type(rgdesc_align_cloud_t), intent(in) :: mobile
+      type(c_ptr), value :: config
+      integer(c_int32_t), value :: mode
+      real(c_double), intent(out) :: out
+      integer(c_int) :: rgdesc_align_rmsd
+    end function rgdesc_align_rmsd
+
+    function rgdesc_align_fit_batch(reference, frames, n_frames, config, out) &
+        bind(c, name="rgdesc_align_fit_batch")
+      import :: c_double, c_int, c_ptr, c_size_t, rgdesc_align_cloud_t
+      type(rgdesc_align_cloud_t), intent(in) :: reference
+      real(c_double), intent(in) :: frames(*)
+      integer(c_size_t), value :: n_frames
+      type(c_ptr), value :: config
+      type(c_ptr), value :: out
+      integer(c_int) :: rgdesc_align_fit_batch
+    end function rgdesc_align_fit_batch
+
+    !> Row-major buffer. Entry `i * n_frames + j` is `out(i * n_frames + j + 1)`.
+    !> The matrix is symmetric, so a column-major rank-2 view has the same entries.
+    function rgdesc_align_rmsd_matrix(frames, n_frames, n_atoms, config, mode, out) &
+        bind(c, name="rgdesc_align_rmsd_matrix")
+      import :: c_double, c_int, c_int32_t, c_ptr, c_size_t
+      real(c_double), intent(in) :: frames(*)
+      integer(c_size_t), value :: n_frames
+      integer(c_size_t), value :: n_atoms
+      type(c_ptr), value :: config
+      integer(c_int32_t), value :: mode
+      real(c_double), intent(out) :: out(*)
+      integer(c_int) :: rgdesc_align_rmsd_matrix
+    end function rgdesc_align_rmsd_matrix
+
+    function rgdesc_align_assign(reference, mobile, config, out) bind(c, name="rgdesc_align_assign")
+      import :: c_int, c_ptr, rgdesc_align_cloud_t
+      type(rgdesc_align_cloud_t), intent(in) :: reference
+      type(rgdesc_align_cloud_t), intent(in) :: mobile
+      type(c_ptr), value :: config
+      type(c_ptr), value :: out
+      integer(c_int) :: rgdesc_align_assign
+    end function rgdesc_align_assign
+
+    function rgdesc_align_identical(reference, mobile, tolerance, rule, out) &
+        bind(c, name="rgdesc_align_identical")
+      import :: c_double, c_int, c_int8_t, c_int32_t, rgdesc_align_cloud_t
+      type(rgdesc_align_cloud_t), intent(in) :: reference
+      type(rgdesc_align_cloud_t), intent(in) :: mobile
+      real(c_double), value :: tolerance
+      integer(c_int32_t), value :: rule
+      integer(c_int8_t), intent(out) :: out
+      integer(c_int) :: rgdesc_align_identical
+    end function rgdesc_align_identical
+
+    function rgdesc_align_match(reference, mobile, config, out) bind(c, name="rgdesc_align_match")
+      import :: c_int, c_ptr, rgdesc_align_cloud_t
+      type(rgdesc_align_cloud_t), intent(in) :: reference
+      type(rgdesc_align_cloud_t), intent(in) :: mobile
+      type(c_ptr), value :: config
+      type(c_ptr), value :: out
+      integer(c_int) :: rgdesc_align_match
+    end function rgdesc_align_match
+
   end interface
 end module rgdesc_ffi

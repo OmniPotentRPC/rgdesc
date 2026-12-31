@@ -10,6 +10,7 @@
 #include "rgdesc.h"
 
 #define ADDRESS(type, number) ((const type *)(uintptr_t)(number))
+#define MUTABLE(type, number) ((type *)(uintptr_t)(number))
 
 /* `extent` receives the size of the struct in bytes and the number of its values. */
 #define NUMBERED(type, count, ...)                  \
@@ -47,6 +48,41 @@ NUMBERED(rgdesc_sparse_t, 12, {1, 2}, 3, 4, 5, 6, ADDRESS(double, 7), ADDRESS(si
 NUMBERED(rgdesc_cna_t, 11, {1, 2}, 3, 4, 5, ADDRESS(uint32_t, 6), ADDRESS(double, 7),
          ADDRESS(size_t, 8), ADDRESS(size_t, 9), ADDRESS(int32_t, 10), ADDRESS(uint8_t, 11))
 
+NUMBERED(rgdesc_align_cloud_t, 16, {1, 2}, 3, 4, ADDRESS(double, 5), ADDRESS(uint32_t, 6),
+         ADDRESS(double, 7), ADDRESS(double, 8), {9, 10, 11}, {12, 13, 14, 15, 16})
+
+NUMBERED(rgdesc_align_fit_config_t, 22, {1, 2}, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+         {17, 18, 19}, {20, 21, 22})
+
+NUMBERED(rgdesc_align_fit_t, 38, {1, 2}, 3, {4, 5, 6, 7, 8, 9, 10, 11, 12}, {13, 14, 15, 16}, 17,
+         {18, 19, 20}, {21, 22, 23}, {24, 25, 26}, 27, {28, 29, 30}, 31, 32, {33, 34, 35, 36, 37, 38})
+
+NUMBERED(rgdesc_align_assign_config_t, 8, {1, 2}, 3, 4, 5, 6, 7, 8)
+
+NUMBERED(rgdesc_align_assign_out_t, 9, {1, 2}, 3, MUTABLE(size_t, 4), MUTABLE(size_t, 5),
+         MUTABLE(double, 6), 7, 8, 9)
+
+NUMBERED(rgdesc_align_match_config_t, 42, {1, 2}, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+         ADDRESS(size_t, 17), 18, ADDRESS(size_t, 19), 20,
+         {{21, 22}, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, {37, 38, 39},
+          {40, 41, 42}})
+
+NUMBERED(rgdesc_align_match_out_t, 50, {1, 2}, 3,
+         {{4, 5},
+          6,
+          {7, 8, 9, 10, 11, 12, 13, 14, 15},
+          {16, 17, 18, 19},
+          20,
+          {21, 22, 23},
+          {24, 25, 26},
+          {27, 28, 29},
+          30,
+          {31, 32, 33},
+          34,
+          35,
+          {36, 37, 38, 39, 40, 41}},
+         MUTABLE(size_t, 42), MUTABLE(size_t, 43), MUTABLE(double, 44), 45, 46, 47, 48, 49, 50)
+
 #define DEFAULTS(type, value) \
   void default_##type(type *x) { *x = (value); }
 
@@ -58,3 +94,5 @@ DEFAULTS(rgdesc_pair_config_t, rgdesc_pair_config_default())
 DEFAULTS(rgdesc_pair_angular_chiral_config_t, rgdesc_pair_angular_chiral_config_default())
 DEFAULTS(rgdesc_steinhardt_config_t, rgdesc_steinhardt_config_default())
 DEFAULTS(rgdesc_pullback_config_t, rgdesc_pullback_config_default())
+DEFAULTS(rgdesc_align_fit_config_t, rgdesc_align_fit_config_default())
+DEFAULTS(rgdesc_align_match_config_t, rgdesc_align_match_config_default())

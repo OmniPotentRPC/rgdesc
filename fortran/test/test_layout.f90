@@ -67,6 +67,53 @@ program test_layout
       type(rgdesc_cna_t), intent(out) :: x
       integer(c_size_t), intent(out) :: extent(2)
     end subroutine numbered_cna
+
+    subroutine numbered_align_cloud(x, extent) bind(c, name="numbered_rgdesc_align_cloud_t")
+      import :: c_size_t, rgdesc_align_cloud_t
+      type(rgdesc_align_cloud_t), intent(out) :: x
+      integer(c_size_t), intent(out) :: extent(2)
+    end subroutine numbered_align_cloud
+
+    subroutine numbered_align_fit_config(x, extent) &
+        bind(c, name="numbered_rgdesc_align_fit_config_t")
+      import :: c_size_t, rgdesc_align_fit_config_t
+      type(rgdesc_align_fit_config_t), intent(out) :: x
+      integer(c_size_t), intent(out) :: extent(2)
+    end subroutine numbered_align_fit_config
+
+    subroutine numbered_align_fit(x, extent) bind(c, name="numbered_rgdesc_align_fit_t")
+      import :: c_size_t, rgdesc_align_fit_t
+      type(rgdesc_align_fit_t), intent(out) :: x
+      integer(c_size_t), intent(out) :: extent(2)
+    end subroutine numbered_align_fit
+
+    subroutine numbered_align_assign_config(x, extent) &
+        bind(c, name="numbered_rgdesc_align_assign_config_t")
+      import :: c_size_t, rgdesc_align_assign_config_t
+      type(rgdesc_align_assign_config_t), intent(out) :: x
+      integer(c_size_t), intent(out) :: extent(2)
+    end subroutine numbered_align_assign_config
+
+    subroutine numbered_align_assign_out(x, extent) &
+        bind(c, name="numbered_rgdesc_align_assign_out_t")
+      import :: c_size_t, rgdesc_align_assign_out_t
+      type(rgdesc_align_assign_out_t), intent(out) :: x
+      integer(c_size_t), intent(out) :: extent(2)
+    end subroutine numbered_align_assign_out
+
+    subroutine numbered_align_match_config(x, extent) &
+        bind(c, name="numbered_rgdesc_align_match_config_t")
+      import :: c_size_t, rgdesc_align_match_config_t
+      type(rgdesc_align_match_config_t), intent(out) :: x
+      integer(c_size_t), intent(out) :: extent(2)
+    end subroutine numbered_align_match_config
+
+    subroutine numbered_align_match_out(x, extent) &
+        bind(c, name="numbered_rgdesc_align_match_out_t")
+      import :: c_size_t, rgdesc_align_match_out_t
+      type(rgdesc_align_match_out_t), intent(out) :: x
+      integer(c_size_t), intent(out) :: extent(2)
+    end subroutine numbered_align_match_out
   end interface numbered
 
   interface defaults
@@ -110,13 +157,25 @@ program test_layout
       import :: rgdesc_pullback_config_t
       type(rgdesc_pullback_config_t), intent(out) :: x
     end subroutine default_pullback
+
+    subroutine default_align_fit_config(x) bind(c, name="default_rgdesc_align_fit_config_t")
+      import :: rgdesc_align_fit_config_t
+      type(rgdesc_align_fit_config_t), intent(out) :: x
+    end subroutine default_align_fit_config
+
+    subroutine default_align_match_config(x) bind(c, name="default_rgdesc_align_match_config_t")
+      import :: rgdesc_align_match_config_t
+      type(rgdesc_align_match_config_t), intent(out) :: x
+    end subroutine default_align_match_config
   end interface defaults
 
   !> All numbers of a struct in the order of the header, a pointer as its address.
   interface values
     procedure :: version_values, system_values, soap_values, ace_values, pair_values
     procedure :: pair_angular_chiral_values, steinhardt_values, pullback_values, sparse_values
-    procedure :: cna_values
+    procedure :: cna_values, align_cloud_values, align_fit_config_values, align_fit_values
+    procedure :: align_assign_config_values, align_assign_out_values
+    procedure :: align_match_config_values, align_match_out_values
   end interface values
 
   integer(c_size_t) :: extent(2)
@@ -130,6 +189,13 @@ program test_layout
   type(rgdesc_pullback_config_t) :: pullback, initial_pullback
   type(rgdesc_sparse_t) :: sparse
   type(rgdesc_cna_t) :: cna
+  type(rgdesc_align_cloud_t) :: align_cloud
+  type(rgdesc_align_fit_config_t) :: align_fit_config, initial_align_fit_config
+  type(rgdesc_align_fit_t) :: align_fit
+  type(rgdesc_align_assign_config_t) :: align_assign_config
+  type(rgdesc_align_assign_out_t) :: align_assign_out
+  type(rgdesc_align_match_config_t) :: align_match_config, initial_align_match_config
+  type(rgdesc_align_match_out_t) :: align_match_out
 
   call numbered(version, extent)
   call check_numbers("rgdesc_version_t", extent, c_sizeof(version), values(version))
@@ -180,6 +246,32 @@ program test_layout
   call check_numbers("rgdesc_sparse_t", extent, c_sizeof(sparse), values(sparse))
   call numbered(cna, extent)
   call check_numbers("rgdesc_cna_t", extent, c_sizeof(cna), values(cna))
+
+  call numbered(align_cloud, extent)
+  call check_numbers("rgdesc_align_cloud_t", extent, c_sizeof(align_cloud), values(align_cloud))
+  call numbered(align_fit_config, extent)
+  call check_numbers("rgdesc_align_fit_config_t", extent, c_sizeof(align_fit_config), &
+      values(align_fit_config))
+  call defaults(align_fit_config)
+  call check_defaults("rgdesc_align_fit_config_t", values(initial_align_fit_config), &
+      values(align_fit_config))
+  call numbered(align_fit, extent)
+  call check_numbers("rgdesc_align_fit_t", extent, c_sizeof(align_fit), values(align_fit))
+  call numbered(align_assign_config, extent)
+  call check_numbers("rgdesc_align_assign_config_t", extent, c_sizeof(align_assign_config), &
+      values(align_assign_config))
+  call numbered(align_assign_out, extent)
+  call check_numbers("rgdesc_align_assign_out_t", extent, c_sizeof(align_assign_out), &
+      values(align_assign_out))
+  call numbered(align_match_config, extent)
+  call check_numbers("rgdesc_align_match_config_t", extent, c_sizeof(align_match_config), &
+      values(align_match_config))
+  call defaults(align_match_config)
+  call check_defaults("rgdesc_align_match_config_t", values(initial_align_match_config), &
+      values(align_match_config))
+  call numbered(align_match_out, extent)
+  call check_numbers("rgdesc_align_match_out_t", extent, c_sizeof(align_match_out), &
+      values(align_match_out))
 
   print *, "rgdesc Fortran layout PASSED"
 
@@ -319,4 +411,68 @@ contains
         address(x%classes), address(x%cutoffs), address(x%offsets), address(x%neighbors), &
         address(x%shifts), address(x%signatures)]
   end function cna_values
+
+  pure function align_cloud_values(x) result(v)
+    type(rgdesc_align_cloud_t), intent(in) :: x
+    real(c_double), allocatable :: v(:)
+
+    v = [real(c_double) :: x%version%major, x%version%minor, x%flags, x%n_atoms, &
+        address(x%positions), address(x%species), address(x%masses), address(x%cell), &
+        x%periodic, x%pad]
+  end function align_cloud_values
+
+  pure function align_fit_config_values(x) result(v)
+    type(rgdesc_align_fit_config_t), intent(in) :: x
+    real(c_double), allocatable :: v(:)
+
+    v = [real(c_double) :: x%version%major, x%version%minor, x%flags, x%center, x%motion, &
+        x%tie, x%parity, x%scale, x%periodic, x%summation, x%residual, x%solver, &
+        x%degenerate, x%tie_tolerance, x%rank_point, x%rank_axis, x%fixed_reference, &
+        x%fixed_mobile]
+  end function align_fit_config_values
+
+  pure function align_fit_values(x) result(v)
+    type(rgdesc_align_fit_t), intent(in) :: x
+    real(c_double), allocatable :: v(:)
+
+    v = [real(c_double) :: x%version%major, x%version%minor, x%flags, x%rotation, x%quaternion, &
+        x%scale, x%reference_center, x%mobile_center, x%translation, x%rmsd, x%axis, &
+        x%reflected, x%orientation, x%pad]
+  end function align_fit_values
+
+  pure function align_assign_config_values(x) result(v)
+    type(rgdesc_align_assign_config_t), intent(in) :: x
+    real(c_double), allocatable :: v(:)
+
+    v = [real(c_double) :: x%version%major, x%version%minor, x%flags, x%method, x%cost, &
+        x%solver, x%has_limit, x%limit]
+  end function align_assign_config_values
+
+  pure function align_assign_out_values(x) result(v)
+    type(rgdesc_align_assign_out_t), intent(in) :: x
+    real(c_double), allocatable :: v(:)
+
+    v = [real(c_double) :: x%version%major, x%version%minor, x%flags, address(x%reference_index), &
+        address(x%mobile_index), address(x%distances), x%capacity, x%count, x%total]
+  end function align_assign_out_values
+
+  pure function align_match_config_values(x) result(v)
+    type(rgdesc_align_match_config_t), intent(in) :: x
+    real(c_double), allocatable :: v(:)
+
+    v = [real(c_double) :: x%version%major, x%version%minor, x%flags, x%kmax, x%accept, &
+        x%budget, x%search, x%anchors, x%assignment, x%score, x%refine, x%rounds, x%guard, &
+        x%has_accept, x%has_budget, x%extra_frames, address(x%anchor_reference), &
+        x%n_anchor_reference, address(x%anchor_mobile), x%n_anchor_mobile, &
+        align_fit_config_values(x%fit)]
+  end function align_match_config_values
+
+  pure function align_match_out_values(x) result(v)
+    type(rgdesc_align_match_out_t), intent(in) :: x
+    real(c_double), allocatable :: v(:)
+
+    v = [real(c_double) :: x%version%major, x%version%minor, x%flags, align_fit_values(x%fit), &
+        address(x%reference_index), address(x%mobile_index), address(x%distances), x%capacity, &
+        x%count, x%hausdorff, x%evaluated, x%source, x%pad]
+  end function align_match_out_values
 end program test_layout

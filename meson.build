@@ -94,6 +94,7 @@ _inc_raw = run_command(
 _inc_files = _inc_raw != '' ? _inc_raw.split('\n') : []
 
 _dep_files = files(
+    'crates/rgdesc-align/Cargo.toml',
     'crates/rgdesc-core/Cargo.toml',
     'crates/rgdesc-conf/Cargo.toml',
     'crates/rgdesc-capi/Cargo.toml',
