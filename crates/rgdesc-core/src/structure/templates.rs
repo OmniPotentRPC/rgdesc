@@ -4,6 +4,7 @@ use super::StructureClass;
 use super::fit::{Quaternion, best_rotation, rotate};
 use super::hull::{Code, Sphere, Walk};
 use crate::vec3::{cross, dot, norm, sub};
+use rgsafemath_core::{hypot_certified, sincospi_certified};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -111,7 +112,7 @@ fn points(class: StructureClass) -> Vec<[f64; 3]> {
             // Six neighbours in the layer of the atom, and three each in the same places of
             // the layers above and below.
             let turned = |[x, y, z]: [f64; 3], sixths: usize| {
-                let (sine, cosine) = (sixths as f64 * std::f64::consts::FRAC_PI_3).sin_cos();
+                let (sine, cosine) = sincospi_certified(sixths as f64 / 3.0);
                 [cosine * x - sine * y, sine * x + cosine * y, z]
             };
             let height = (2.0_f64 / 3.0).sqrt();
@@ -124,7 +125,7 @@ fn points(class: StructureClass) -> Vec<[f64; 3]> {
         }
         StructureClass::Icosahedral => {
             let golden = 0.5 * (1.0 + 5.0_f64.sqrt());
-            let radius = golden.hypot(1.0);
+            let radius = hypot_certified(golden, 1.0);
             let corner = [0.0, 1.0 / radius, golden / radius];
             turns(corner).flat_map(signs).collect()
         }
@@ -207,6 +208,7 @@ fn triangulations(points: &[[f64; 3]]) -> impl Iterator<Item = Sphere> {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
     use crate::structure::fit::compose;

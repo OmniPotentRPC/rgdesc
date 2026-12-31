@@ -11,7 +11,7 @@ use crate::system::SystemView;
 use crate::traits::Descriptor;
 use crate::vec3::dot;
 use ndarray::ArrayViewMut2;
-use rgsafemath_core::{blue_norm2, unit_roundoff};
+use rgsafemath_core::{blue_norm2, exp_certified, unit_roundoff};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -64,7 +64,7 @@ impl Dual {
     }
     #[inline]
     fn exp(self) -> Self {
-        let e = self.v.exp();
+        let e = exp_certified(self.v);
         Self {
             v: e,
             d: e * self.d,
@@ -725,7 +725,8 @@ impl Descriptor for MorsePairDescriptor {
             for j in (i + 1)..n {
                 let dv = mic_displacement(&sys.cell, sys.positions[i], sys.positions[j])?;
                 let r = blue_norm2(&dv).max(r_min);
-                let ex = (-self.config.alpha * (r - self.config.r_eq) / self.config.r_eq).exp();
+                let ex =
+                    exp_certified(-self.config.alpha * (r - self.config.r_eq) / self.config.r_eq);
                 out[idx] = ex + self.config.beta * self.config.r_eq / r;
                 idx += 1;
             }
@@ -764,7 +765,8 @@ impl Descriptor for MorsePairDescriptor {
                 // dv = r_j - r_i
                 let dv = mic_displacement(&sys.cell, sys.positions[i], sys.positions[j])?;
                 let r = blue_norm2(&dv).max(r_min);
-                let ex = (-self.config.alpha * (r - self.config.r_eq) / self.config.r_eq).exp();
+                let ex =
+                    exp_certified(-self.config.alpha * (r - self.config.r_eq) / self.config.r_eq);
                 val_out[idx] = ex + self.config.beta * self.config.r_eq / r;
                 let dq_dr = -(self.config.alpha / self.config.r_eq) * ex
                     - self.config.beta * self.config.r_eq / (r * r);
@@ -833,7 +835,8 @@ impl Descriptor for MorsePairDescriptor {
                 }
                 let dv = mic_displacement(&sys.cell, sys.positions[i], sys.positions[j])?;
                 let r = blue_norm2(&dv).max(r_min);
-                let ex = (-self.config.alpha * (r - self.config.r_eq) / self.config.r_eq).exp();
+                let ex =
+                    exp_certified(-self.config.alpha * (r - self.config.r_eq) / self.config.r_eq);
                 let r2 = r * r;
                 let dq_dr = -a_over_re * ex - self.config.beta * self.config.r_eq / r2;
                 let d2q_dr2 =
@@ -898,7 +901,9 @@ impl Descriptor for MorsePairDescriptor {
                 if wi != 0.0 && (atom_to_mov[i].is_some() || atom_to_mov[j].is_some()) {
                     let dv = mic_displacement(&sys.cell, sys.positions[i], sys.positions[j])?;
                     let r = blue_norm2(&dv).max(r_min);
-                    let ex = (-self.config.alpha * (r - self.config.r_eq) / self.config.r_eq).exp();
+                    let ex = exp_certified(
+                        -self.config.alpha * (r - self.config.r_eq) / self.config.r_eq,
+                    );
                     let r2 = r * r;
                     let dq_dr = -a_over_re * ex - self.config.beta * self.config.r_eq / r2;
                     let d2q_dr2 =
@@ -1038,7 +1043,7 @@ impl Descriptor for PairAngularChiralDescriptor {
             for b in 0..nr {
                 let center = (b as f64 + 0.5) * dr;
                 let diff = p.dist - center;
-                out[b] += inv_n * fc * (-inv_2sig2 * diff * diff).exp();
+                out[b] += inv_n * fc * exp_certified(-inv_2sig2 * diff * diff);
             }
         }
 
@@ -1068,7 +1073,7 @@ impl Descriptor for PairAngularChiralDescriptor {
                         for k in 0..na {
                             let c = -1.0 + (k as f64 + 0.5) * da;
                             let diff = cos_th - c;
-                            out[nr + k] += w * (-inv_2siga2 * diff * diff).exp();
+                            out[nr + k] += w * exp_certified(-inv_2siga2 * diff * diff);
                         }
                     }
                 }
@@ -1138,7 +1143,7 @@ impl Descriptor for PairAngularChiralDescriptor {
             for b in 0..nr {
                 let center = (b as f64 + 0.5) * dr;
                 let diff = p.dist - center;
-                let ex = (-inv_2sig2 * diff * diff).exp();
+                let ex = exp_certified(-inv_2sig2 * diff * diff);
                 let d_dr = inv_n * (dfc - fc * 2.0 * inv_2sig2 * diff) * ex;
                 let coeff = d_dr * inv_r;
                 for ax in 0..3 {
@@ -1196,7 +1201,7 @@ impl Descriptor for PairAngularChiralDescriptor {
                         for k in 0..na {
                             let c = -1.0 + (k as f64 + 0.5) * da;
                             let diff = cos_th - c;
-                            let ex = (-inv_2siga2 * diff * diff).exp();
+                            let ex = exp_certified(-inv_2siga2 * diff * diff);
                             let dex_dcos = -2.0 * inv_2siga2 * diff * ex;
                             for ax in 0..3 {
                                 let ga = inv_n
@@ -1317,7 +1322,7 @@ impl Descriptor for PairAngularChiralDescriptor {
             for b in 0..nr {
                 let center = (b as f64 + 0.5) * dr;
                 let diff = p.dist - center;
-                let ex = (-inv_2sig2 * diff * diff).exp();
+                let ex = exp_certified(-inv_2sig2 * diff * diff);
                 let a = -2.0 * inv_2sig2 * diff;
                 let dg = a * ex;
                 let d2g = (a * a - 2.0 * inv_2sig2) * ex;
@@ -1480,7 +1485,7 @@ impl Descriptor for PairAngularChiralDescriptor {
                 }
                 let center = (b as f64 + 0.5) * dr;
                 let diff = p.dist - center;
-                let ex = (-inv_2sig2 * diff * diff).exp();
+                let ex = exp_certified(-inv_2sig2 * diff * diff);
                 let a = -2.0 * inv_2sig2 * diff;
                 let dg = a * ex;
                 let d2g = (a * a - 2.0 * inv_2sig2) * ex;
@@ -1609,6 +1614,7 @@ impl Descriptor for PairAngularChiralDescriptor {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
     use crate::system::CellSpec;

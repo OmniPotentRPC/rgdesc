@@ -15,8 +15,8 @@
 use crate::error::DescError;
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
 use rgsafemath_core::{
-    OzakiMode, Sum2, blue_norm2, dot2, ldexp_f64, mgs2_reorthogonalize, ozaki2_gemm,
-    ruiz_equilibrate, unit_roundoff,
+    OzakiMode, Sum2, blue_norm2, cbrt_certified, dot2, ldexp_f64, mgs2_reorthogonalize,
+    ozaki2_gemm, ruiz_equilibrate, unit_roundoff,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1414,7 +1414,10 @@ pub fn select_active_atoms(
     }
 
     // 3. Wilson-Hilferty cube-root transform + robust upper split-MAD scale
-    let transformed: Vec<f64> = deviations.iter().map(|&v| v.max(0.0).cbrt()).collect();
+    let transformed: Vec<f64> = deviations
+        .iter()
+        .map(|&v| cbrt_certified(v.max(0.0)))
+        .collect();
     let mut sorted_t = transformed.clone();
     sorted_t.sort_by(|a, b| a.total_cmp(b));
     let med_t = if n % 2 == 1 {
@@ -1512,6 +1515,7 @@ pub fn leader_cluster(
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
 
