@@ -1,7 +1,7 @@
 #+TITLE: Citation and license
 #+OPTIONS: toc:nil num:nil
 
-=rgdesc= is released under the MIT license. Machine-readable citation and
+=rgdesc= is released under the Massachusetts Institute of Technology (MIT) license. Machine-readable citation and
 software metadata live in =CITATION.cff= and =citations.toml= at the root of
 the repository.
 
@@ -23,15 +23,15 @@ the repository.
 | Public Antics dashboard | =https://antics.turtletech.us/share/45d23c2f-d01c-45cd-afd2-e397b0c63351= |
 | Research software catalog | =https://research.rgoswami.me/software/#rgdesc= |
 
-* Method references
+* Literature references
 
-Method-aware citations are declared in =citations.toml= at the repository root:
+Method-aware citations with Digital Object Identifier (DOI) entries are declared in =citations.toml= at the repository root:
 
-- SOAP power spectrum: Bartok, Kondor, & Csanyi, *Phys. Rev. B* 87, 184115 (2013), DOI =10.1103/PhysRevB.87.184115=.
+- Smooth Overlap of Atomic Positions (SOAP) power spectrum: Bartok, Kondor, & Csanyi, *Phys. Rev. B* 87, 184115 (2013), DOI =10.1103/PhysRevB.87.184115=.
 - Atomic Cluster Expansion (\(\nu=3\) bispectrum): Drautz, *Phys. Rev. B* 99, 014104 (2019), DOI =10.1103/PhysRevB.99.014104=.
 - Smooth Steinhardt bond-orientational order: Steinhardt, Nelson, & Ronchetti, *Phys. Rev. B* 28, 784 (1983), DOI =10.1103/PhysRevB.28.784=; Lechner & Dellago, *J. Chem. Phys.* 129, 114707 (2008), DOI =10.1063/1.2977970=.
-- Oracle Approximating Shrinkage pullback metric: Chen, Wiesel, Eldar, & Hero, *IEEE Trans. Signal Process.* 58(10), 5016 (2010), DOI =10.1109/TSP.2010.2053029=.
-- Permutation-invariant RMSD over a proper rotation, and RMSD from reference frames: Goswami, *MethodsX* 16, 103851 (2026), DOI =10.1016/j.mex.2026.103851=.
+- Oracle Approximating Shrinkage pullback metric: Chen, Wiesel, Eldar, & Hero, *Institute of Electrical and Electronics Engineers (IEEE) Trans. Signal Process.* 58(10), 5016 (2010), DOI =10.1109/TSP.2010.2053029=.
+- Permutation-invariant Root-Mean-Square Deviation (RMSD) over a proper rotation, and RMSD from reference frames: Goswami, *MethodsX* 16, 103851 (2026), DOI =10.1016/j.mex.2026.103851=.
 - Endpoint alignment by iterative rotations and assignments, with =kmax= 1.8: Goswami, *MethodsX* 16, 103899 (2026), DOI =10.1016/j.mex.2026.103899=.
 - Structure matching and the constrained shortest distance assignment: Gunde, Salles, Hemeryck, & Martin-Samos, *J. Chem. Inf. Model.* 61, 5446 (2021), DOI =10.1021/acs.jcim.1c00567=.
 - Best rotation of two paired vector sets: Kabsch, *Acta Cryst.* A 32, 922 (1976), DOI =10.1107/S0567739476001873=.

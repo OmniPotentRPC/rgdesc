@@ -1,7 +1,7 @@
-#+TITLE: rgdesc
+#+TITLE: Differentiable descriptors (rgdesc)
 #+OPTIONS: toc:nil num:nil title:nil
 
-* rgdesc
+* Overview
 
 #+attr_rst: :title Differentiable descriptors and Riemannian pullback geometry
 #+begin_hero
@@ -68,11 +68,11 @@ builds with zero CMake and zero libtorch dependencies directly on
 [[https://lode-org.github.io/minimage][minimage]], [[https://docs.rs/linkcell][linkcell]], and [[https://rgsafemath.rgoswami.me][rgsafemath]] 0.26.0 (certified
 ~dot2~ / ~Sum2~ / ~blue_norm2~ / ~mgs2_reorthogonalize~ / ~ruiz_equilibrate~ /
 ~ozaki2_gemm~ / ~angle_rad~ / ~unit_roundoff~, with zero hardcoded magic
-tolerances) for free clusters, orthorhombic boxes, general triclinic cells, and
+tolerances) for open clusters, orthorhombic boxes, general triclinic cells, and
 mixed periodic/open slab or wire geometries.
 
 Every descriptor configuration carries a canonical versioned ~DescriptorSchema~ and
-deterministic SHA-256 ~DescriptorDigest~, ensuring catalog provenance across
+deterministic SHA-256 ~DescriptorDigest~. This digest fixes catalog provenance across
 surrogate training (~gpridge~), local Riemannian optimization (~rgmin~),
 saddle-point searches (~rgsaddle~), landscape mapping (~landfold~), active-atom
 screening (~amsel~), and descriptor-space annealing (~anneal~).
@@ -88,11 +88,11 @@ $ pip install rgdesc                         # PyO3 abi3-py310 wheels (NumPy + D
 
 ** First minute
 
-Evaluate a species-resolved SOAP power spectrum, pre-factor its exact
+Evaluate a species-resolved Smooth Overlap of Atomic Positions (SOAP) power spectrum, pre-factor its exact
 isometric-graph Riemannian metric \(G_\lambda = J_Z^T W J_Z + \lambda I_k\) with
-parameter-free OAS shrinkage (~damping == 0.0~), take a second-order geodesic
-retraction step, and query normal and Gauss-equation sectional curvature on an
-HCN molecule:
+parameter-free Oracle Approximating Shrinkage (OAS) (~damping == 0.0~), take a second-order geodesic
+retraction step, and query normal and Gauss-equation sectional curvature on a
+hydrogen cyanide (=HCN=) molecule:
 
 #+begin_src rust
 use ndarray::Array1;
@@ -158,7 +158,7 @@ let sc = metric.sectional_curvature(&soap, &sys, &u, &v)?;
   ~riemannian_newton_cg~, ~geodesic_retraction~,
   ~curvature_adaptive_geodesic_retraction~, ~parallel_transport~,
   ~normal_curvature~) for intrinsic Riemannian local optimization.
-- *~rgsaddle~*: drives descriptor-space NEB, geodesic interpolation, minimum-mode
+- *~rgsaddle~*: drives descriptor-space Nudged Elastic Band (NEB), geodesic interpolation, minimum-mode
   searches, and IRC paths using ~SoapDescriptor~, ~AceDescriptor~,
   ~MorsePairDescriptor~, OAS ~regularized_pullback~, and ~PullbackMetric~.
 - *~gpridge~*: consumes ~SoapDescriptor::eval_sparse_environments~,
@@ -168,21 +168,21 @@ let sc = metric.sectional_curvature(&soap, &sys, &u, &v)?;
   ~sectional_curvature~, ~ricci_curvature~, and ~scalar_curvature~.
 - *~amsel~* & *~anneal~*: run scale-invariant auto-\(r_{\mathrm{nn}}\) SOAP active-atom
   selection (~select_active_atoms~), universal pair-angular-chiral blocks,
-  ~SpeciesLeftover~ residuals, and DECAF leader clustering.
+  ~SpeciesLeftover~ residuals, and Descriptor-Clustered Atomic Features (DECAF) leader clustering.
 
 ** Documentation map
 
 This documentation follows the [[https://diataxis.fr/][Diataxis]] framework:
 
-- *Tutorials* walk through complete end-to-end workflows in Rust, Python, and C/C++20/Fortran.
-- *How-to guides* solve concrete tasks: periodic slabs and triclinic cells, descriptor-space
-  NEB and exact Riemannian pullback geometry (~PullbackMetric~), ~rgconf~ configuration
+- *Tutorials* cover complete workflows in Rust, Python, and C/C++20/Fortran.
+- *How-to guides* solve specific tasks: periodic slabs and triclinic cells, descriptor-space
+  nudged elastic band and exact Riemannian pullback geometry (~PullbackMetric~), ~rgconf~ configuration
   messages, Strassen-Winograd and Enzyme acceleration, and wrapping custom external providers.
 - *Reference* documents every descriptor family (including second-order support),
   ~PullbackMetric~ and certified Gram APIs, the structure of crystals and clusters,
   structure alignment, the C ABI wire discipline, and the configuration structure.
 - *Explanation* covers the mathematical formulations (nonsingular homogeneous solid harmonics
-  and dual 1-jets, Miller scaled modified Bessel recurrence and ODE, analytic Lowdin GTO
+  and dual 1-jets, Miller scaled modified Bessel recurrence and ordinary differential equation (ODE), analytic Lowdin Gaussian-Type Orbital (GTO)
   orthogonalization, Exact Isometric Graph Immersion Theorem and Gauss sectional curvature,
   certified ~rgsafemath~ 0.26.0 numerics, homothetic auto-\(r_{\mathrm{nn}}\), and
   dyadic-prescaled Strassen-Winograd stability) and the role of ~rgdesc~ across

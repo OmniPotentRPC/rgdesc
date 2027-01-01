@@ -1,8 +1,8 @@
-#+TITLE: Getting started with C, C++20, and Fortran
+#+TITLE: Getting started with =C=, =C++20=, and =Fortran=
 #+OPTIONS: toc:nil num:nil
 
 ~rgdesc-capi~ exposes a stable C99/C11 ABI (~include/rgdesc.h~), a
-header-only C++20 RAII wrapper (~include/rgdesc.hpp~), and Fortran 2008+
+header-only C++20 Resource Acquisition Is Initialization (RAII) wrapper (~include/rgdesc.hpp~), and Fortran 2008+
 bindings (~fortran/src/rgdesc_ffi.f90~ and ~fortran/src/rgdesc.f90~). All three
 languages link against the same ~librgdesc~ shared or static library produced by
 ~cargo-c~.
@@ -24,8 +24,8 @@ and ~dlpack/dlpack.h~.
 
 * Part 1: C ABI (~include/rgdesc.h~)
 
-The C ABI follows versioned-struct discipline: initialize every wire struct with
-its ~*_default()~ helper (which stamps ~version = {RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR}~
+The C ABI follows versioned-struct discipline. Callers initialize every wire struct with
+its ~*_default()~ helper (which writes ~version = {RGDESC_ABI_MAJOR, RGDESC_ABI_MINOR}~
 and zeroes ~flags~), verify ~rgdesc_status_t~ after every call, read thread-local
 diagnostics from ~rgdesc_last_error()~, and destroy opaque plans with
 ~rgdesc_plan_destroy~.
@@ -173,8 +173,8 @@ The Fortran binding consists of two modules under ~fortran/src/~:
   ~(3 * n_moving, D)~, which is the order in memory of the C library. All indices
   start at 1.
 
-~rgdesc_system~ holds the atoms with their species, their cell and the choice of
-the moving ones. Every method takes such a system, or bare positions for atoms in
+Following those 1-based indices and memory shapes, ~rgdesc_system~ in the ~rgdesc~ module stores the atoms with their species, their cell, and the choice of
+moving atoms. Every method takes such a system or bare coordinates for atoms in
 free space.
 
 #+begin_src fortran
@@ -255,7 +255,7 @@ $ gfortran -O2 rgdesc/fortran/src/rgdesc_ffi.f90 rgdesc/fortran/src/rgdesc.f90 \
     hcn_fortran.f90 $(pkg-config --libs rgdesc) -o hcn_fortran
 #+end_src
 
-** Using ~fpm~ (Fortran Package Manager)
+** Using ~fpm~
 
 The package is the directory ~fortran/~ of the repository. Name it in your
 ~fpm.toml~ by its path in a checkout:
@@ -267,7 +267,7 @@ rgdesc = { path = "../rgdesc/fortran" }
 
 The C library comes from the linker flags: ~fpm run --link-flag "$(pkg-config --libs rgdesc)"~.
 
-** Using Meson
+** Using =Meson=
 
 A Meson consumer resolves ~rgdesc~ either via ~pkg-config~ or as a Meson
 subproject. A Fortran program lists the two modules among its sources:
@@ -287,5 +287,5 @@ executable('hcn_fortran', 'rgdesc_ffi.f90', 'rgdesc.f90', 'hcn_fortran.f90',
 
 - See @@rst::doc:`../reference/c_abi`@@ for the version and wire discipline of the C ABI,
   error codes, versioned struct layouts, and DLPack tensor exchange.
-- Browse the generated Doxygen C/C++ API and FORD Fortran API linked from the
+- Browse the generated Doxygen C/C++ API and Fortran Documentation (FORD) API linked from the
   top navigation bar.
