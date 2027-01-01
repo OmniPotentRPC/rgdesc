@@ -5,12 +5,12 @@ Cartesian nudged elastic band (NEB) interpolation and local minimization can
 suffer from atomic clashes, artificial rotational drift, and poor tangent
 alignment in flexible or surface-reconstructing systems. ~rgdesc~ provides the
 differentiable descriptor chart \(\Phi(\mathbf{x})\), its exact analytic
-first- and second-order derivatives, constrained parameter-free OAS/Tikhonov
+first- and second-order derivatives, constrained parameter-free Oracle Approximating Shrinkage (OAS) and Tikhonov
 pullback (~regularized_pullback~), and the full exact isometric-graph
-Levi-Civita Riemannian geometry operator (~PullbackMetric~) -- matching
+Levi-Civita Riemannian geometry operator (~PullbackMetric~), matching
 ~rgsaddle~, ~rgmin~, and ~eOn~'s ~[SOAP NEB]~ workflows.
 
-* The Riemannian pullback metric
+* Riemannian pullback metric
 
 Given a descriptor map \(\Phi: \mathbb{R}^{3 N_{\mathrm{mov}}} \to \mathbb{R}^D\)
 with Jacobian \(J(\mathbf{x}) \in \mathbb{R}^{D \times 3 N_{\mathrm{mov}}}\),
@@ -24,7 +24,7 @@ constraints), ~regularized_pullback~ solves:
 \left( \| W^{1/2} (J \Delta \mathbf{x} - \Delta p) \|_2^2 + \lambda \|\Delta \mathbf{x}\|_2^2 \right).
 \]
 
-Let \(Z \in \mathbb{R}^{3 N_{\mathrm{mov}} \times k}\) be an orthonormal basis
+To enforce the linear constraint subspace, let \(Z \in \mathbb{R}^{3 N_{\mathrm{mov}} \times k}\) be an orthonormal basis
 for \(\ker(C)\) constructed by two-pass Modified Gram-Schmidt (MGS2) with
 106-bit compensated ~rgsafemath_core::dot2~ and polished via
 ~rgsafemath_core::mgs2_reorthogonalize~ so \(\|Z^T Z - I_k\|_F = O(u)\). Setting
@@ -39,20 +39,20 @@ Under the hood, both ~regularized_pullback~ and ~PullbackMetric~ use certified
 ~rgsafemath~ 0.26.0 numerics:
 
 - *Parameter-free OAS damping*: passing ~damping == 0.0~ (or
-  ~PullbackConfig::oas(trust_radius, length_scale)~) computes closed-form Oracle
-  Approximating Shrinkage (~oas_shrinkage~) over the constrained subspace \(Z\),
+  ~PullbackConfig::oas(trust_radius, length_scale)~) computes closed-form OAS
+  (~oas_shrinkage~) over the constrained subspace \(Z\),
   keeping steps scale-invariant under uniform rescaling of \((J, \Delta p)\).
 - *Adaptive or certified Gram assembly*: ~GramPrecision::AdaptiveCompensated~
   forms \(J_Z^T W J_Z\) with 106-bit compensated ~dot2~ for \(k \le 128\) and
-  dyadic-prescaled Strassen-Winograd / ~faer~ GEMM above; selecting
+  dyadic-prescaled Strassen-Winograd / ~faer~ General Matrix Multiply (GEMM) above; selecting
   ~GramPrecision::OzakiCertified~ (or calling ~certified_weighted_gram~) uses
-  Ozaki Scheme II modular CRT arithmetic (~ozaki2_gemm~) with outward-rounded
+  Ozaki Scheme II modular Chinese Remainder Theorem (CRT) arithmetic (~ozaki2_gemm~) with outward-rounded
   entrywise forward-error bounds.
 - *Ruiz-equilibrated Cholesky*: ~solve_spd~ and ~PullbackMetric~ apply symmetric
   two-sided Ruiz \(\ell_\infty\) diagonal equilibration (~ruiz_equilibrate~)
   with an exact dyadic (~ldexp_f64~) jitter fallback whenever direct Cholesky
-  encounters severe cross-scale conditioning, lifts \(\Delta \mathbf{x} = Z \mathbf{y}\)
-  with 106-bit ~Sum2~, enforces exact zero on frozen coordinates, and clips with
+  encounters severe cross-scale conditioning. They lift \(\Delta \mathbf{x} = Z \mathbf{y}\)
+  with 106-bit ~Sum2~, enforce exact zero on frozen coordinates, and clip with
   overflow-safe ~blue_norm2~ at \(r_{\mathrm{trust}} \cdot \ell_{\mathrm{scale}}\).
 
 * Manifold-tangent projection for descriptor-space NEB
@@ -149,21 +149,21 @@ fn pullback_tangent_and_spring(
 
 * Exact second-order Riemannian geometry with ~PullbackMetric~
 
-For any descriptor implementing exact matrix-free second derivatives
-(~SoapDescriptor~, ~AceDescriptor~, ~MorsePairDescriptor~,
-~InverseDistanceDescriptor~, ~PairAngularChiralDescriptor~,
-~SteinhardtDescriptor~), ~PullbackMetric~ pre-factors
-\(G_\lambda = J_Z^T W J_Z + \lambda I_k\) once and exposes all exact
-Levi-Civita operators of the isometric graph immersion
-\(\tilde{\Phi}(x) = (W^{1/2}\Phi(x), \sqrt{\lambda}\, x)\) with \(O(k^2)\)
-per-query solves:
+~PullbackMetric~ pre-factors \(G_\lambda = J_Z^T W J_Z + \lambda I_k\) once per
+configuration for any second-order descriptor. Supported types are
+~SoapDescriptor~, ~AceDescriptor~, ~MorsePairDescriptor~,
+~InverseDistanceDescriptor~, ~PairAngularChiralDescriptor~, and
+~SteinhardtDescriptor~. The metric exposes all exact Levi-Civita operators of the
+isometric graph immersion \(\tilde{\Phi}(x) = (W^{1/2}\Phi(x), \sqrt{\lambda}\, x)\)
+at \(O(k^2)\) per-query cost:
 
 - *Geodesic retraction & parallel transport*: take curved manifold steps
   \(R_x^{(2)}(v) = x + v_H - \tfrac{1}{2}\Gamma(x)[v_H, v_H]\) and transport
   previous search directions, conjugate gradients, or dimer modes via
   \(P_{x \to R_x(v)}(w) = w_H - \Gamma(x)[v_H, w_H]\).
-- *Matrix-free Riemannian gradient & HVP*: supply a scalar PES gradient
-  \(\nabla E(x)\) and Euclidean HVP \(H_E v_H\) to compute
+- Pass a scalar Potential Energy Surface (PES) gradient
+  \(\nabla E(x)\) and Euclidean Hessian-Vector Product (HVP) \(H_E v_H\).
+  The metric computes the matrix-free Riemannian gradient and Riemannian HVP
   \(\operatorname{Hess}_{G_\lambda} E(x)[v_H] = Z G_\lambda^{-1} Z^T (H_E v_H - (D_{v_H} J)^T W J g_R)\)
   for ~rgmin~ Riemannian trust-region / Newton-CG or ~rgsaddle~ minimum-mode
   curvature estimation.
@@ -235,9 +235,9 @@ fn riemannian_step_and_diagnostics(
 }
 #+end_src
 
-Both functions on three images of HCN, in which the hydrogen atom leaves the axis.
-A harmonic energy \(E = \tfrac{1}{2} \|\mathbf{x} - \mathbf{x}_0\|^2\) with the first
-image as \(\mathbf{x}_0\) stands for the potential, so its Hessian is the identity:
+Both functions run on three images of hydrogen cyanide (=HCN=), where the hydrogen atom bends away from the molecular line.
+The potential is a harmonic energy \(E = \tfrac{1}{2} \|\mathbf{x} - \mathbf{x}_0\|^2\) centred on the first
+image \(\mathbf{x}_0\), so its Hessian is the identity:
 
 #+begin_src rust
 use rgdesc_core::{
@@ -282,25 +282,26 @@ riemannian_step_and_diagnostics(
 )?;
 #+end_src
 
-See @@rst::doc:`../tutorials/riemannian_pullback_geometry`@@ for an end-to-end
-walkthrough covering ~PullbackMetric::from_descriptor_with_basis~ (caller-supplied
-horizontal bases with exact unit-trace shrinkage),
-~curvature_adaptive_geodesic_retraction~, ~ricci_curvature~, ~scalar_curvature~,
-~riemannian_newton_cg~, and the optional ~eindir~ (~PullbackObjective::curvature_adaptive_descent_step~)
-and ~readcon~ (~system_from_con_frame~, ~eval_con_frame~, ~eval_con_frame_with_jacobian~)
-feature bridges, and see @@rst::doc:`../explanation/architecture_and_math`@@ for
-the full derivation of the Exact Isometric Graph Immersion Theorem and Gauss
-equation.
+For a complete Riemannian pullback tutorial on these three images, see
+@@rst::doc:`../tutorials/riemannian_pullback_geometry`@@. That tutorial covers
+~PullbackMetric::from_descriptor_with_basis~ (caller-supplied horizontal bases
+with exact unit-trace shrinkage), ~curvature_adaptive_geodesic_retraction~,
+~ricci_curvature~, ~scalar_curvature~, and ~riemannian_newton_cg~. It also shows
+the optional ~eindir~ (~PullbackObjective::curvature_adaptive_descent_step~) and
+~readcon~ (~system_from_con_frame~, ~eval_con_frame~,
+~eval_con_frame_with_jacobian~) feature bridges. For the full derivation of the
+Exact Isometric Graph Immersion Theorem and Gauss equation, see
+@@rst::doc:`../explanation/architecture_and_math`@@.
 
 * Enforcing frozen atoms and rigid molecular groups
 
 ~PullbackConstraints~ supports three orthogonal constraint classes simultaneously:
 
-- ~frozen_coordinates: Vec<bool>~ (length ~3 * n_moving~): holds individual
+- ~frozen_coordinates: Vec<bool>~ (length ~3 * n_moving~): pins individual
   Cartesian coordinates (e.g. \(z\)-constrained surface atoms) at exact zero.
 - ~remove_translation: bool~: projects out the three global center-of-mass
   translation modes.
-- ~rigid_group_labels: Vec<u32>~ (length ~n_moving~): preserves all pairwise
+- ~rigid_group_labels: Vec<u32>~ (length ~n_moving~): this constraint preserves all pairwise
   distances within each rigid group to first order by adding the linearized bond
   vectors \((\mathbf{r}_j - \mathbf{r}_i) / \|\mathbf{r}_j - \mathbf{r}_i\|\)
   to the forbidden subspace. When ~rigid_group_labels~ is non-empty, pass the

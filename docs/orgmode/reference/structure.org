@@ -13,7 +13,7 @@ positions and the cell. Species and frozen atoms change nothing.
 | ~ring_census(&sys, cutoff)~                    | ~RingCensus~         | Rings of three, four and five bonded atoms of a cluster.                 |
 
 A neighbour is an image of an atom, so an atom of a small cell can be a neighbour of
-itself or of another atom several times. The primitive cell is enough for a crystal. A
+itself or of another atom multiple times. The primitive cell is enough for a crystal. A
 position that is not finite is refused.
 
 * Classes
@@ -65,7 +65,7 @@ the second and the third. The middle between the two shells is
 
 ** A cutoff for every atom
 
-~adaptive_common_neighbor_analysis~ is the method of
+~adaptive_common_neighbor_analysis~ follows
 [[https://doi.org/10.1088/0965-0393/20/4/045021][Stukowski (2012)]]. It finds a cutoff from the neighbours of
 each atom, so one call covers phases of different density.
 
@@ -124,7 +124,7 @@ deviation gives the class.
 - An atom outside the hull of its neighbours, as at a surface, matches no template. Its class
   is ~Other~, ~rmsd~ is infinite, ~nearest_distance~ is NaN, and ~quaternion~ is
   ~[1, 0, 0, 0]~.
-- The cubic templates have the axes of the unit cell along the coordinates.
+- The cubic templates align the unit cell edges with the coordinate directions.
 - The layers of the hexagonal template are normal to \(z\), with a neighbour along \(x\). In a
   hexagonal crystal every other layer is turned by 60 degrees about the normal, and so are the
   rotations of its atoms.
@@ -143,8 +143,8 @@ a ring of at most five atoms is a shortest-path ring of
 | ~counts~              | Number of triangles, squares and pentagons.    |
 | ~atoms~               | The number of them that go through every atom. |
 
-A periodic system is refused with ~DescError::Unsupported~: a ring through images of an atom
-is not a ring of bonded atoms.
+A periodic system is refused with ~DescError::Unsupported~ because a loop through
+periodic images of an atom stays open in Cartesian space rather than forming a bonded ring.
 
 * Which analysis
 
@@ -194,7 +194,7 @@ up to 7 %. At 8 % it costs at most 3 in the cubic crystals and 9 in the hexagona
 
 * Comparison with other programs
 
-The test ~structure_reference~ holds the results for 398 atoms from two other programs: OVITO
+The test ~structure_reference~ stores the reference results for 398 atoms from two other programs: Open Visualization Tool (OVITO)
 3.18.0 for the bonds, and the library of the authors of the template matching for the
 templates. The atoms belong to displaced crystals and to an icosahedron.
 
@@ -219,7 +219,7 @@ optional arguments ~cell~ and ~pbc~. They return named tuples of NumPy arrays. A
 periodic along every vector unless ~pbc~ says otherwise. The C ABI and C++20 reference
 describes the results in C, C++ and Fortran.
 
-* Example: a twin boundary
+* Twin boundary example
 
 Close-packed layers have three places, A, B and C. A layer between two unlike layers is
 face-centred cubic, and a layer between two like ones is hexagonal. In the sequence A B C A C B

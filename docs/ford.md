@@ -1,6 +1,6 @@
 ---
 project: rgdesc (Fortran bindings)
-summary: Idiomatic Fortran 2008+ wrapper and iso_c_binding FFI layer over the rgdesc C ABI, including exact 2nd-order AD and Levi-Civita Riemannian pullback geometry.
+summary: Idiomatic Fortran 2008+ wrapper and iso_c_binding Foreign Function Interface (FFI) layer over the rgdesc C ABI, including exact 2nd-order AD and Levi-Civita Riemannian pullback geometry.
 project_github: https://github.com/OmniPotentRPC/rgdesc
 project_website: https://rgdesc.rgoswami.me
 author: Rohit Goswami
@@ -22,14 +22,15 @@ extra_mods: iso_c_binding: https://gcc.gnu.org/onlinedocs/gfortran/ISO_005fC_005
             iso_fortran_env: https://gcc.gnu.org/onlinedocs/gfortran/ISO_005fFORTRAN_005fENV.html
 md_extensions: markdown.extensions.toc
                markdown.extensions.smarty
+
 ---
 
-# rgdesc Fortran API
+# Fortran API for `rgdesc`
 
 The Fortran bindings for `rgdesc` provide two cleanly layered modules under `fortran/src/`:
 
 1. **`rgdesc_ffi` (`fortran/src/rgdesc_ffi.f90`)**: Low-level `iso_c_binding` declarations
-   matching `include/rgdesc.h` -- versioned configuration structs, status codes,
+   matching `include/rgdesc.h`, covering versioned configuration structs, status codes,
    opaque handle pointers, first- and second-order AD entry points
    (`rgdesc_eval_jacobian`, `rgdesc_directional_second_derivative`,
    `rgdesc_weighted_hessian_vec`), and `rgdesc_pullback_metric_*` Levi-Civita Riemannian
@@ -41,7 +42,7 @@ The Fortran bindings for `rgdesc` provide two cleanly layered modules under `for
    transport, Gauss curvatures). Coordinates have the shape `(3, n_atoms)` and all indices
    start at 1.
 
-## Building with `fpm` or Meson
+## Building with `fpm` or `Meson`
 
 Both `fpm` and Meson builds link against `librgdesc` installed via `cargo-cinstall`
 (`pkg-config --libs rgdesc`). See the

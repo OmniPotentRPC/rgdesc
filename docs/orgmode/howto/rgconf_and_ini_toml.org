@@ -1,11 +1,11 @@
-#+TITLE: Binary Cap'n Proto Configuration via rgconf
+#+TITLE: Binary =Cap'n Proto= configuration via =rgconf=
 #+OPTIONS: toc:nil num:nil
 
 ~rgdesc-conf~ depends directly on ~rgconf~ (with feature ~capnp-wire~) and
 consumes the single source-of-truth ~descriptor.capnp~ schema
 (~rgconf::descriptor_capnp::rg_desc_config~) via ~capnp-rust~. Configuration
 crosses Rust, C, C++, Fortran, and Python boundaries either as typed structs or
-as framed binary Cap'n Proto messages -- never ad-hoc INI or JSON strings.
+as framed binary Cap'n Proto messages, never ad-hoc initialization (~INI~) or JSON strings.
 
 * Adding ~rgdesc-conf~
 
@@ -37,7 +37,7 @@ let plan = build_descriptor(&decoded)?;
 assert_eq!(plan.schema().family, "soap");
 #+end_src
 
-* Binary Cap'n Proto across C, C++20, and Python
+* Binary =Cap'n Proto= across =C=, =C++20=, and =Python=
 
 In C++20, ~libcapnp~ writes the message with the classes that ~capnp~ generates from
 the schemas of ~rgconf~:

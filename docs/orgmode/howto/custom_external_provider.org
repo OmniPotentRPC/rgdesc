@@ -1,11 +1,11 @@
-#+TITLE: Wrap an external or MLIP descriptor via ExternalProvider
+#+TITLE: Wrap an external or Machine-Learned Interatomic Potential (MLIP) descriptor via =ExternalProvider=
 #+OPTIONS: toc:nil num:nil
 
 Not every structural representation comes from an analytic basis expansion.
-Learned interatomic potential latents (such as ~metatomic~ / PET-MAD embeddings),
-external ~featomic~ oracles, or custom C/Python collective variables can all be
-integrated into ~rgdesc~ pipelines -- including canonical SHA-256 schema digests,
-~regularized_pullback~, and DECAF leader clustering -- through ~ExternalProvider~.
+External models enter ~rgdesc~ pipelines through ~ExternalProvider~, covering
+learned interatomic potential latents (such as ~metatomic~ / PET-MAD embeddings),
+external ~featomic~ oracles, and custom C/Python collective variables.
+This adapter works with canonical SHA-256 schema digests, ~regularized_pullback~, and Descriptor-Clustered Atomic Features (DECAF) leader clustering.
 
 * When to use ~ExternalProvider~
 
@@ -106,11 +106,11 @@ let (val, jac) = provider.compute_with_jacobian(&sys)?;
 println!("digest={}, Rg^2={:.4}, jac={:?}", provider.schema().digest().to_hex(), val[0], jac);
 #+end_src
 
-* Value-only providers (no Jacobian)
+* Value-only providers without a Jacobian
 
 If an external model only provides descriptor values (for example, clustering
 or active-atom screening without pullback), pass ~None~ for ~eval_jac_fn~. Here
-the function of the example above stands for such a model:
+the function from the example above is a value-only model:
 
 #+begin_src rust
 use rgdesc_core::{DescError, Descriptor, ExternalProvider};
@@ -132,13 +132,13 @@ Calling ~eval~ or ~compute~ succeeds as usual, while calling
 ~eval_with_jacobian~, ~jvp~, or ~vjp~ returns ~DescError::Unsupported~ naming
 the provider family.
 
-* Provenance best practices
+* Provenance practices
 
 - Include the upstream model checkpoint SHA-256, cutoff radius, and readout
   pooling mode inside ~model_digest_json~ as canonical JSON keys so
   ~provider.schema().digest()~ uniquely identifies the embedding.
-- Ensure the wrapped closures are ~Send + Sync~ and do not retain references to
+- Ensure the wrapped closures are ~Send + Sync~ and keep no references to
   temporary ~SystemView~ buffers across calls.
-- When bridging C/C++/Python callbacks across FFI, validate buffer lengths and
+- When bridging C/C++/Python callbacks across a Foreign Function Interface (FFI), validate buffer lengths and
   return ~DescError::DimensionMismatch~ or ~DescError::InvalidGeometry~ instead
   of panicking across the FFI boundary.
