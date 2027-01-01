@@ -1,12 +1,12 @@
 #+TITLE: Periodic slabs, wires, and triclinic cells
 #+OPTIONS: toc:nil num:nil
 
-~rgdesc-core~ handles open clusters, orthorhombic boxes, general triclinic cells,
-and mixed periodic/open slab or wire boundaries through a single ~CellSpec~ enum
-backed by [[https://lode-org.github.io/minimage][minimage]] and [[https://docs.rs/linkcell][linkcell]]. Every descriptor (SOAP, ACE, inverse
-distance, Morse, pair-angular-chiral, and Steinhardt) respects the exact same
-boundary rules and produces consistent analytic Jacobians across periodic images,
-including periodic self-images when \(r_c > L / 2\).
+The core crate uses one ~CellSpec~ enum for open clusters, orthorhombic cells,
+general triclinic lattices, and mixed periodic/open slab or wire boundaries.
+The backends [[https://lode-org.github.io/minimage][minimage]] and [[https://docs.rs/linkcell][linkcell]] provide the neighbour geometry. Every descriptor respects the exact same
+boundary rules and produces consistent analytic Jacobians across periodic images
+(including periodic self-images when \(r_c > L / 2\)): Smooth Overlap of Atomic Positions (SOAP), Atomic Cluster Expansion (ACE), inverse
+distance, Morse, pair-angular-chiral, and Steinhardt.
 
 * Choosing a ~CellSpec~
 
@@ -19,8 +19,8 @@ are rows ~[a, b, c]~ of ~vectors: [[f64; 3]; 3]~, so an integer lattice shift
 | Free cluster / molecule  | ~CellSpec::Free~                                                            | ~linkcell::pairs_open~                   |
 | Fully periodic cubic/box | ~CellSpec::Orthorhombic { lengths, periodic: [true, true, true] }~          | ~linkcell::pairs_within~ (multi-image)   |
 | General 3D crystal       | ~CellSpec::Triclinic { vectors, periodic: [true, true, true] }~             | ~linkcell::pairs_within~ (multi-image)   |
-| 2D slab (open \(z\))     | ~CellSpec::Orthorhombic~ or ~Triclinic~ with ~periodic: [true, true, false]~ | Padded open axis + shift filter          |
-| 1D wire / nanotube       | ~CellSpec::Orthorhombic~ or ~Triclinic~ with ~periodic: [false, false, true]~ | Padded open axes + shift filter        |
+| 2D slab (open \(z\))     | ~CellSpec::Orthorhombic~ or ~Triclinic~ with ~periodic: [true, true, false]~ | Padded open direction + shift filter     |
+| 1D wire / nanotube       | ~CellSpec::Orthorhombic~ or ~Triclinic~ with ~periodic: [false, false, true]~ | Padded open directions + shift filter   |
 
 * Example: 2D catalytic slab with frozen substrate layers
 
@@ -60,7 +60,7 @@ assert_eq!(jac.ncols(), 3 * sys.n_moving()); // 6 columns for the 2 mobile atoms
 
 * Example: General triclinic cell (hexagonal / monoclinic)
 
-Pass the three row lattice vectors in Angstrom. Both ~mic_displacement~ (via
+Pass the three row lattice vectors in ~angstrom~ units. Both ~mic_displacement~ (via
 ~minimage::PartialCell::from_ase~) and ~build_neighbor_list~ (via
 ~linkcell::Cell::from_vectors~) handle skewed angles and short cells where
 multiple periodic images of the same neighbour fall inside \(r_c\).
@@ -95,18 +95,18 @@ println!("mic={dv:?}, total directed pairs={}", nl.pairs.len());
 
 * How mixed periodic/open neighbour search works
 
-When one or two axes are non-periodic (~periodic[ax] == false~),
-~build_neighbor_list~ constructs a temporary padded cell whose open-axis vector
+When one or two lattice directions are non-periodic (~periodic[ax] == false~),
+~build_neighbor_list~ constructs a temporary padded cell whose open vector
 is orthogonal to the periodic subspace (cross product of the two periodic lattice
 vectors for 2D slabs) with length \(\mathrm{span}_{\mathrm{ax}} + 4 r_c\),
 delegates the multi-image stencil scan to ~linkcell::pairs_within~, and drops any
-pair carrying a non-zero integer shift along an open axis. This avoids \(O(N^2)\)
+pair carrying a non-zero integer shift along an open direction. That padding avoids \(O(N^2)\)
 scans while guaranteeing zero spurious wraps across vacuum gaps.
 
 * Supplying an external CSR neighbour list
 
 If your host engine (such as ~d-SEAMS~ / ~seams-core~ or a custom Verlet list)
-already maintains directed neighbour pairs, build a ~NeighborList~ directly with
+already maintains a Compressed Sparse Row (CSR) directed neighbour list, build a ~NeighborList~ directly with
 ~NeighborList::from_directed_pairs~ and pass it to
 ~SoapDescriptor::eval_per_atom_with_nl~ to skip rebuilding the cell list.
 
@@ -114,7 +114,7 @@ already maintains directed neighbour pairs, build a ~NeighborList~ directly with
 
 - ~InverseDistanceDescriptor~ and ~MorsePairDescriptor~ evaluate one minimum-image
   displacement per atom pair via ~mic_displacement~ rather than summing over
-  multiple periodic images. Keep \(r_{ij} < L / 2\) along periodic axes when
+  multiple periodic images. Keep \(r_{ij} < L / 2\) along periodic directions when
   using pairwise charts so minimum-image distances remain smooth.
 - ~SoapDescriptor~, ~AceDescriptor~, ~PairAngularChiralDescriptor~, and
   ~SteinhardtDescriptor~ use the full multi-image CSR ~NeighborList~, so they

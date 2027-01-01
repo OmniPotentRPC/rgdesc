@@ -1,10 +1,10 @@
-#+TITLE: Getting started with Python
+#+TITLE: Getting started with =Python=
 #+OPTIONS: toc:nil num:nil
 
 The Python bindings (~rgdesc~, backed by the ~rgdesc._rgdesc~ PyO3 0.24 /
 ~abi3-py310~ extension module) expose every descriptor family, analytic
-Jacobian, JVP/VJP operator, active-atom detector, and regularized pullback
-directly to NumPy, DLPack consumers (PyTorch, JAX, CuPy), and the Atomic
+Jacobian, Jacobian-Vector Product (JVP) and Vector-Jacobian Product (VJP) operator, active-atom detector, and regularized pullback
+directly to NumPy, DLPack consumers (PyTorch, ~JAX~, CuPy), and the Atomic
 Simulation Environment (ASE). All heavy evaluations release the Python GIL.
 
 * Installation
@@ -23,10 +23,10 @@ From a local checkout inside ~crates/rgdesc-python~:
 $ maturin develop --release --manifest-path crates/rgdesc-python/Cargo.toml
 #+end_src
 
-* Step 1: Evaluate SOAP and its analytic Jacobian on NumPy arrays
+* Step 1: evaluate SOAP and its analytic Jacobian on NumPy arrays
 
-Positions are contiguous ~float64~ arrays of shape ~(N, 3)~ and atomic numbers
-are ~uint32~ arrays of shape ~(N,)~.
+Smooth Overlap of Atomic Positions (SOAP) expects contiguous ~float64~ position arrays of shape ~(N, 3)~ and ~uint32~ atomic numbers
+of shape ~(N,)~.
 
 #+begin_src python
 import numpy as np
@@ -81,7 +81,7 @@ np.testing.assert_allclose(jtu, jac.T @ u, atol=1e-12)
 
 Outputs from ~eval~ and ~eval_jacobian~ are standard C-contiguous ~float64~
 NumPy arrays supporting the Python Array API / DLPack protocol (~__dlpack__~ and
-~__dlpack_device__~), enabling zero-copy exchange with PyTorch or JAX on CPU:
+~__dlpack_device__~). They support zero-copy exchange with PyTorch or ~JAX~ on CPU:
 
 #+begin_src python
 import numpy as np
@@ -141,8 +141,8 @@ assert slab_jac.shape == (slab_values.shape[0], 3 * n_mov)
 
 * Step 4: Sparse derivatives of every atom
 
-The features of an atom depend only on the atoms within its cutoff, so most
-entries of a ~per_atom~ Jacobian are zero. ~eval_sparse~ of a SOAP plan returns
+Most entries of a ~per_atom~ Jacobian are zero because the features of an atom
+depend only on neighbours within its cutoff. ~eval_sparse~ of a SOAP plan returns
 the features of every atom and only the derivative blocks of the moving atoms in
 its range:
 
@@ -164,7 +164,7 @@ blocks = env.blocks[first:last]    # shape (len(atoms), 3, d_atom)
 #+end_src
 
 An energy that is a sum over atoms gives its forces from these blocks. ~dE_dp~
-holds the derivatives of the energy with respect to the features of every atom:
+stores the derivatives of the energy with respect to the features of every atom:
 
 #+begin_src python
 dE_dp = np.cos(env.features)
@@ -195,7 +195,7 @@ p_a = per_atom_plan.eval(positions, atomic_numbers=atomic_numbers).reshape(len(p
 mask, robust_z = rgdesc.active_atoms(p_a, k_sigma=2.0)
 #+end_src
 
-* Exchanging plans as Cap'n Proto messages
+* Exchanging plans as =Cap'n Proto= messages
 
 ~to_capnp~ encodes a plan as a framed binary ~RgDescConfig~ message of ~rgconf~,
 and ~from_capnp~ builds the same plan from it. Every family except

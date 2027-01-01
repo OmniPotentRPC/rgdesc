@@ -1,10 +1,10 @@
-#+TITLE: Getting started with Rust
+#+TITLE: Getting started with =Rust=
 #+OPTIONS: toc:nil num:nil
 
-This tutorial walks through a complete pure-Rust workflow on a linear hydrogen
+This tutorial presents a complete pure-Rust workflow on a linear hydrogen
 cyanide (HCN) molecule: constructing a ~SystemView~, building a species-resolved
-SOAP power spectrum, verifying its exact analytic Jacobian and matrix-free
-JVP/VJP operators, extracting sparse per-atom environments for Gaussian-process
+Smooth Overlap of Atomic Positions (SOAP) power spectrum, verifying its exact analytic Jacobian and matrix-free
+Jacobian-Vector Product (JVP) and Vector-Jacobian Product (VJP) operators, extracting sparse per-atom environments for Gaussian-process
 surrogates, and computing a constrained Tikhonov geometry pullback.
 
 * What you will need
@@ -18,7 +18,7 @@ rgdesc-core = "0.6"
 ndarray = "0.17"
 #+end_src
 
-~rgdesc-core~ enables the ~faer~ SIMD linear-algebra backend by default. No CMake,
+~rgdesc-core~ enables the ~faer~ Single Instruction Multiple Data (SIMD) linear-algebra backend by default. No CMake,
 BLAS, or libtorch installation is required.
 
 * Step 1: Describe the atomic configuration
@@ -43,7 +43,7 @@ assert_eq!(sys.n_atoms(), 3);
 assert_eq!(sys.n_moving(), 3);
 #+end_src
 
-To freeze a subset of atoms (for example, holding the nitrogen atom fixed), pass
+To freeze a subset of atoms in this HCN molecule (for example, holding the nitrogen atom fixed while keeping the other atoms mobile), pass
 ~Some(&[true, true, false])~ as ~moving_mask~. Frozen atoms remain in the
 neighbour list and contribute to the local atomic density, while the Jacobian
 contains columns only for the ~3 * sys.n_moving()~ active Cartesian degrees of
@@ -96,7 +96,7 @@ assert_eq!(val.len(), soap.dim_for_system(&sys)?);
 assert_eq!(jac.dim(), (val.len(), 3 * sys.n_moving()));
 #+end_src
 
-You can also apply matrix-free forward (~jvp~) and adjoint (~vjp~) operators and
+The ~jvp~ and ~vjp~ methods apply matrix-free forward and adjoint operators so callers can
 check the adjoint identity \(\langle J v, u \rangle = \langle v, J^T u \rangle\):
 
 #+begin_src rust
@@ -170,8 +170,8 @@ descriptor residual.
 
 * Step 5: Sparse per-atom environments for GP surrogates
 
-Gaussian-process force fields (such as ~gpridge~) only need per-center feature
-rows and derivative blocks over the moving atoms inside each center's cutoff
+Gaussian-process force fields need only per-center feature
+rows and derivative blocks (as in ~gpridge~) over the moving atoms inside each center's cutoff
 sphere. Call ~SoapDescriptor::eval_sparse_environments~ to avoid materializing a
 dense \([N D_{\mathrm{atom}}, 3 N_{\mathrm{mov}}]\) Jacobian:
 
@@ -196,6 +196,6 @@ for c in 0..sys.n_atoms() {
 - See @@rst::doc:`../howto/periodic_slabs_and_triclinic`@@ to evaluate periodic
   bulks, slabs, and triclinic cells.
 - See @@rst::doc:`../howto/descriptor_space_neb_and_pullback`@@ for Riemannian
-  pullback in descriptor-space NEB and manifold-tangent projection.
-- See @@rst::doc:`../reference/descriptors`@@ for ACE \(\nu = 3\), pair,
+  pullback in descriptor-space Nudged Elastic Band (NEB) and manifold-tangent projection.
+- See @@rst::doc:`../reference/descriptors`@@ for Atomic Cluster Expansion (ACE) \(\nu = 3\), pair,
   chiral, and Steinhardt order parameters.

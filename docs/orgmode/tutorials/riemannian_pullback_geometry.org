@@ -1,16 +1,16 @@
 #+TITLE: Riemannian pullback geometry and second-order AD
 #+OPTIONS: toc:nil num:nil
 
-This tutorial walks through a complete end-to-end workflow for exact
+This tutorial covers a complete workflow for exact
 matrix-free second-order differentiation and exact isometric-graph Levi-Civita
 Riemannian geometry in ~rgdesc~:
 
 1. Evaluating exact second directional derivatives (~directional_second_derivative~)
    and adjoint weighted Hessian-vector products (~weighted_hessian_vec~) across
-   SOAP, ACE (\(\nu = 3\)), Morse-pair, and smooth Steinhardt descriptors.
+   Smooth Overlap of Atomic Positions (SOAP), Atomic Cluster Expansion (ACE) with \(\nu = 3\), Morse-pair, and smooth Steinhardt descriptors.
 2. Pre-factoring the constrained pullback metric \(G_\lambda = J_Z^T W J_Z + \lambda I_k\)
    via ~PullbackMetric::from_descriptor~ with parameter-free Oracle Approximating
-   Shrinkage (~damping == 0.0~) and optional Ozaki Scheme II certified Gram
+   Shrinkage (OAS) (~damping == 0.0~) and optional Ozaki Scheme II certified Gram
    assembly.
 3. Taking exact second-order ~geodesic_retraction~ and
    ~curvature_adaptive_geodesic_retraction~ steps with zero magic constants.
@@ -269,10 +269,10 @@ giving the exact second-order exponential-map retraction:
     = \operatorname{Exp}_x(v_H) + O(\|v_H\|_{G_\lambda}^3).
 \]
 
-When a trial step \(v\) approaches a strongly curved region or chart fold
+When a trial retraction step \(v\) approaches a strongly curved region or chart fold
 (\(\kappa_N(x, v) \|v_H\|_{G_\lambda} > 1\) or large geodesic acceleration
 ratio \(\eta = \|\Gamma[v_H, v_H]\|_{G_\lambda} / \|v_H\|_{G_\lambda} > 2\)),
-a bare polynomial retraction can overshoot the local chart. Use
+the bare polynomial exponential-map retraction can overshoot the local chart. Use
 ~curvature_adaptive_geodesic_retraction~ to automatically compute the
 parameter-free geometric step scale
 
@@ -389,25 +389,25 @@ println!(
 Descriptor charts can pinch or fold near symmetric rearrangements, dissociation
 limits, or insufficient radial/angular resolution:
 
-- In *~rgsaddle~* (descriptor-space NEB, geodesic interpolation, and IRC), a
-  rapid rise in \(\kappa_N(x, \tau)\) along the band tangent \(\tau\) signals
-  that the immersion is bending sharply normal to the tangent space (shrinking
+- In *~rgsaddle~* (descriptor-space Nudged Elastic Band (NEB), geodesic interpolation, and Intrinsic Reaction Coordinate (IRC)),
+  the normal curvature \(\kappa_N(x, \tau)\) rises sharply along the band tangent
+  \(\tau\) whenever the immersion bends away from the tangent space (shrinking
   \(r_{\mathrm{curv}} = 1 / \kappa_N\)). Switching to
   ~curvature_adaptive_geodesic_retraction~ keeps every band update inside the
   valid chart radius.
-- In *~landfold~* (conformational basin charting), evaluating
+- In *~landfold~*, basin charting evaluates
   ~sectional_curvature~, ~ricci_curvature~, and ~scalar_curvature~ across
-  representative basin samples flags regions of large negative or rapidly
+  representative basin samples to flag regions of large negative or rapidly
   oscillating intrinsic curvature where the chosen descriptor basis loses
   injectivity and should be enriched (higher \(n_{\max}, l_{\max}\), species
   resolution, or combined ACE/SOAP channels).
 
 * Step 5: Truncated-Newton optimization with ~riemannian_newton_cg~
 
-For a scalar potential energy surface \(E(x)\) with Euclidean gradient
-\(\nabla E(x)\) and matrix-free Euclidean Hessian-vector product
-\(d \mapsto H_E d\), the exact Riemannian Hessian-vector product on
-\((\mathcal{H}, G_\lambda)\) is:
+~riemannian_hvp~ computes the exact Riemannian Hessian-vector product on
+\((\mathcal{H}, G_\lambda)\) for a scalar potential energy surface \(E(x)\) with
+Euclidean gradient \(\nabla E(x)\) and matrix-free Euclidean Hessian-vector product
+\(d \mapsto H_E d\):
 
 \[
   g_R = Z G_\lambda^{-1} Z^T \nabla E(x),
@@ -423,13 +423,14 @@ Gradient in the exact \(G_\lambda\)-inner product to solve
 (maximum iterations \(\max(k, 1)\), Eisenstat-Walker forcing tolerance
 \(\tau = \|g_R\|_G \max(\min(0.5, \|g_R\|_G^{1/2}), 2\sqrt{u})\)):
 
-- When the Riemannian Hessian is locally positive definite, CG converges
+- When the Riemannian Hessian is locally positive definite under this inner
+  product and forcing tolerance, CG solves the system and converges
   superlinearly to the intrinsic Newton direction ~cg.direction~ (matching
   quadratic convergence on curved descriptor charts).
 - When CG encounters a non-positive curvature direction
   \(\langle p, \operatorname{Hess}_{G_\lambda} E(x)[p] \rangle_{G_\lambda} \le 2 u \|p\|_{G_\lambda}^2\),
   it stops immediately, sets ~cg.hit_negative_curvature = true~, and returns
-  ~cg.negative_curvature_direction~ -- enabling saddle-escape steps in ~rgmin~
+  ~cg.negative_curvature_direction~. This direction drives saddle-escape steps in ~rgmin~
   and minimum-mode dimer/Lanczos seeding in ~rgsaddle~ without ever factoring a
   dense \(3N \times 3N\) Hessian:
 
@@ -523,11 +524,11 @@ let (_vals_j, jac) = eval_con_frame_with_jacobian(&morse, &frame)?;
 assert_eq!(jac.ncols(), 3 * owned.as_view()?.n_moving());
 #+end_src
 
-* Polyglot equivalents: C++20, Fortran 2008, and Python
+* Polyglot equivalents in =C++20=, =Fortran 2008=, and =Python=
 
 ** C++20 (~include/rgdesc.hpp~)
 
-~rgdesc::Plan~ and ~rgdesc::PullbackMetric~ provide move-only RAII wrappers over
+~rgdesc::Plan~ and ~rgdesc::PullbackMetric~ provide move-only Resource Acquisition Is Initialization (RAII) wrappers over
 the stable C11 ABI (~include/rgdesc.h~):
 
 #+begin_src cpp

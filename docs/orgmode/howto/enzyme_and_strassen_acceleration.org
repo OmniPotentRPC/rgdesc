@@ -1,11 +1,11 @@
-#+TITLE: Strassen-Winograd fast GEMM and LLVM Enzyme autodiff
+#+TITLE: Strassen-Winograd fast matrix multiply and LLVM autodiff
 #+OPTIONS: toc:nil num:nil
 
-~rgdesc-core~ ships two optional numerical acceleration layers designed for large
+~rgdesc-core~ provides two optional numerical acceleration layers designed for large
 descriptor-space problems and custom differentiable collective variables:
 
 1. *Dyadic-prescaled Strassen-Winograd \(\langle 2 \times 2 \times 2 : 7 \rangle\)*
-   matrix multiplication (~rgdesc_core::fast_gemm~) layered over ~faer~'s SIMD
+   general matrix multiply (GEMM) (~rgdesc_core::fast_gemm~) layered over ~faer~'s Single Instruction Multiple Data (SIMD)
    leaf GEMM (available on stable Rust).
 2. *LLVM Enzyme automatic differentiation* (~rgdesc_core::enzyme~) via Rust's
    ~std::autodiff~ nightly feature for composite descriptor objectives and
@@ -18,7 +18,7 @@ descriptor Gram matrices \(K = X X^T\) dominates runtime once the descriptor
 dimension \(D\) and moving degrees of freedom \(3 N_{\mathrm{mov}}\) exceed a
 few hundred.
 
-~fast_gemm::fast_matmul~ and ~fast_gemm::weighted_gram~ implement recursive
+To accelerate these descriptor Gram matrices, ~fast_gemm::fast_matmul~ and ~fast_gemm::weighted_gram~ implement recursive
 Winograd 7-product / 15-addition scheduling with dynamic odd-dimension peeling
 (zero padding waste) and optional exact power-of-two row/column prescaling
 (~libm::frexp~ / ~libm::ldexp~).
@@ -56,7 +56,7 @@ Building ~rgdesc-core~ with ~--no-default-features~ replaces ~faer~'s SIMD leaf
 GEMM and Cholesky solver with pure-Rust blocked scalar fallbacks while keeping
 the exact same API and Strassen-Winograd recursion.
 
-* Optional LLVM Enzyme ~std::autodiff~ backend
+* Optional LLVM =std::autodiff= backend
 
 On stable Rust (default features), ~rgdesc-core~ uses its hand-derived analytic
 Jacobians and ~rgdesc_core::enzyme::is_enzyme_enabled()~ returns ~false~. No
